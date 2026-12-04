@@ -886,7 +886,7 @@ export function MySchedulePage() {
       {/* ── Offline outbox — only visible when offline ── */}
       {!isOnline && (
         <OfflineQueuePanel
-          description="Status changes and checklist starts queue locally until connection returns."
+          description="Status updates and checklist starts save on this phone first and send automatically when signal returns."
           items={scheduleQueueItems}
           maxItems={4}
           title="Offline Queue"

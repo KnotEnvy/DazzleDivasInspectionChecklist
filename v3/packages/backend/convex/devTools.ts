@@ -633,6 +633,14 @@ export const removePilotTestProperties = mutation({
           inspectionIds.push(job.linkedInspectionId);
         }
 
+        const jobUpdates = await ctx.db
+          .query("workOrderUpdates")
+          .withIndex("by_job", (q: any) => q.eq("jobId", job._id))
+          .collect();
+        for (const update of jobUpdates) {
+          await ctx.db.delete(update._id);
+        }
+
         const jobEvents = await ctx.db
           .query("jobEvents")
           .withIndex("by_job", (q: any) => q.eq("jobId", job._id))
@@ -855,6 +863,223 @@ export const listSetupUsers = query({
         isActive: user.isActive,
       }))
       .sort((a, b) => a.email.localeCompare(b.email));
+  },
+});
+
+export const seedPilotWorkOrderPair = mutation({
+  args: {
+    confirm: v.string(),
+    adminEmail: v.string(),
+    cleanerEmail: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    assertDevDeployment();
+    assertToken(args.confirm);
+
+    const admin = await ctx.db
+      .query("users")
+      .withIndex("by_email", (q: any) => q.eq("email", normalizeEmail(args.adminEmail)))
+      .unique();
+    if (!admin || !admin.isActive || admin.role !== "ADMIN") {
+      throw new Error("Active dev admin user is required.");
+    }
+
+    const cleaner = args.cleanerEmail
+      ? await ctx.db
+          .query("users")
+          .withIndex("by_email", (q: any) => q.eq("email", normalizeEmail(args.cleanerEmail!)))
+          .unique()
+      : null;
+
+    const unit507Name = `${TEST_PILOT_PREFIX} Unit 507 · Great Ocean`;
+    const allProps = await ctx.db.query("properties").collect();
+    let prop507 = allProps.find((p: Doc<"properties">) => p.name === unit507Name);
+    if (!prop507) {
+      const propId = await ctx.db.insert("properties", {
+        name: unit507Name,
+        address: "507 Ocean Trace Blvd, New Smyrna Beach, FL 32169",
+        clientLabel: "Great Ocean · Pilot",
+        propertyType: "RESIDENTIAL",
+        bedrooms: 2,
+        bathrooms: 2,
+        timezone: "America/New_York",
+        notes: `${TEST_PILOT_PREFIX} Isolated work-order intake pilot property.`,
+        isArchived: false,
+        isActive: true,
+      });
+      prop507 = (await ctx.db.get(propId))!;
+    }
+
+    const ensureWorkOrderJob = async (day: number, providerJobId: string) => {
+      const scheduledStart = Date.UTC(2026, 11, day, 15, 0, 0);
+      const existing = await ctx.db
+        .query("jobs")
+        .withIndex("by_provider_order", (q: any) =>
+          q.eq("providerWorkOrder.providerJobId", providerJobId)
+        )
+        .first();
+      if (existing) {
+        return existing._id;
+      }
+      const jobId = await ctx.db.insert("jobs", {
+        propertyId: prop507!._id,
+        jobType: "CLEANING",
+        status: "SCHEDULED",
+        scheduledStart,
+        scheduledEnd: scheduledStart + 3 * 60 * 60 * 1000,
+        assigneeId: cleaner?._id,
+        priority: "HIGH",
+        intakeSource: "EMAIL",
+        clientLabel: "Great Ocean · Pilot",
+        notes: `${TEST_PILOT_PREFIX} Scheduled work order ${providerJobId} for Unit 507.`,
+        createdById: admin._id,
+        providerWorkOrder: {
+          provider: "track",
+          clientId: "great-ocean",
+          propertyKey: "go-507",
+          unit: "507",
+          providerJobId,
+          revision: 1,
+        },
+      });
+      await ctx.db.insert("jobEvents", {
+        jobId,
+        eventType: "JOB_SEEDED",
+        actorId: admin._id,
+        metadata: JSON.stringify({
+          source: "devTools.seedPilotWorkOrderPair",
+          providerJobId,
+        }),
+        createdAt: Date.now(),
+      });
+      return jobId;
+    };
+
+    const dec6JobId = await ensureWorkOrderJob(6, "go-wo-6");
+    const dec8JobId = await ensureWorkOrderJob(8, "go-wo-8");
+
+    let cleanerTodayJobId: Id<"jobs"> | null = null;
+    if (cleaner && cleaner.role === "CLEANER" && cleaner.isActive) {
+      const sprintName = `${TEST_PILOT_PREFIX} Studio Sprint`;
+      let sprintProp = allProps.find((p: Doc<"properties">) => p.name === sprintName);
+      if (!sprintProp) {
+        const sprintId = await ctx.db.insert("properties", {
+          name: sprintName,
+          address: "14 Juniper Walk, Orlando, FL",
+          description: "Small 1 bed turnover for fast worker-flow and checklist smoke passes.",
+          propertyType: "RESIDENTIAL",
+          bedrooms: 1,
+          bathrooms: 1,
+          timezone: "America/New_York",
+          entryMethod: "Lockbox",
+          accessInstructions: "Test lockbox 0000 (isolated pilot).",
+          serviceNotes: "Acceptance-only room for 3-photo offline interruption verification.",
+          isArchived: false,
+          isActive: true,
+        });
+        sprintProp = (await ctx.db.get(sprintId))!;
+      }
+
+      const existingAssignment = await ctx.db
+        .query("propertyAssignments")
+        .withIndex("by_property_user_role_active", (q: any) =>
+          q
+            .eq("propertyId", sprintProp!._id)
+            .eq("userId", cleaner._id)
+            .eq("assignmentRole", "CLEANER")
+            .eq("isActive", true)
+        )
+        .unique();
+      if (!existingAssignment) {
+        await ctx.db.insert("propertyAssignments", {
+          propertyId: sprintProp._id,
+          userId: cleaner._id,
+          assignmentRole: "CLEANER",
+          startDate: Date.now(),
+          isActive: true,
+        });
+      }
+
+      const existingFinanceCfg = await ctx.db
+        .query("financePropertyConfigs")
+        .withIndex("by_property", (q: any) => q.eq("propertyId", sprintProp!._id))
+        .unique();
+      if (!existingFinanceCfg) {
+        await ctx.db.insert("financePropertyConfigs", {
+          propertyId: sprintProp._id,
+          cleaningRevenuePerJob: 185,
+          roomComboUnits: 2,
+          updatedAt: Date.now(),
+          updatedById: admin._id,
+        });
+      }
+
+      const existingPayProfile = await ctx.db
+        .query("workerPayProfiles")
+        .withIndex("by_user_role_active", (q: any) =>
+          q.eq("userId", cleaner._id).eq("role", "CLEANER").eq("isActive", true)
+        )
+        .first();
+      if (!existingPayProfile) {
+        await ctx.db.insert("workerPayProfiles", {
+          userId: cleaner._id,
+          role: "CLEANER",
+          perRoomComboRate: 30,
+          unitBonus: 15,
+          effectiveStart: Date.now() - 7 * DAY_MS,
+          isActive: true,
+          updatedAt: Date.now(),
+          updatedById: admin._id,
+        });
+      }
+
+      const todayStart = timestampDaysFromNow(0, 10, 0);
+      const todayEnd = timestampDaysFromNow(0, 13, 0);
+      const propJobs = await ctx.db
+        .query("jobs")
+        .withIndex("by_property", (q: any) => q.eq("propertyId", sprintProp!._id))
+        .collect();
+      const reusable = propJobs.find(
+        (j: Doc<"jobs">) =>
+          j.assigneeId === cleaner._id &&
+          (j.status === "SCHEDULED" || j.status === "IN_PROGRESS")
+      );
+      if (reusable) {
+        cleanerTodayJobId = reusable._id;
+      } else {
+        cleanerTodayJobId = await ctx.db.insert("jobs", {
+          propertyId: sprintProp._id,
+          jobType: "CLEANING",
+          scheduledStart: todayStart,
+          scheduledEnd: todayEnd,
+          assigneeId: cleaner._id,
+          status: "SCHEDULED",
+          priority: "HIGH",
+          isBackToBack: true,
+          arrivalDeadline: timestampDaysFromNow(0, 16, 0),
+          notes: `${TEST_PILOT_PREFIX} Acceptance-only 3-photo interruption & checklist verification job.`,
+          createdById: admin._id,
+        });
+        await ctx.db.insert("jobEvents", {
+          jobId: cleanerTodayJobId,
+          eventType: "JOB_SEEDED",
+          actorId: admin._id,
+          metadata: JSON.stringify({
+            source: "devTools.seedPilotWorkOrderPair",
+            testPilotProperty: sprintName,
+          }),
+          createdAt: Date.now(),
+        });
+      }
+    }
+
+    return {
+      ok: true,
+      unit507PropertyId: prop507._id,
+      dec6JobId,
+      dec8JobId,
+      cleanerTodayJobId,
+    };
   },
 });
 

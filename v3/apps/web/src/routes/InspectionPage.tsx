@@ -13,7 +13,7 @@ import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useOutboxItems } from "@/hooks/useOutboxItems";
 import { OfflineQueuePanel } from "@/components/OfflineQueuePanel";
-import { useOfflineSync } from "@/app/OfflineSyncProvider";
+
 import {
   getOutboxItems,
   queueCompleteInspection,
@@ -23,16 +23,15 @@ import {
   queueSetTaskIssue,
   queueUpdateRoomNotes,
   queueUploadPhoto,
-  queueUploadPhotos,
+
   removeQueuedLocalPhoto,
   isOutboxActionable,
   type PhotoKind,
-  type UploadPhotoPayload,
+
 } from "@/lib/offlineOutbox";
 import { getNextHydratedDraft } from "@/lib/draftHydration";
 import { applyInspectionOutboxOverlay } from "@/lib/offlineInspectionState";
-import { classifyReplayFailureStatus } from "@/lib/offlineReplay";
-import { optimizePhotoForUpload } from "@/lib/photoUploadOptimization";
+import { saveCapturedPhoto } from "@/lib/photoUploadOptimization";
 import { roomStatusTone } from "@/lib/statusColors";
 
 type RoomSummary = {
@@ -76,6 +75,7 @@ type RoomDetail = {
     mimeType: string;
     kind?: PhotoKind;
     url: string | null;
+    localPhotoId?: string;
   }>;
 };
 
@@ -118,12 +118,7 @@ type CompletedReview = {
   }>;
 };
 
-type PendingDirectPhotoUpload = {
-  roomInspectionId: string;
-  promise: Promise<void>;
-};
-
-const MAX_DIRECT_PHOTO_UPLOADS = 2;
+type UnsavedCapture = { file: File; kind: PhotoKind; roomId: string; ownerId: string };
 
 function parseFinanceDraftValue(value: string) {
   const trimmed = value.trim();
@@ -135,17 +130,11 @@ function parseFinanceDraftValue(value: string) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function createClientUploadId() {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
 
-  return `direct-upload:${Date.now()}:${Math.random().toString(16).slice(2)}`;
-}
 
 export function InspectionPage() {
   const navigate = useNavigate();
-  const { isAdmin } = useCurrentUser();
+  const { user, isAdmin } = useCurrentUser();
   const isOnline = useNetworkStatus();
   const params = useParams();
   const inspectionId = params.inspectionId as Id<"inspections"> | undefined;
@@ -155,7 +144,7 @@ export function InspectionPage() {
     inspectionId ? { inspectionId } : "skip"
   ) as InspectionDetail | null | undefined;
   const { items: outboxItems } = useOutboxItems();
-  const { flushNow } = useOfflineSync();
+
 
   const [selectedRoomId, setSelectedRoomId] = useState<Id<"roomInspections"> | null>(null);
   const isCompletedAdminReview = isAdmin && inspection?.status === "COMPLETED";
@@ -179,8 +168,7 @@ export function InspectionPage() {
   const updateRoomNotes = useMutation(api.roomInspections.updateNotes);
   const completeRoom = useMutation(api.roomInspections.complete);
   const removePhoto = useMutation(api.photos.remove);
-  const generatePhotoUploadUrl = useMutation(api.photos.generateUploadUrl);
-  const savePhoto = useMutation(api.photos.save);
+
   const saveJobFinancialDraft = useMutation(api.finance.saveJobFinancialDraft);
   const approveJobFinancial = useMutation(api.finance.approveJobFinancial);
   const unlockJobFinancial = useMutation(api.finance.unlockJobFinancial);
@@ -206,34 +194,37 @@ export function InspectionPage() {
   const lastHydratedInspectionNotes = useRef("");
   const lastHydratedInspectionId = useRef<string | null>(null);
   const completionRewardRef = useRef<HTMLDivElement | null>(null);
-  const [pendingDirectPhotoCountByRoom, setPendingDirectPhotoCountByRoom] = useState<
-    Record<string, number>
-  >({});
-  const directPhotoUploadsRef = useRef<Map<string, PendingDirectPhotoUpload>>(new Map());
+  const [savingByRoom, setSavingByRoom] = useState<Record<string, number>>({});
+  const [unsaved, setUnsaved] = useState<UnsavedCapture[]>([]);
 
-  const inspectionOverlay = useMemo(
-    () => applyInspectionOutboxOverlay(inspection, selectedRoom, outboxItems),
-    [inspection, outboxItems, selectedRoom]
-  );
-  const baseInspectionView = inspectionOverlay.inspection;
-  const selectedRoomView = inspectionOverlay.selectedRoom;
-  const selectedRoomPendingDirectPhotoCount = selectedRoomView
-    ? pendingDirectPhotoCountByRoom[String(selectedRoomView._id)] ?? 0
-    : 0;
-  const inspectionView = useMemo(() => {
-    if (!baseInspectionView) {
-      return baseInspectionView;
+  // When photos.save committed but its ack was lost (weak signal), the server
+  // row already carries this localPhotoId while the outbox item still waits for
+  // its idempotent replay. Hide that pending copy so the room never shows a
+  // duplicate card or double-counts the photo toward the required minimum.
+  const overlayOutboxItems = useMemo(() => {
+    const serverLocalPhotoIds = new Set(
+      (selectedRoom?.photos ?? []).flatMap((photo) =>
+        photo.localPhotoId ? [photo.localPhotoId] : []
+      )
+    );
+    if (serverLocalPhotoIds.size === 0) {
+      return outboxItems;
     }
-
-    return {
-      ...baseInspectionView,
-      roomInspections: baseInspectionView.roomInspections.map((room) => ({
-        ...room,
-        photoCount:
-          room.photoCount + (pendingDirectPhotoCountByRoom[String(room._id)] ?? 0),
-      })),
-    };
-  }, [baseInspectionView, pendingDirectPhotoCountByRoom]);
+    return outboxItems.filter(
+      (item) =>
+        item.type !== "UPLOAD_PHOTO" ||
+        item.status === "CONFLICT" ||
+        !serverLocalPhotoIds.has(item.payload.localPhotoId)
+    );
+  }, [outboxItems, selectedRoom]);
+  const inspectionOverlay = useMemo(
+    () => applyInspectionOutboxOverlay(inspection, selectedRoom, overlayOutboxItems),
+    [inspection, overlayOutboxItems, selectedRoom]
+  );
+  const inspectionView = inspectionOverlay.inspection;
+  const selectedRoomView = inspectionOverlay.selectedRoom;
+  const savingPhotos = Object.values(savingByRoom).some(Boolean);
+  const roomFailures = unsaved.filter((capture) => capture.roomId === selectedRoomId && capture.ownerId === user?._id);
   const inspectionQueueItems = useMemo(() => {
     if (!inspectionId) {
       return [];
@@ -248,13 +239,6 @@ export function InspectionPage() {
     });
   }, [inspectionId, outboxItems]);
 
-  const pendingQueuedPhotoCount = useMemo(
-    () =>
-      outboxItems.filter(
-        (item) => item.type === "UPLOAD_PHOTO" && isOutboxActionable(item)
-      ).length,
-    [outboxItems]
-  );
 
   const totals = useMemo(() => {
     const rooms = inspectionView?.roomInspections ?? [];
@@ -350,93 +334,6 @@ export function InspectionPage() {
     lastHydratedInspectionId.current = inspectionView._id;
   }, [inspectionNotes, inspectionView?._id, inspectionView?.notes]);
 
-  function adjustPendingDirectPhotoCount(roomInspectionId: string, delta: number) {
-    setPendingDirectPhotoCountByRoom((current) => {
-      const existing = current[roomInspectionId] ?? 0;
-      const nextCount = Math.max(0, existing + delta);
-
-      if (nextCount === existing) {
-        return current;
-      }
-
-      const next = { ...current };
-      if (nextCount === 0) {
-        delete next[roomInspectionId];
-      } else {
-        next[roomInspectionId] = nextCount;
-      }
-      return next;
-    });
-  }
-
-  function getPendingDirectPhotoUploadPromises(roomInspectionId: string) {
-    return [...directPhotoUploadsRef.current.values()]
-      .filter((upload) => upload.roomInspectionId === roomInspectionId)
-      .map((upload) => upload.promise);
-  }
-
-  function startDirectPhotoUpload(payload: Omit<UploadPhotoPayload, "localPhotoId">) {
-    const uploadId = createClientUploadId();
-    const roomInspectionKey = String(payload.roomInspectionId);
-
-    adjustPendingDirectPhotoCount(roomInspectionKey, 1);
-
-    const promise = (async () => {
-      try {
-        const uploadUrl = await generatePhotoUploadUrl({
-          roomInspectionId: payload.roomInspectionId as Id<"roomInspections">,
-        });
-
-        if (typeof uploadUrl !== "string") {
-          throw new Error("Upload URL was not returned for photo");
-        }
-
-        const response = await fetch(uploadUrl, {
-          method: "POST",
-          headers: {
-            "Content-Type": payload.mimeType || "application/octet-stream",
-          },
-          body: payload.file,
-        });
-
-        if (!response.ok) {
-          throw new Error(`Upload failed for ${payload.fileName}`);
-        }
-
-        const body = (await response.json()) as { storageId?: Id<"_storage"> };
-        if (!body.storageId) {
-          throw new Error(`Upload did not return a storage id for ${payload.fileName}`);
-        }
-
-        await savePhoto({
-          storageId: body.storageId,
-          roomInspectionId: payload.roomInspectionId as Id<"roomInspections">,
-          fileName: payload.fileName,
-          fileSize: payload.fileSize,
-          mimeType: payload.mimeType,
-          kind: payload.kind,
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Failed to upload photo";
-        if (classifyReplayFailureStatus(message, "UPLOAD_PHOTO") !== "FAILED") {
-          throw error;
-        }
-
-        await queueUploadPhoto(payload);
-        toast(`Connection slowed down. Saved ${payload.fileName} locally for sync.`);
-      } finally {
-        directPhotoUploadsRef.current.delete(uploadId);
-        adjustPendingDirectPhotoCount(roomInspectionKey, -1);
-      }
-    })().catch((error) => {
-      toast.error(error instanceof Error ? error.message : "Failed to upload photo");
-    });
-
-    directPhotoUploadsRef.current.set(uploadId, {
-      roomInspectionId: roomInspectionKey,
-      promise,
-    });
-  }
 
   if (!inspectionId) {
     return <p className="text-slate-600">Missing inspection id.</p>;
@@ -540,73 +437,38 @@ export function InspectionPage() {
     }
   }
 
-  async function handlePhotoFiles(files: File[]) {
-    if (!inspectionId || !selectedRoomView || files.length === 0) {
-      return;
-    }
-
+  async function storeCapture(capture: UnsavedCapture) {
+    if (!inspectionId) return false;
+    const { file, kind, roomId, ownerId } = capture;
+    setSavingByRoom((counts) => ({ ...counts, [roomId]: (counts[roomId] ?? 0) + 1 }));
     try {
-      const captureStartedAt = Date.now();
-      const payloads = await Promise.all(
-        files.map(async (file, index) => {
-          const mimeType = file.type || "application/octet-stream";
-          const fallbackExtension = mimeType === "image/png" ? ".png" : ".jpg";
-          const fileName = file.name?.trim() || `photo-${captureStartedAt}-${index + 1}${fallbackExtension}`;
-          const blob = file.slice(0, file.size, mimeType);
-          const optimizedPhoto = await optimizePhotoForUpload({
-            file: blob,
-            fileName,
-            mimeType,
-          });
-
-          return {
-            inspectionId,
-            roomInspectionId: selectedRoomView._id,
-            file: optimizedPhoto.blob,
-            fileName: optimizedPhoto.fileName,
-            fileSize: optimizedPhoto.fileSize,
-            mimeType: optimizedPhoto.mimeType,
-            kind: photoKind,
-          } satisfies Omit<UploadPhotoPayload, "localPhotoId">;
-        })
-      );
-
-      const shouldQueuePhotos =
-        !isOnline ||
-        pendingQueuedPhotoCount > 0 ||
-        directPhotoUploadsRef.current.size + payloads.length > MAX_DIRECT_PHOTO_UPLOADS;
-
-      if (shouldQueuePhotos) {
-        await queueUploadPhotos(payloads);
-
-        if (isOnline) {
-          toast.success(
-            `Saved ${files.length} photo${files.length === 1 ? "" : "s"} locally and queued background sync`
-          );
-        } else {
-          toast.success(
-            `Saved ${files.length} photo${files.length === 1 ? "" : "s"} for sync`
-          );
-        }
-        return;
-      }
-
-      for (const payload of payloads) {
-        startDirectPhotoUpload(payload);
-      }
-
-      toast.success(
-        `Saving ${files.length} photo${files.length === 1 ? "" : "s"} in background`
-      );
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to save photo locally");
+      await saveCapturedPhoto(file, (photo) => queueUploadPhoto({
+        inspectionId, roomInspectionId: roomId, ownerId, kind,
+        file: photo.blob, fileName: photo.fileName, fileSize: photo.fileSize, mimeType: photo.mimeType,
+      }));
+      return true;
+    } catch {
+      setUnsaved((captures) => [...captures, capture]);
+      return false;
+    } finally {
+      setSavingByRoom((counts) => ({ ...counts, [roomId]: counts[roomId] - 1 }));
     }
   }
 
   async function handlePhotoUpload(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    await handlePhotoFiles(files);
+    if (!files.length || !selectedRoomView) return;
+    if (!user) { toast.error("Open this checklist while signed in before taking photos."); return; }
+    const results = await Promise.all(files.map((file) => storeCapture({ file, kind: photoKind, roomId: selectedRoomView._id, ownerId: user._id })));
+    const saved = results.filter(Boolean).length;
+    if (saved) toast.success(`${saved} photo${saved === 1 ? "" : "s"} saved on this device`);
+    if (saved !== files.length) toast.error("Some photos were not saved. Keep this checklist open and retry below.");
+  }
+
+  function retryRoomPhotos() {
+    setUnsaved((captures) => captures.filter((photo) => !roomFailures.includes(photo)));
+    for (const capture of roomFailures) void storeCapture(capture);
   }
 
   async function handleRemovePhoto(photo: {
@@ -651,57 +513,13 @@ export function InspectionPage() {
 
     setCompletingRoomId(selectedRoomView._id);
     try {
-      if (!isOnline) {
-        await queueCompleteRoom({
-          inspectionId,
-          roomInspectionId: selectedRoomView._id,
-        });
-        toast.success("Room completion queued for sync");
+      if (savingByRoom[selectedRoomView._id] || roomFailures.length) return;
+      const pending = (await getOutboxItems()).some((item) =>
+        "roomInspectionId" in item.payload && item.payload.roomInspectionId === selectedRoomView._id);
+      if (pending || !isOnline) {
+        await queueCompleteRoom({ inspectionId, roomInspectionId: selectedRoomView._id });
+        toast.success("Room finish saved on this device. Photos and tasks sync first.");
       } else {
-        const roomInspectionKey = String(selectedRoomView._id);
-        const pendingDirectUploads = getPendingDirectPhotoUploadPromises(roomInspectionKey);
-
-        if (pendingDirectUploads.length > 0) {
-          const syncingToastId = toast.loading(
-            `Finishing ${pendingDirectUploads.length} background photo${pendingDirectUploads.length === 1 ? "" : "s"} before room completion`
-          );
-
-          try {
-            await Promise.allSettled(pendingDirectUploads);
-          } finally {
-            toast.dismiss(syncingToastId);
-          }
-        }
-
-        const queuedRoomPhotos = (await getOutboxItems()).filter(
-          (item) =>
-            item.type === "UPLOAD_PHOTO" &&
-            item.payload.roomInspectionId === selectedRoomView._id
-        );
-
-        if (queuedRoomPhotos.length > 0) {
-          const syncingToastId = toast.loading(
-            `Syncing ${queuedRoomPhotos.length} queued photo${queuedRoomPhotos.length === 1 ? "" : "s"} before room completion`
-          );
-
-          try {
-            await flushNow();
-          } finally {
-            toast.dismiss(syncingToastId);
-          }
-
-          const remainingRoomPhotoQueue = (await getOutboxItems()).filter(
-            (item) =>
-              item.type === "UPLOAD_PHOTO" &&
-              item.payload.roomInspectionId === selectedRoomView._id
-          );
-
-          if (remainingRoomPhotoQueue.length > 0) {
-            toast.error("Room photos are still syncing. Finish the queue before completing this room.");
-            return;
-          }
-        }
-
         await completeRoom({ roomInspectionId: selectedRoomView._id });
         toast.success("Room marked complete");
       }
@@ -820,7 +638,9 @@ export function InspectionPage() {
 
     setCompletingInspection(true);
     try {
-      if (!isOnline) {
+      const pending = (await getOutboxItems()).some((item) =>
+        "inspectionId" in item.payload && item.payload.inspectionId === inspectionId);
+      if (!isOnline || pending) {
         await queueCompleteInspection({
           inspectionId,
           notes: inspectionNotes.trim() || undefined,
@@ -849,7 +669,7 @@ export function InspectionPage() {
       return;
     }
 
-    if (inspectionQueueItems.some(isOutboxActionable) || directPhotoUploadsRef.current.size > 0) {
+    if (inspectionQueueItems.some(isOutboxActionable) || savingPhotos || unsaved.length > 0) {
       toast.error("Wait for pending checklist changes to finish syncing first");
       return;
     }
@@ -940,7 +760,7 @@ export function InspectionPage() {
     selectedRoomView?.taskResults.every((task) => task.completed) ?? false;
   const roomHasEnoughPhotos =
     selectedRoomView !== undefined && selectedRoomView !== null
-      ? selectedRoomView.photos.length + selectedRoomPendingDirectPhotoCount >=
+      ? selectedRoomView.photos.filter((photo) => !("hasConflict" in photo && photo.hasConflict)).length >=
         selectedRoomView.requiredPhotoMin
       : false;
   const canCompleteSelectedRoom =
@@ -948,15 +768,15 @@ export function InspectionPage() {
     selectedRoomView !== null &&
     selectedRoomView !== undefined &&
     roomTasksComplete &&
-    roomHasEnoughPhotos &&
+    roomHasEnoughPhotos && !savingByRoom[selectedRoomView._id] && !roomFailures.length &&
     selectedRoomView.status !== "COMPLETED";
 
   const hasNoRooms = inspectionView.roomInspections.length === 0;
   const nextPendingRoom = inspectionView.roomInspections.find((room) => room.status !== "COMPLETED");
   const roomsRemaining = totals.rooms - totals.completedRooms;
   const canCompleteInspection =
-    inspectionView.status !== "COMPLETED" && !hasNoRooms && roomsRemaining === 0;
-  const showChecklistSyncStatus = !isOnline;
+    inspectionView.status !== "COMPLETED" && !hasNoRooms && roomsRemaining === 0 && !savingPhotos && !unsaved.length;
+  const showChecklistSyncStatus = !isOnline || inspectionQueueItems.length > 0;
 
   return (
     <div className="animate-fade-in space-y-5">
@@ -1005,7 +825,7 @@ export function InspectionPage() {
             {inspectionView.type}
           </p>
           <h1 className="text-2xl font-bold">{inspectionView.propertyName}</h1>
-          <p className="text-sm text-slate-600">Status: {inspectionView.status}</p>
+          <p className="text-sm text-slate-600">Status: {inspection?.status !== "COMPLETED" && inspectionView.status === "COMPLETED" ? "Finish saved on device · Awaiting confirmation" : inspectionView.status}</p>
         </div>
         <div className="max-w-sm rounded-2xl border border-border bg-white p-3 text-sm text-slate-600">
           {isOnline
@@ -1052,7 +872,7 @@ export function InspectionPage() {
                   roomNotes.trim().length > 0 ||
                   inspectionNotes.trim().length > 0 ||
                   inspectionQueueItems.some(isOutboxActionable) ||
-                  directPhotoUploadsRef.current.size > 0
+                  savingPhotos || unsaved.length > 0
                 }
                 onClick={() => setConfirmAction("stopInspection")}
                 type="button"
@@ -1193,7 +1013,9 @@ export function InspectionPage() {
                           onSaveNotes={handleSaveNotes}
                           onTaskIssueSave={handleTaskIssueSave}
                           onTaskToggle={handleTaskToggle}
-                          pendingDirectPhotoCount={selectedRoomPendingDirectPhotoCount}
+                          savingPhotoCount={savingByRoom[selectedRoomView?._id ?? ""] ?? 0}
+                          unsavedPhotoCount={roomFailures.length}
+                          onRetryPhotos={retryRoomPhotos}
                           photoKind={photoKind}
                           removingPhotoId={removingPhotoId}
                           room={selectedRoomView}
@@ -1280,7 +1102,7 @@ export function InspectionPage() {
 
         {showChecklistSyncStatus ? (
           <OfflineQueuePanel
-            description="Checklist actions, room notes, room completion, and photo uploads queue locally and replay when connection returns."
+            description="Your photos, tasks, notes, and room finishes save on this phone first and send automatically when signal returns."
             items={inspectionQueueItems}
             maxItems={4}
             title="Checklist Sync Status"

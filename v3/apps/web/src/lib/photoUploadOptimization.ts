@@ -2,6 +2,22 @@ export const PHOTO_UPLOAD_MAX_DIMENSION = 1600;
 export const PHOTO_UPLOAD_JPEG_QUALITY = 0.8;
 export const PHOTO_UPLOAD_REENCODE_MIN_BYTES = 350 * 1024;
 
+let captureTail: Promise<void> = Promise.resolve();
+
+export function saveCapturedPhoto(file: File, persist: (photo: Awaited<ReturnType<typeof optimizePhotoForUpload>>) => Promise<unknown>) {
+  const save = captureTail.then(async () => {
+    if (!file.size) throw new Error("The camera returned an empty photo");
+    const bytes = await file.arrayBuffer();
+    if (bytes.byteLength !== file.size) throw new Error("The photo could not be read in full");
+    const mimeType = file.type || "application/octet-stream";
+    const owned = new Blob([bytes], { type: mimeType });
+    const photo = await optimizePhotoForUpload({ file: owned, fileName: file.name || `photo-${Date.now()}`, mimeType });
+    await persist(photo);
+  });
+  captureTail = save.catch(() => undefined);
+  return save;
+}
+
 export function getUploadPhotoDimensions(
   width: number,
   height: number,
@@ -116,6 +132,8 @@ function renderOptimizedPhoto(params: {
 
     canvas.toBlob(
       (blob) => {
+        canvas.width = 0;
+        canvas.height = 0;
         if (!blob) {
           reject(new Error("Could not build optimized photo blob"));
           return;

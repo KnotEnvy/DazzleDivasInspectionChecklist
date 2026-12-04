@@ -15,7 +15,7 @@ export default defineConfig({
                 name: "Dazzle Divas Field Checklist",
                 short_name: "DazzleField",
                 description: "Offline-ready cleaning and inspection checklists for field teams.",
-                theme_color: "#0f766e",
+                theme_color: "#be185d",
                 background_color: "#f8fafc",
                 display: "standalone",
                 start_url: "/",
@@ -36,7 +36,7 @@ export default defineConfig({
                 ]
             },
             workbox: {
-                globPatterns: ["**/*.{js,css,html,svg,png,ico,json}"],
+                globPatterns: ["**/*.{js,css,html,svg,png,ico,json,webp,WEBP}"],
                 runtimeCaching: [
                     {
                         urlPattern: /^https:\/\/[^/]*convex\.cloud\//i,

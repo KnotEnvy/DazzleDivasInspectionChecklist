@@ -37,7 +37,7 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,svg,png,ico,json}"],
+        globPatterns: ["**/*.{js,css,html,svg,png,ico,json,webp,WEBP}"],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/[^/]*convex\.cloud\//i,

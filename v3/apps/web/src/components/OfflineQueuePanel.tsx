@@ -1,24 +1,26 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import toast from "react-hot-toast";
 import { Link } from "react-router-dom";
-import { ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  RefreshCw,
+  Smartphone,
+} from "lucide-react";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useOfflineSync } from "@/app/OfflineSyncProvider";
 import { EmptyState } from "@/components/EmptyState";
 import {
   clearResolvedOutboxItems,
   discardOutboxItem,
-  describeOutboxItem,
   getDiscardedDependentOutboxItemCount,
   retryOutboxItem,
   type OutboxItem,
+  type OutboxItemStatus,
 } from "@/lib/offlineOutbox";
-import {
-  formatConflictMessage,
-  getOutboxReviewHref,
-  getReplayConflictPolicy,
-} from "@/lib/offlineReplay";
-import { outboxStatusTone } from "@/lib/statusColors";
+import { getOutboxReviewHref, getReplayConflictPolicy } from "@/lib/offlineReplay";
 
 type OfflineQueuePanelProps = {
   title: string;
@@ -27,6 +29,102 @@ type OfflineQueuePanelProps = {
   maxItems?: number;
 };
 
+/**
+ * Crew-facing sync states. Cleaners only need three ideas: the work is safe on this phone,
+ * it is being sent right now, or a person needs to look at it. FAILED is a retryable network
+ * hiccup, so it reads as "saved on this phone" rather than as an error.
+ */
+type CrewSyncState = "saved" | "syncing" | "attention" | "sent";
+
+function crewSyncState(status: OutboxItemStatus): CrewSyncState {
+  switch (status) {
+    case "QUEUED":
+    case "FAILED":
+      return "saved";
+    case "PROCESSING":
+      return "syncing";
+    case "CONFLICT":
+      return "attention";
+    case "SYNCED":
+      return "sent";
+  }
+}
+
+const CREW_STATE_STYLE: Record<CrewSyncState, { label: string; tone: string; icon: ReactNode }> = {
+  saved: {
+    label: "Saved on this phone",
+    tone: "border-sky-200 bg-sky-50 text-sky-800",
+    icon: <Smartphone aria-hidden className="h-3.5 w-3.5" />,
+  },
+  syncing: {
+    label: "Syncing now",
+    tone: "border-brand-200 bg-brand-50 text-brand-800",
+    icon: <RefreshCw aria-hidden className="h-3.5 w-3.5 motion-safe:animate-spin" />,
+  },
+  attention: {
+    label: "Needs attention",
+    tone: "border-rose-300 bg-rose-50 text-rose-800",
+    icon: <AlertTriangle aria-hidden className="h-3.5 w-3.5" />,
+  },
+  sent: {
+    label: "Sent",
+    tone: "border-emerald-200 bg-emerald-50 text-emerald-800",
+    icon: <CheckCircle2 aria-hidden className="h-3.5 w-3.5" />,
+  },
+};
+
+function plural(count: number, word: string) {
+  return `${count} ${word}${count === 1 ? "" : "s"}`;
+}
+
+function formatStatusWord(status: string) {
+  return status.charAt(0) + status.slice(1).toLowerCase().replace(/_/g, " ");
+}
+
+/** What the cleaner did, in their words (no "queued", "replay" or status codes). */
+function describeWork(item: OutboxItem) {
+  switch (item.type) {
+    case "CREATE_INSPECTION":
+      return "Started a checklist";
+    case "SET_TASK_COMPLETED":
+      return item.payload.completed ? "Checked off a task" : "Unchecked a task";
+    case "SET_TASK_ISSUE":
+      return item.payload.hasIssue ? "Flagged a problem on a task" : "Cleared a problem flag";
+    case "UPDATE_ROOM_NOTES":
+      return "Room notes";
+    case "UPLOAD_PHOTO":
+      return "Photo";
+    case "REMOVE_PHOTO":
+      return "Removed a photo";
+    case "COMPLETE_ROOM":
+      return "Finished a room";
+    case "COMPLETE_INSPECTION":
+      return "Finished the checklist";
+    case "UPDATE_MY_JOB_STATUS":
+      return `Changed job to ${formatStatusWord(item.payload.status)}`;
+  }
+}
+
+function describeWaiting(item: OutboxItem, isOnline: boolean) {
+  if (item.status === "FAILED") {
+    return "Couldn't send yet. It's safe here and will try again automatically.";
+  }
+  return isOnline
+    ? "Waiting its turn to send."
+    : "No signal right now. It will send by itself when you're back online.";
+}
+
+/** Plain-language help for a conflict; the technical policy text stays with the office/support view. */
+function describeAttention(item: OutboxItem, summary: string) {
+  if (item.type === "UPLOAD_PHOTO" && summary.includes("different account")) {
+    return "This photo was taken while someone else was signed in. Sign in as that person to send it, or ask the office.";
+  }
+  if (item.type === "CREATE_INSPECTION" || item.type === "UPDATE_MY_JOB_STATUS") {
+    return "The job changed while you were offline. Open your schedule and check the job before doing this again.";
+  }
+  return "The checklist changed while you were offline. Open it, check the room, then tap Try again to keep your work.";
+}
+
 export function OfflineQueuePanel({
   title,
   description,
@@ -34,59 +132,84 @@ export function OfflineQueuePanel({
   maxItems = 5,
 }: OfflineQueuePanelProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const [confirmDiscardId, setConfirmDiscardId] = useState<string | null>(null);
   const isOnline = useNetworkStatus();
   const { syncing, flushNow } = useOfflineSync();
+  // Items that need a person float to the top so they are never hidden below `maxItems`.
   const visibleItems = items
     .slice()
-    .sort((left, right) => right.createdAt - left.createdAt)
+    .sort(
+      (left, right) =>
+        Number(right.status === "CONFLICT") - Number(left.status === "CONFLICT") ||
+        right.createdAt - left.createdAt
+    )
     .slice(0, maxItems);
-  const actionableCount = items.filter(
-    (item) => item.status === "QUEUED" || item.status === "PROCESSING" || item.status === "FAILED"
-  ).length;
-  const conflictCount = items.filter((item) => item.status === "CONFLICT").length;
-  const syncedCount = items.filter((item) => item.status === "SYNCED").length;
-  const hasSyncedItems = syncedCount > 0;
+  const savedCount = items.filter((item) => crewSyncState(item.status) === "saved").length;
+  const syncingCount = items.filter((item) => item.status === "PROCESSING").length;
+  const attentionCount = items.filter((item) => item.status === "CONFLICT").length;
+  const sentCount = items.filter((item) => item.status === "SYNCED").length;
+  const unsentCount = savedCount + syncingCount;
+  const isSending = syncing || syncingCount > 0;
+
+  const headline: { state: CrewSyncState; text: string } | null =
+    attentionCount > 0
+      ? {
+          state: "attention",
+          text: `${plural(attentionCount, "item")} ${attentionCount === 1 ? "needs" : "need"} you. Your other work is safe.`,
+        }
+      : isSending
+        ? { state: "syncing", text: "Sending your work now. Keep the app open if you can." }
+        : savedCount > 0
+          ? {
+              state: "saved",
+              text: isOnline
+                ? `${plural(savedCount, "item")} saved on this phone, waiting to send.`
+                : `No signal. ${plural(savedCount, "item")} saved on this phone. ${savedCount === 1 ? "It" : "They"} will send when you're back online.`,
+            }
+          : sentCount > 0
+            ? { state: "sent", text: "Everything is sent." }
+            : null;
 
   async function handleSyncNow() {
     if (!isOnline) {
-      toast.error("Reconnect to sync queued actions");
+      toast.error("No signal yet. Your work is saved on this phone.");
       return;
     }
 
     const result = await flushNow();
 
     if (result.synced > 0) {
-      toast.success(`Synced ${result.synced} queued action${result.synced === 1 ? "" : "s"}`);
+      toast.success(`Sent ${plural(result.synced, "item")}`);
     }
 
     if (result.conflicts > 0) {
-      toast.error(`${result.conflicts} action${result.conflicts === 1 ? "" : "s"} need review`);
+      toast.error(`${plural(result.conflicts, "item")} ${result.conflicts === 1 ? "needs" : "need"} your attention`);
     }
 
     if (result.failed > 0) {
-      toast.error("Sync paused because the connection dropped again");
+      toast.error("Signal dropped. Your work is still saved on this phone.");
     }
 
     if (result.attempted === 0) {
-      toast("No queued actions need syncing");
+      toast("Nothing waiting to send");
     }
   }
 
   async function handleClearResolved() {
     await clearResolvedOutboxItems();
-    toast.success("Resolved sync items cleared");
+    toast.success("Cleared sent items from this list");
   }
 
   async function handleRetryConflict(item: OutboxItem) {
     const policy = getReplayConflictPolicy(item);
 
     if (!policy.canRetry) {
-      toast.error("Refresh the live schedule before retrying this action");
+      toast.error("Open your schedule and check the job first");
       return;
     }
 
     if (!isOnline) {
-      toast.error("Reconnect before retrying a conflicted action");
+      toast.error("Reconnect to try again. Your work is still saved on this phone.");
       return;
     }
 
@@ -94,168 +217,232 @@ export function OfflineQueuePanel({
     const result = await flushNow();
 
     if (result.synced > 0) {
-      toast.success("Conflict requeued and synced");
+      toast.success("Sent");
       return;
     }
 
     if (result.conflicts > 0) {
-      toast.error("Conflict still needs manual review");
+      toast.error("Still needs attention. Ask the office if you're not sure.");
       return;
     }
 
     if (result.failed > 0) {
-      toast.error("Retry paused because the connection dropped again");
+      toast.error("Signal dropped. It's saved and will try again.");
       return;
     }
 
-    toast("Conflict requeued for the next sync pass");
+    toast("Saved. It will send on the next try.");
   }
 
   async function handleDiscardConflict(item: OutboxItem) {
-    const dependentDiscardCount = getDiscardedDependentOutboxItemCount(items, item.id);
-    await discardOutboxItem(item.id);
-    if (dependentDiscardCount > 0) {
-      toast.success(
-        `Queued conflict discarded with ${dependentDiscardCount} dependent completion action${
-          dependentDiscardCount === 1 ? "" : "s"
-        }`
-      );
+    // Removing a capture deletes the only copy, so it takes a second, deliberate tap.
+    if (confirmDiscardId !== item.id) {
+      setConfirmDiscardId(item.id);
       return;
     }
-
-    toast.success("Queued conflict discarded");
+    setConfirmDiscardId(null);
+    const dependentDiscardCount = getDiscardedDependentOutboxItemCount(items, item.id);
+    await discardOutboxItem(item.id);
+    toast.success(
+      dependentDiscardCount > 0
+        ? `Removed from this phone, along with ${plural(dependentDiscardCount, "step")} that depended on it`
+        : "Removed from this phone"
+    );
   }
 
   return (
     <section className="rounded-2xl border border-border bg-white p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0 flex-1">
           <h2 className="text-lg font-bold">{title}</h2>
           <p className="text-sm text-slate-600">{description}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             className="field-button secondary px-4"
-            disabled={!isOnline || syncing || actionableCount === 0}
+            disabled={!isOnline || isSending || savedCount === 0}
             onClick={() => void handleSyncNow()}
             type="button"
           >
-            {syncing ? "Syncing..." : "Sync Now"}
+            {isSending ? "Sending..." : "Send now"}
           </button>
-          <button
-            className="field-button secondary px-4"
-            disabled={!hasSyncedItems}
-            onClick={() => void handleClearResolved()}
-            type="button"
-          >
-            Clear Resolved
-          </button>
+          {sentCount > 0 ? (
+            <button
+              className="field-button secondary px-4"
+              onClick={() => void handleClearResolved()}
+              type="button"
+            >
+              Clear sent
+            </button>
+          ) : null}
           <button
             className="field-button ghost px-2"
             onClick={() => setCollapsed(!collapsed)}
             type="button"
-            aria-label={collapsed ? "Expand sync panel" : "Collapse sync panel"}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Show sync details" : "Hide sync details"}
           >
             {collapsed ? <ChevronDown className="h-5 w-5" /> : <ChevronUp className="h-5 w-5" />}
           </button>
         </div>
       </div>
 
+      {headline ? (
+        <p
+          aria-live="polite"
+          className={`mt-3 flex items-start gap-2 rounded-xl border px-3 py-2 text-sm font-semibold ${CREW_STATE_STYLE[headline.state].tone}`}
+          role="status"
+        >
+          <span className="mt-0.5 shrink-0">{CREW_STATE_STYLE[headline.state].icon}</span>
+          <span>{headline.text}</span>
+        </p>
+      ) : null}
+
       {!collapsed && (
         <>
-      <div className="mt-4 flex flex-wrap gap-2 text-xs font-semibold">
-        <span aria-label={`Open items: ${actionableCount}`} className="rounded-full bg-brand-50 px-3 py-1 text-brand-700">
-          Open: {actionableCount}
-        </span>
-        <span aria-label={`Conflicts: ${conflictCount}`} className="rounded-full bg-rose-50 px-3 py-1 text-rose-700">
-          Conflicts: {conflictCount}
-        </span>
-        <span aria-label={`Synced items: ${syncedCount}`} className="rounded-full bg-emerald-50 px-3 py-1 text-emerald-700">
-          Synced: {syncedCount}
-        </span>
-      </div>
+          <ul aria-label="Sync summary" className="mt-3 flex flex-wrap gap-2 text-xs font-semibold">
+            {(
+              [
+                ["saved", savedCount],
+                ["syncing", syncingCount],
+                ["attention", attentionCount],
+                ["sent", sentCount],
+              ] as const
+            ).map(([state, count]) => (
+              <li
+                key={state}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 ${CREW_STATE_STYLE[state].tone} ${
+                  count === 0 ? "opacity-60" : ""
+                }`}
+              >
+                {CREW_STATE_STYLE[state].icon}
+                {CREW_STATE_STYLE[state].label}: {count}
+              </li>
+            ))}
+          </ul>
 
-      {visibleItems.length === 0 ? (
-        <div className="mt-4">
-          <EmptyState
-            icon={<RefreshCw className="h-7 w-7" />}
-            heading="No queued sync activity"
-            description="Actions will appear here when you work offline."
-          />
-        </div>
-      ) : (
-        <div className="mt-4 space-y-3">
-          {visibleItems.map((item) => {
-            const conflictPolicy =
-              item.status === "CONFLICT" ? getReplayConflictPolicy(item) : null;
-            const dependentDiscardCount =
-              item.status === "CONFLICT"
-                ? getDiscardedDependentOutboxItemCount(items, item.id)
-                : 0;
+          {visibleItems.length === 0 ? (
+            <div className="mt-4">
+              <EmptyState
+                icon={<CheckCircle2 className="h-7 w-7" />}
+                heading="Nothing waiting"
+                description="If you lose signal, your work is saved on this phone and shows up here until it's sent."
+              />
+            </div>
+          ) : (
+            <ul className="mt-4 space-y-3">
+              {visibleItems.map((item) => {
+                const state = crewSyncState(item.status);
+                const style = CREW_STATE_STYLE[state];
+                const conflictPolicy =
+                  item.status === "CONFLICT" ? getReplayConflictPolicy(item) : null;
+                const dependentDiscardCount =
+                  item.status === "CONFLICT"
+                    ? getDiscardedDependentOutboxItemCount(items, item.id)
+                    : 0;
+                const isConfirmingDiscard = confirmDiscardId === item.id;
 
-            return (
-              <div key={item.id} className="rounded-2xl border border-border bg-slate-50 p-3">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <p className="font-semibold">{describeOutboxItem(item)}</p>
-                    <p className="text-xs text-slate-500">
-                      {new Date(item.createdAt).toLocaleString()}
-                    </p>
-                    {item.lastError ? (
-                      <p className="mt-1 text-xs text-rose-700">{item.lastError}</p>
+                return (
+                  <li
+                    key={item.id}
+                    className={`rounded-2xl border p-3 ${
+                      state === "attention" ? "border-rose-200 bg-rose-50/40" : "border-border bg-slate-50"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words font-semibold">
+                          {describeWork(item)}
+                          {item.type === "UPLOAD_PHOTO" ? (
+                            <span className="font-normal text-slate-500"> · {item.payload.fileName}</span>
+                          ) : null}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {new Date(item.createdAt).toLocaleString([], {
+                            month: "short",
+                            day: "numeric",
+                            hour: "numeric",
+                            minute: "2-digit",
+                          })}
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${style.tone}`}
+                      >
+                        {style.icon}
+                        {style.label}
+                      </span>
+                    </div>
+
+                    {state === "saved" ? (
+                      <p className="mt-2 text-sm text-slate-600">{describeWaiting(item, isOnline)}</p>
                     ) : null}
-                    {item.status === "CONFLICT" && conflictPolicy ? (
+
+                    {conflictPolicy ? (
                       <div className="mt-2 space-y-2">
-                        <p className="text-xs text-rose-800">{formatConflictMessage(item)}</p>
-                        <p className="text-xs text-slate-600">{conflictPolicy.nextStep}</p>
+                        <p className="text-sm text-rose-900">
+                          {describeAttention(item, conflictPolicy.summary)}
+                        </p>
                         {dependentDiscardCount > 0 ? (
-                          <p className="text-xs text-amber-700">
-                            Discarding this will also clear {dependentDiscardCount} queued
-                            completion follow-up{dependentDiscardCount === 1 ? "" : "s"} that
-                            depend on it.
+                          <p className="text-sm text-amber-800">
+                            Removing this also removes {plural(dependentDiscardCount, "later step")} that
+                            depended on it.
+                          </p>
+                        ) : null}
+                        {item.lastError ? (
+                          <details className="text-xs text-slate-500">
+                            <summary className="cursor-pointer select-none">Details for the office</summary>
+                            <p className="mt-1 break-words">{item.lastError}</p>
+                          </details>
+                        ) : null}
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <Link className="field-button secondary px-3" to={getOutboxReviewHref(item)}>
+                            {item.type === "CREATE_INSPECTION" || item.type === "UPDATE_MY_JOB_STATUS"
+                              ? "Open my schedule"
+                              : "Open checklist"}
+                          </Link>
+                          {conflictPolicy.canRetry ? (
+                            <button
+                              className="field-button secondary px-3"
+                              disabled={!isOnline || syncing}
+                              onClick={() => void handleRetryConflict(item)}
+                              type="button"
+                            >
+                              Try again
+                            </button>
+                          ) : null}
+                          <button
+                            className="field-button danger px-3"
+                            onClick={() => void handleDiscardConflict(item)}
+                            onBlur={() => {
+                              if (isConfirmingDiscard) {
+                                setConfirmDiscardId(null);
+                              }
+                            }}
+                            type="button"
+                          >
+                            {isConfirmingDiscard ? "Tap again to remove" : "Remove from phone"}
+                          </button>
+                        </div>
+                        {isConfirmingDiscard ? (
+                          <p className="text-xs font-semibold text-rose-800" role="alert">
+                            {item.type === "UPLOAD_PHOTO"
+                              ? "This deletes the only copy of this photo. It can't be undone."
+                              : "This can't be undone."}
                           </p>
                         ) : null}
                       </div>
                     ) : null}
-                  </div>
-                  <span
-                    className={`rounded-full border px-3 py-1 text-[11px] font-semibold ${outboxStatusTone(
-                      item.status
-                    )}`}
-                  >
-                    {item.status}
-                  </span>
-                </div>
-                {item.status === "CONFLICT" && conflictPolicy ? (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <Link
-                      className="field-button secondary px-3"
-                      to={getOutboxReviewHref(item)}
-                    >
-                      Review Live State
-                    </Link>
-                    <button
-                      className="field-button secondary px-3"
-                      disabled={!conflictPolicy.canRetry || !isOnline || syncing}
-                      onClick={() => void handleRetryConflict(item)}
-                      type="button"
-                    >
-                      Retry Replay
-                    </button>
-                    <button
-                      className="field-button danger px-3"
-                      onClick={() => void handleDiscardConflict(item)}
-                      type="button"
-                    >
-                      Discard Item
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
-      )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {items.length > visibleItems.length ? (
+            <p className="mt-3 text-xs text-slate-500">
+              Showing the latest {visibleItems.length} of {items.length}.
+            </p>
+          ) : null}
         </>
       )}
     </section>

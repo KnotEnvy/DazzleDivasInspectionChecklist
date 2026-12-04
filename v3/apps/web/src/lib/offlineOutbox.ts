@@ -76,6 +76,8 @@ export type UploadPhotoPayload = {
   inspectionId: string;
   roomInspectionId: string;
   localPhotoId: string;
+  ownerId?: string;
+  uploadStorageId?: string;
   file: Blob;
   fileName: string;
   fileSize: number;
@@ -209,8 +211,15 @@ function normalizeOutboxItem(raw: Partial<OutboxItem> & { id: string; type: Outb
   } as OutboxItem;
 }
 
-async function db() {
-  return await openDB(DB_NAME, DB_VERSION, {
+let connection: ReturnType<typeof openDB> | undefined;
+
+function db() {
+  return connection ??= openDB(DB_NAME, DB_VERSION, {
+    blocking() {
+      void connection?.then((database) => database.close());
+      connection = undefined;
+    },
+    terminated() { connection = undefined; },
     upgrade(database, _oldVersion, _newVersion, transaction) {
       if (!database.objectStoreNames.contains(STORE)) {
         const store = database.createObjectStore(STORE, { keyPath: "id" });
@@ -229,7 +238,7 @@ async function db() {
         store.createIndex("status", "status");
       }
     },
-  });
+  }).catch((error) => { connection = undefined; throw error; });
 }
 
 async function listItemsInternal() {
@@ -602,8 +611,11 @@ export async function getOutboxItems(options?: { includeResolved?: boolean }) {
 }
 
 export async function getOutboxCount() {
-  const items = await listItemsInternal();
-  return items.filter(isOutboxActionable).length;
+  const database = await db();
+  const transaction = database.transaction(STORE);
+  const status = transaction.store.index("status");
+  const [total, synced, conflicts] = await Promise.all([transaction.store.count(), status.count("SYNCED"), status.count("CONFLICT")]);
+  return total - synced - conflicts;
 }
 
 export async function getActiveOutboxItems() {
@@ -616,20 +628,45 @@ export async function getPendingOutboxItems() {
   return items.filter((item) => item.status === "QUEUED" || item.status === "FAILED");
 }
 
-export async function setOutboxItemProcessing(id: string) {
-  const items = await listItemsInternal();
-  const item = items.find((candidate) => candidate.id === id);
+/**
+ * Atomically claims a pending (QUEUED/FAILED) item for replay and returns the
+ * freshest stored copy. Returns undefined when the item was removed, superseded,
+ * or is no longer pending, so replay never acts on a stale snapshot.
+ */
+export async function setOutboxItemProcessing(id: string): Promise<OutboxItem | undefined> {
+  const database = await db();
+  const transaction = database.transaction(STORE, "readwrite");
+  const raw = (await transaction.store.get(id)) as
+    | (Partial<OutboxItem> & { id: string; type: OutboxItemType })
+    | undefined;
+  const item = raw ? normalizeOutboxItem(raw) : undefined;
 
-  if (!item) {
-    return;
+  if (!item || (item.status !== "QUEUED" && item.status !== "FAILED")) {
+    await transaction.done;
+    return undefined;
   }
 
-  await putItem({
+  const claimed = {
     ...item,
     status: "PROCESSING",
     lastError: undefined,
     updatedAt: Date.now(),
-  });
+  } as OutboxItem;
+  await transaction.store.put(claimed);
+  await transaction.done;
+  notifyOutboxChanged();
+  return claimed;
+}
+
+export async function setPhotoUploadReceipt(id: string, storageId: string) {
+  const database = await db();
+  const transaction = database.transaction(STORE, "readwrite");
+  const item = await transaction.store.get(id) as OutboxItem | undefined;
+  if (!item || item.type !== "UPLOAD_PHOTO" || item.status !== "PROCESSING") {
+    throw new Error("Photo is no longer pending upload");
+  }
+  await transaction.store.put({ ...item, payload: { ...item.payload, uploadStorageId: storageId } });
+  await transaction.done;
 }
 
 export async function setOutboxItemResult(
@@ -640,22 +677,33 @@ export async function setOutboxItemResult(
     resultId?: string;
   }
 ) {
-  const items = await listItemsInternal();
-  const item = items.find((candidate) => candidate.id === id);
+  const database = await db();
+  const transaction = database.transaction(STORE, "readwrite");
+  const item = (await transaction.store.get(id)) as OutboxItem | undefined;
 
+  // Read and write in one transaction so a photo the cleaner removed mid-upload
+  // is never resurrected by a late replay result.
   if (!item) {
+    await transaction.done;
     return;
   }
 
-  await putItem({
+  const payload =
+    item.type === "UPLOAD_PHOTO" && params.status === "SYNCED" && params.resultId
+      ? { ...item.payload, file: new Blob([]) }
+      : item.payload;
+  await transaction.store.put({
     ...item,
+    payload,
     status: params.status,
     attempts: params.status === "SYNCED" ? item.attempts : item.attempts + 1,
     updatedAt: Date.now(),
     lastProcessedAt: Date.now(),
     lastError: params.lastError,
     resultId: params.resultId ?? item.resultId,
-  });
+  } as OutboxItem);
+  await transaction.done;
+  notifyOutboxChanged();
 }
 
 export async function resetProcessingItemsToQueued() {

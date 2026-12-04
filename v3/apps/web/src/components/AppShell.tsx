@@ -1,6 +1,7 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuthActions } from "@convex-dev/auth/react";
 import {
+  AlertTriangle,
   Building2,
   CalendarDays,
   ClipboardList,
@@ -8,11 +9,17 @@ import {
   Clock3,
   DollarSign,
   House,
+  Inbox,
+  LogOut,
   MoreHorizontal,
   ReceiptText,
+  RefreshCw,
   Shield,
   SlidersHorizontal,
+  Smartphone,
   WalletCards,
+  Wifi,
+  WifiOff,
 } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
@@ -22,13 +29,101 @@ import { useOutboxCount } from "@/hooks/useOutboxCount";
 import { useOutboxItems } from "@/hooks/useOutboxItems";
 import { useOfflineSync } from "@/app/OfflineSyncProvider";
 import { AdminNotificationBell } from "@/components/AdminNotificationBell";
+import { getOutboxReviewHref } from "@/lib/offlineReplay";
 
 const baseLink = "rounded-xl px-3 py-2 text-sm font-semibold transition";
 
-function statusPillClasses(isOnline: boolean, syncing: boolean) {
-  if (!isOnline) return "bg-slate-200 text-slate-700";
-  if (syncing) return "bg-brand-50 text-brand-700";
-  return "bg-emerald-50 text-emerald-700";
+const statusPill = "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold";
+
+// Routes that live in the admin "More" menu on phones, so the More tab can show it holds the current page.
+const ADMIN_MORE_PATHS = ["/admin", "/admin/inbox", "/admin/templates", "/checklists/new", "/history", "/invoices", "/finance"];
+const WORKER_MORE_PATHS = ["/history"];
+
+function isUnderPath(pathname: string, paths: string[]) {
+  return paths.some((path) =>
+    path === "/admin"
+      ? pathname === "/admin" || pathname === "/admin/review-changes"
+      : pathname === path || pathname.startsWith(`${path}/`)
+  );
+}
+
+/**
+ * One plain-language sync pill instead of separate Online / Queue / Conflicts counters.
+ * Order matters: a problem the cleaner must act on outranks "offline", which outranks "syncing".
+ */
+function SyncStatusPill({
+  isOnline,
+  syncing,
+  unsentCount,
+  attentionCount,
+  attentionHref,
+}: {
+  isOnline: boolean;
+  syncing: boolean;
+  unsentCount: number;
+  attentionCount: number;
+  attentionHref: string | null;
+}) {
+  if (attentionCount > 0) {
+    const text = `${attentionCount} need${attentionCount === 1 ? "s" : ""} attention`;
+    const content = (
+      <>
+        <AlertTriangle aria-hidden className="h-3.5 w-3.5" />
+        {text}
+      </>
+    );
+    const className = `${statusPill} border-rose-300 bg-rose-50 text-rose-800`;
+    return attentionHref ? (
+      <Link aria-label={`${text}. Open it to fix.`} className={`${className} hover:bg-rose-100`} to={attentionHref}>
+        {content}
+      </Link>
+    ) : (
+      <span className={className} role="status">{content}</span>
+    );
+  }
+
+  if (!isOnline) {
+    return (
+      <span
+        aria-label={unsentCount > 0 ? `Offline. ${unsentCount} saved on this phone, waiting to sync.` : "Offline"}
+        className={`${statusPill} border-slate-300 bg-slate-100 text-slate-700`}
+        role="status"
+        title={unsentCount > 0 ? "Saved on this phone. It will sync when you're back online." : undefined}
+      >
+        {unsentCount > 0 ? <Smartphone aria-hidden className="h-3.5 w-3.5" /> : <WifiOff aria-hidden className="h-3.5 w-3.5" />}
+        {unsentCount > 0 ? `Offline · ${unsentCount} saved` : "Offline"}
+      </span>
+    );
+  }
+
+  if (syncing) {
+    return (
+      <span aria-label="Syncing now" className={`${statusPill} border-brand-200 bg-brand-50 text-brand-800`} role="status">
+        <RefreshCw aria-hidden className="h-3.5 w-3.5 motion-safe:animate-spin" />
+        Syncing now
+      </span>
+    );
+  }
+
+  if (unsentCount > 0) {
+    return (
+      <span
+        aria-label={`${unsentCount} saved on this phone, waiting to sync`}
+        className={`${statusPill} border-sky-200 bg-sky-50 text-sky-800`}
+        role="status"
+      >
+        <Smartphone aria-hidden className="h-3.5 w-3.5" />
+        {unsentCount} waiting
+      </span>
+    );
+  }
+
+  return (
+    <span aria-label="Online, everything synced" className={`${statusPill} border-emerald-200 bg-emerald-50 text-emerald-800`} role="status">
+      <Wifi aria-hidden className="h-3.5 w-3.5" />
+      Online
+    </span>
+  );
 }
 
 export function AppShell() {
@@ -38,7 +133,10 @@ export function AppShell() {
   const { count } = useOutboxCount();
   const { items } = useOutboxItems();
   const { syncing } = useOfflineSync();
-  const conflictCount = items.filter((item) => item.status === "CONFLICT").length;
+  const conflictItems = items.filter((item) => item.status === "CONFLICT");
+  const conflictCount = conflictItems.length;
+  const { pathname } = useLocation();
+  const moreIsActive = isUnderPath(pathname, isAdmin ? ADMIN_MORE_PATHS : WORKER_MORE_PATHS);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
   const closeMore = useCallback(() => setMoreOpen(false), []);
@@ -47,41 +145,31 @@ export function AppShell() {
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 pb-24 pt-4 lg:px-8 lg:pb-8">
       <header className="glass-panel relative z-[45] mb-4 flex items-center justify-between gap-3 p-3 lg:p-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-2xl bg-white/90 p-0.5 shadow-sm ring-1 ring-brand-100 lg:h-14 lg:w-14">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white/90 p-0.5 shadow-sm ring-1 ring-brand-100 lg:h-14 lg:w-14">
             <img
               alt="Dazzle Divas logo"
               className="h-full w-full object-contain"
               src="/pink-dazzleLogo.WEBP"
             />
           </div>
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-brand-700">
+          <div className="min-w-0">
+            <p className="truncate text-xs font-bold uppercase tracking-[0.2em] text-brand-700">
               Dazzle Divas
             </p>
-            <h1 className="text-lg font-bold lg:text-xl">Cleaning Hub</h1>
+            <h1 className="truncate text-lg font-bold lg:text-xl">Cleaning Hub</h1>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {isAdmin ? <AdminNotificationBell /> : null}
-          <span
-            aria-label={`Connection: ${isOnline ? (syncing ? "syncing" : "online") : "offline"}`}
-            className={`rounded-full px-3 py-1 text-xs font-semibold ${statusPillClasses(isOnline, syncing)}`}
-          >
-            {isOnline ? (syncing ? "Syncing" : "Online") : "Offline"}
-          </span>
-          <span
-            aria-label={`Offline queue: ${count} items`}
-            className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700"
-          >
-            Queue: {count}
-          </span>
-          {conflictCount > 0 ? (
-            <span className="rounded-full bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700">
-              Conflicts: {conflictCount}
-            </span>
-          ) : null}
+          <SyncStatusPill
+            attentionCount={conflictCount}
+            attentionHref={conflictItems[0] ? getOutboxReviewHref(conflictItems[0]) : null}
+            isOnline={isOnline}
+            syncing={syncing}
+            unsentCount={count}
+          />
           <button className="field-button secondary px-3 hidden lg:inline-flex" onClick={() => void signOut()}>
             Sign Out
           </button>
@@ -89,7 +177,7 @@ export function AppShell() {
       </header>
 
       {/* Desktop top nav */}
-      <nav className="glass-panel mb-4 hidden items-center gap-2 p-2 lg:flex">
+      <nav aria-label="Main" className="glass-panel mb-4 hidden flex-wrap items-center gap-2 p-2 lg:flex">
         <NavLink
           to="/"
           end
@@ -155,7 +243,18 @@ export function AppShell() {
         )}
         {isAdmin && (
           <NavLink
+            to="/admin/inbox"
+            className={({ isActive }) =>
+              `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
+            }
+          >
+            <Inbox className="mr-1 inline-block h-4 w-4" /> Inbox
+          </NavLink>
+        )}
+        {isAdmin && (
+          <NavLink
             to="/admin"
+            end
             className={({ isActive }) =>
               `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
             }
@@ -204,7 +303,7 @@ export function AppShell() {
       </footer>
 
       {/* Mobile bottom nav */}
-      <nav className="bottom-nav flex items-center justify-around px-2 py-2 lg:hidden">
+      <nav aria-label="Main" className="bottom-nav flex items-center justify-around px-2 py-2 lg:hidden">
         {isAdmin ? (
           <>
             <MobileNavItem to="/" icon={<House className="h-5 w-5" />} label="Dashboard" end />
@@ -215,7 +314,9 @@ export function AppShell() {
               <button
                 aria-expanded={moreOpen}
                 aria-haspopup="true"
-                className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[11px] font-semibold text-slate-500 transition hover:bg-brand-50"
+                className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[11px] font-semibold transition ${
+                  moreIsActive || moreOpen ? "bg-brand-50 text-brand-700" : "text-slate-500 hover:bg-brand-50"
+                }`}
                 onClick={() => setMoreOpen(!moreOpen)}
                 onKeyDown={(e) => { if (e.key === "Escape") setMoreOpen(false); }}
                 type="button"
@@ -224,7 +325,15 @@ export function AppShell() {
                 More
               </button>
               {moreOpen && (
-                <div className="absolute bottom-full right-0 mb-2 w-48 rounded-2xl border border-border bg-white p-2 shadow-lg" role="menu">
+                <div className="absolute bottom-full right-0 mb-2 w-52 rounded-2xl border border-border bg-white p-2 shadow-lg" role="menu">
+                  <NavLink
+                    to="/admin/inbox"
+                    className="block rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-brand-50"
+                    onClick={() => setMoreOpen(false)}
+                    role="menuitem"
+                  >
+                    <Inbox className="mr-2 inline-block h-4 w-4" /> Inbox
+                  </NavLink>
                   <NavLink
                     to="/checklists/new"
                     className="block rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-brand-50"
@@ -243,6 +352,7 @@ export function AppShell() {
                   </NavLink>
                   <NavLink
                     to="/admin"
+                    end
                     className="block rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-brand-50"
                     onClick={() => setMoreOpen(false)}
                     role="menuitem"
@@ -279,7 +389,7 @@ export function AppShell() {
                     role="menuitem"
                     type="button"
                   >
-                    Sign Out
+                    <LogOut className="mr-2 inline-block h-4 w-4" /> Sign Out
                   </button>
                 </div>
               )}
@@ -299,7 +409,9 @@ export function AppShell() {
               <button
                 aria-expanded={moreOpen}
                 aria-haspopup="true"
-                className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[11px] font-semibold text-slate-500 transition hover:bg-brand-50"
+                className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[11px] font-semibold transition ${
+                  moreIsActive || moreOpen ? "bg-brand-50 text-brand-700" : "text-slate-500 hover:bg-brand-50"
+                }`}
                 onClick={() => setMoreOpen(!moreOpen)}
                 onKeyDown={(event) => { if (event.key === "Escape") setMoreOpen(false); }}
                 type="button"
@@ -323,7 +435,7 @@ export function AppShell() {
                     role="menuitem"
                     type="button"
                   >
-                    <Shield className="mr-2 inline-block h-4 w-4" /> Sign Out
+                    <LogOut className="mr-2 inline-block h-4 w-4" /> Sign Out
                   </button>
                 </div>
               ) : null}

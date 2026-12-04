@@ -248,6 +248,8 @@ export function AdminPage() {
           </p>
         </div>
         <div className="grid gap-2 sm:grid-cols-4">
+          <Link className="field-button secondary px-4 py-2 text-center text-sm" to="/admin/inbox">Work Order Inbox</Link>
+          <Link className="field-button secondary px-4 py-2 text-center text-sm" to="/admin/review-changes">Review Changes</Link>
           <Link className="field-button secondary px-4 py-2 text-center text-sm" to="/schedule">
             Open Dispatch Board
           </Link>

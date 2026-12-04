@@ -5,6 +5,7 @@ import { LoadingQuip } from "@/components/LoadingQuip";
 import { AuthGuard } from "@/routes/AuthGuard";
 import { RoleGuard } from "@/routes/RoleGuard";
 import { OfflineSyncProvider } from "@/app/OfflineSyncProvider";
+const WorkOrderPage = lazy(() => import('@/components/WorkOrderDesk').then(module => ({ default: module.WorkOrderPage })));
 
 const LoginPage = lazy(() =>
   import("@/routes/LoginPage").then((module) => ({ default: module.LoginPage }))
@@ -134,6 +135,8 @@ export default function App() {
         }
       >
         <Route index element={withSuspense(<DashboardPage />)} />
+        <Route path="admin/inbox" element={<RoleGuard role="ADMIN">{withSuspense(<WorkOrderPage view="inbox" />)}</RoleGuard>} />
+        <Route path="admin/review-changes" element={<RoleGuard role="ADMIN">{withSuspense(<WorkOrderPage view="history" />)}</RoleGuard>} />
         <Route path="checklists/new" element={withSuspense(<NewChecklistPage />)} />
         <Route path="checklists/active" element={withSuspense(<ActiveInspectionsPage />)} />
         <Route path="checklists/:inspectionId" element={withSuspense(<InspectionPage />)} />

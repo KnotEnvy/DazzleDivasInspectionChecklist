@@ -3,14 +3,28 @@ import { api } from "convex/_generated/api";
 import type { ConvexReactClient } from "convex/react";
 import {
   describeOutboxItem,
-  getPendingOutboxItems,
+  getOutboxItems,
   setOutboxItemProcessing,
   setOutboxItemResult,
+  setPhotoUploadReceipt as persistPhotoUploadReceipt,
   type OutboxItem,
+  type UploadPhotoOutboxItem,
   resetProcessingItemsToQueued,
 } from "@/lib/offlineOutbox";
 
 type ReplayClient = Pick<ConvexReactClient, "mutation">;
+
+type PhotoUploadReceiptSetter = (id: string, storageId: string) => Promise<void>;
+
+type UploadPhotoPayloadWithMetadata = UploadPhotoOutboxItem["payload"];
+
+export const MAX_AUTO_RETRY_ATTEMPTS = 5;
+export const BASE_RETRY_DELAY_MS = 1_000;
+export const MAX_RETRY_DELAY_MS = 30_000;
+/** Abort a stalled photo POST so a weak connection cannot pin the sync loop forever. */
+export const PHOTO_UPLOAD_TIMEOUT_MS = 120_000;
+/** Re-read the outbox after a pass so photos captured mid-flush sync in the same run. */
+export const MAX_REPLAY_PASSES = 5;
 
 export type OfflineReplayResult = {
   attempted: number;
@@ -18,6 +32,17 @@ export type OfflineReplayResult = {
   failed: number;
   conflicts: number;
   stoppedByNetwork: boolean;
+  heldCompletions: number;
+  nextRetryAt: number | null;
+};
+
+export type FlushOfflineOutboxOptions = {
+  authenticatedUserId?: string;
+  ignoreBackoff?: boolean;
+  ignoreRetryLimit?: boolean;
+  maxAttempts?: number;
+  now?: () => number;
+  setPhotoUploadReceipt?: PhotoUploadReceiptSetter;
 };
 
 export type OutboxOwnership = "SERVER" | "CLIENT";
@@ -28,6 +53,19 @@ export type ReplayConflictPolicy = {
   nextStep: string;
   canRetry: boolean;
 };
+
+const ROOM_PREREQUISITE_EVIDENCE_TYPES = new Set<OutboxItem["type"]>([
+  "SET_TASK_COMPLETED",
+  "SET_TASK_ISSUE",
+  "UPDATE_ROOM_NOTES",
+  "UPLOAD_PHOTO",
+  "REMOVE_PHOTO",
+]);
+
+const INSPECTION_PREREQUISITE_TYPES = new Set<OutboxItem["type"]>([
+  ...ROOM_PREREQUISITE_EVIDENCE_TYPES,
+  "COMPLETE_ROOM",
+]);
 
 function toErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Unknown replay failure";
@@ -41,7 +79,11 @@ function isLikelyNetworkError(message: string) {
     normalized.includes("fetch") ||
     normalized.includes("internet") ||
     normalized.includes("offline") ||
-    normalized.includes("timeout")
+    normalized.includes("timeout") ||
+    normalized.includes("timed out") ||
+    // iOS Safari reports dropped fetch connections as "TypeError: Load failed".
+    normalized.includes("load failed") ||
+    normalized.includes("connection was lost")
   );
 }
 
@@ -67,8 +109,90 @@ function isLikelyRetryablePhotoFailure(message: string) {
   return (
     normalized.includes("upload failed") ||
     normalized.includes("upload url") ||
-    normalized.includes("storage id")
+    normalized.includes("storage id") ||
+    normalized.includes("waiting for authenticated user session")
   );
+}
+
+function isMissingStorageObjectError(message: string) {
+  return message.toLowerCase().includes("photo storage id was not found");
+}
+
+function isPhotoOwnerMismatchError(message?: string) {
+  if (!message) {
+    return false;
+  }
+
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes("does not match signed-in user") ||
+    normalized.includes("different user account") ||
+    normalized.includes("captured under a different account")
+  );
+}
+
+export function getRetryBackoffMs(attempts: number) {
+  if (attempts <= 0) {
+    return 0;
+  }
+
+  return Math.min(MAX_RETRY_DELAY_MS, BASE_RETRY_DELAY_MS * 2 ** (attempts - 1));
+}
+
+export function getItemNextRetryAt(
+  item: Pick<OutboxItem, "status" | "attempts" | "lastProcessedAt" | "updatedAt" | "createdAt">,
+  maxAttempts = MAX_AUTO_RETRY_ATTEMPTS
+) {
+  if (item.status !== "FAILED" || item.attempts >= maxAttempts) {
+    return null;
+  }
+
+  const delayMs = getRetryBackoffMs(item.attempts);
+  const referenceTime = item.lastProcessedAt ?? item.updatedAt ?? item.createdAt;
+  return referenceTime + delayMs;
+}
+
+export function isCompletionHeldByPrerequisite(
+  item: OutboxItem,
+  liveItems: Iterable<OutboxItem>
+) {
+  if (item.type === "COMPLETE_ROOM") {
+    for (const candidate of liveItems) {
+      if (candidate.id === item.id || candidate.status === "SYNCED") {
+        continue;
+      }
+
+      if (
+        ROOM_PREREQUISITE_EVIDENCE_TYPES.has(candidate.type) &&
+        "roomInspectionId" in candidate.payload &&
+        candidate.payload.roomInspectionId === item.payload.roomInspectionId
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  if (item.type === "COMPLETE_INSPECTION") {
+    for (const candidate of liveItems) {
+      if (candidate.id === item.id || candidate.status === "SYNCED") {
+        continue;
+      }
+
+      if (
+        INSPECTION_PREREQUISITE_TYPES.has(candidate.type) &&
+        "inspectionId" in candidate.payload &&
+        candidate.payload.inspectionId === item.payload.inspectionId
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  return false;
 }
 
 export function classifyReplayFailureStatus(
@@ -111,10 +235,29 @@ export function getReplayConflictPolicy(item: OutboxItem): ReplayConflictPolicy 
         canRetry: false,
       };
 
+    case "UPLOAD_PHOTO":
+      if (isPhotoOwnerMismatchError(item.lastError)) {
+        return {
+          ownership: "CLIENT",
+          summary:
+            "This queued photo was captured under a different account than the one currently signed in.",
+          nextStep:
+            "Sign back in with the account that captured this photo to retry it, or discard it from the queue.",
+          canRetry: true,
+        };
+      }
+      return {
+        ownership: "CLIENT",
+        summary:
+          "Checklist evidence is client-owned, but this replay could not be applied against the current server checklist state.",
+        nextStep:
+          "Open the checklist, compare the live room state, and retry this item if the field evidence should still be kept. Discard it if the server already has the right result or the checklist changed.",
+        canRetry: true,
+      };
+
     case "SET_TASK_COMPLETED":
     case "SET_TASK_ISSUE":
     case "UPDATE_ROOM_NOTES":
-    case "UPLOAD_PHOTO":
     case "REMOVE_PHOTO":
     case "COMPLETE_ROOM":
     case "COMPLETE_INSPECTION":
@@ -151,7 +294,169 @@ export function formatConflictMessage(item: OutboxItem) {
   return `${describeOutboxItem(item)} conflicted. ${policy.summary}${error}`;
 }
 
-async function replayItem(client: ReplayClient, item: OutboxItem) {
+async function uploadPhotoBlob(
+  client: ReplayClient,
+  payload: UploadPhotoPayloadWithMetadata
+) {
+  const uploadUrl = await client.mutation(api.photos.generateUploadUrl, {
+    roomInspectionId: payload.roomInspectionId as Id<"roomInspections">,
+  });
+
+  if (typeof uploadUrl !== "string" || uploadUrl.trim().length === 0) {
+    throw new Error("Upload URL was not returned for queued photo");
+  }
+
+  const controller = typeof AbortController === "function" ? new AbortController() : undefined;
+  const timeout = controller
+    ? setTimeout(() => controller.abort(), PHOTO_UPLOAD_TIMEOUT_MS)
+    : undefined;
+
+  let response: Response;
+  let body: { storageId?: Id<"_storage"> };
+  try {
+    response = await fetch(uploadUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": payload.mimeType || "application/octet-stream",
+      },
+      body: payload.file,
+      signal: controller?.signal,
+    });
+
+    if (!response.ok) {
+      throwUploadHttpError(response.status, payload.fileName);
+    }
+
+    body = (await response.json()) as { storageId?: Id<"_storage"> };
+  } catch (error) {
+    if (error instanceof UploadHttpError) {
+      throw error;
+    }
+    // Transport failures (Safari "Load failed", truncated JSON on a dropped
+    // connection, our own timeout abort) must stay retryable, never CONFLICT.
+    const reason = controller?.signal.aborted
+      ? `network timeout after ${Math.round(PHOTO_UPLOAD_TIMEOUT_MS / 1000)}s`
+      : `network error: ${toErrorMessage(error)}`;
+    throw new Error(`Upload failed for ${payload.fileName} (${reason})`);
+  } finally {
+    if (timeout !== undefined) {
+      clearTimeout(timeout);
+    }
+  }
+
+  if (!body.storageId) {
+    throw new Error(`Upload did not return a storage id for ${payload.fileName}`);
+  }
+
+  return String(body.storageId);
+}
+
+class UploadHttpError extends Error {}
+
+function throwUploadHttpError(status: number, fileName: string): never {
+  if (status === 413 || status === 415) {
+    throw new UploadHttpError(
+      `Photo payload rejected by upload storage (HTTP ${status}) for ${fileName}`
+    );
+  }
+  throw new UploadHttpError(`Upload failed for ${fileName} (HTTP ${status})`);
+}
+
+async function savePhotoAndVerifyResponse(
+  client: ReplayClient,
+  item: UploadPhotoOutboxItem,
+  payload: UploadPhotoPayloadWithMetadata,
+  storageId: string,
+  localPhotoId: string
+) {
+  const photoId = await client.mutation(api.photos.save, {
+    storageId: storageId as Id<"_storage">,
+    roomInspectionId: payload.roomInspectionId as Id<"roomInspections">,
+    fileName: payload.fileName,
+    fileSize: payload.fileSize,
+    mimeType: payload.mimeType,
+    kind: payload.kind,
+    localPhotoId,
+  });
+
+  if (typeof photoId !== "string" || photoId.trim().length === 0) {
+    throw new Error(`Photo save returned an invalid response for ${payload.fileName}`);
+  }
+
+  const normalizedPhotoId = photoId.trim();
+  if (item.resultId && item.resultId !== normalizedPhotoId) {
+    throw new Error(
+      `Photo save response (${normalizedPhotoId}) did not match prior photo record (${item.resultId})`
+    );
+  }
+
+  return normalizedPhotoId;
+}
+
+async function replayUploadPhoto(
+  client: ReplayClient,
+  item: UploadPhotoOutboxItem,
+  context: {
+    authenticatedUserId?: string;
+    setPhotoUploadReceipt?: PhotoUploadReceiptSetter;
+  }
+) {
+  const payload = item.payload as UploadPhotoPayloadWithMetadata;
+  const ownerId = payload.ownerId?.trim();
+  if (ownerId) {
+    if (!context.authenticatedUserId) {
+      throw new Error("Waiting for authenticated user session to verify photo ownership");
+    }
+
+    if (ownerId !== context.authenticatedUserId) {
+      throw new Error("Queued photo owner does not match signed-in user");
+    }
+  }
+
+  const localPhotoId = payload.localPhotoId?.trim();
+  if (!localPhotoId) {
+    throw new Error(`Queued photo is missing localPhotoId for ${payload.fileName}`);
+  }
+
+  let storageId = payload.uploadStorageId?.trim() || undefined;
+  const usedCheckpointedStorage = Boolean(storageId);
+
+  if (!storageId) {
+    storageId = await uploadPhotoBlob(client, payload);
+    if (context.setPhotoUploadReceipt) {
+      await context.setPhotoUploadReceipt(item.id, storageId);
+    }
+  }
+
+  try {
+    return await savePhotoAndVerifyResponse(client, item, payload, storageId, localPhotoId);
+  } catch (error) {
+    if (usedCheckpointedStorage && isMissingStorageObjectError(toErrorMessage(error))) {
+      const refreshedStorageId = await uploadPhotoBlob(client, payload);
+      if (context.setPhotoUploadReceipt) {
+        await context.setPhotoUploadReceipt(item.id, refreshedStorageId);
+      }
+      return await savePhotoAndVerifyResponse(
+        client,
+        item,
+        payload,
+        refreshedStorageId,
+        localPhotoId
+      );
+    }
+
+    throw error;
+  }
+}
+
+async function replayItem(
+  client: ReplayClient,
+  item: OutboxItem,
+  context: {
+    authenticatedUserId?: string;
+    setPhotoUploadReceipt?: PhotoUploadReceiptSetter;
+  }
+) {
   switch (item.type) {
     case "CREATE_INSPECTION": {
       const result = await client.mutation(api.inspections.create, {
@@ -184,43 +489,8 @@ async function replayItem(client: ReplayClient, item: OutboxItem) {
       });
       return undefined;
 
-    case "UPLOAD_PHOTO": {
-      const uploadUrl = await client.mutation(api.photos.generateUploadUrl, {
-        roomInspectionId: item.payload.roomInspectionId as Id<"roomInspections">,
-      });
-
-      if (typeof uploadUrl !== "string") {
-        throw new Error("Upload URL was not returned for queued photo");
-      }
-
-      const response = await fetch(uploadUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": item.payload.mimeType || "application/octet-stream",
-        },
-        body: item.payload.file,
-      });
-
-      if (!response.ok) {
-        throw new Error(`Upload failed for ${item.payload.fileName}`);
-      }
-
-      const body = (await response.json()) as { storageId?: Id<"_storage"> };
-      if (!body.storageId) {
-        throw new Error(`Upload did not return a storage id for ${item.payload.fileName}`);
-      }
-
-      const photoId = await client.mutation(api.photos.save, {
-        storageId: body.storageId,
-        roomInspectionId: item.payload.roomInspectionId as Id<"roomInspections">,
-        fileName: item.payload.fileName,
-        fileSize: item.payload.fileSize,
-        mimeType: item.payload.mimeType,
-        kind: item.payload.kind,
-      });
-
-      return photoId ? String(photoId) : undefined;
-    }
+    case "UPLOAD_PHOTO":
+      return await replayUploadPhoto(client, item, context);
 
     case "REMOVE_PHOTO":
       await client.mutation(api.photos.remove, {
@@ -250,9 +520,34 @@ async function replayItem(client: ReplayClient, item: OutboxItem) {
   }
 }
 
-export async function flushOfflineOutbox(client: ReplayClient): Promise<OfflineReplayResult> {
+function isCompletionItem(item: OutboxItem) {
+  return item.type === "COMPLETE_ROOM" || item.type === "COMPLETE_INSPECTION";
+}
+
+export async function flushOfflineOutbox(
+  client: ReplayClient,
+  options?: FlushOfflineOutboxOptions
+): Promise<OfflineReplayResult> {
+  // Anything left PROCESSING was interrupted (reload, backgrounded tab, crash).
+  // Its uploadStorageId receipt, if any, survives the reset.
   await resetProcessingItemsToQueued();
-  const items = await getPendingOutboxItems();
+
+  const nowFn = options?.now ?? Date.now;
+  const maxAttempts = options?.maxAttempts ?? MAX_AUTO_RETRY_ATTEMPTS;
+  const ignoreBackoff = options?.ignoreBackoff ?? false;
+  const ignoreRetryLimit = options?.ignoreRetryLimit ?? false;
+  const setPhotoUploadReceipt =
+    options?.setPhotoUploadReceipt ?? persistPhotoUploadReceipt;
+
+  let earliestNextRetryAt: number | null = null;
+  const recordNextRetryAt = (candidate: number | null) => {
+    if (
+      candidate !== null &&
+      (earliestNextRetryAt === null || candidate < earliestNextRetryAt)
+    ) {
+      earliestNextRetryAt = candidate;
+    }
+  };
 
   const result: OfflineReplayResult = {
     attempted: 0,
@@ -260,37 +555,104 @@ export async function flushOfflineOutbox(client: ReplayClient): Promise<OfflineR
     failed: 0,
     conflicts: 0,
     stoppedByNetwork: false,
+    heldCompletions: 0,
+    nextRetryAt: null,
   };
 
-  for (const item of items) {
-    result.attempted += 1;
-    await setOutboxItemProcessing(item.id);
+  // Items decided this run (replayed, skipped by backoff/limit, or gone).
+  const visitedIds = new Set<string>();
+  // Completions still waiting on room/checklist evidence at their last check.
+  const heldIds = new Set<string>();
 
-    try {
-      const replayResultId = await replayItem(client, item);
-      await setOutboxItemResult(item.id, {
-        status: "SYNCED",
-        resultId: replayResultId,
-      });
-      result.synced += 1;
-    } catch (error) {
-      const message = toErrorMessage(error);
-      const failureStatus = classifyReplayFailureStatus(message, item.type);
+  for (let pass = 0; pass < MAX_REPLAY_PASSES && !result.stoppedByNetwork; pass += 1) {
+    // Re-read each pass so photos captured while earlier ones were uploading
+    // (and completions queued after them) sync in this same run.
+    const pendingItems = (await getOutboxItems()).filter(
+      (item) =>
+        (item.status === "QUEUED" || item.status === "FAILED") && !visitedIds.has(item.id)
+    );
+    let progressed = false;
 
-      await setOutboxItemResult(item.id, {
-        status: failureStatus,
-        lastError: message,
-      });
-
-      if (failureStatus === "FAILED") {
-        result.failed += 1;
-        result.stoppedByNetwork = true;
-        break;
+    for (const snapshotItem of pendingItems) {
+      if (isCompletionItem(snapshotItem)) {
+        // Check against live storage, not the pass snapshot: a photo may have
+        // been captured for this room after the snapshot was taken.
+        if (isCompletionHeldByPrerequisite(snapshotItem, await getOutboxItems())) {
+          heldIds.add(snapshotItem.id);
+          continue;
+        }
       }
 
-      result.conflicts += 1;
+      if (snapshotItem.status === "FAILED") {
+        if (!ignoreRetryLimit && snapshotItem.attempts >= maxAttempts) {
+          visitedIds.add(snapshotItem.id);
+          continue;
+        }
+
+        if (!ignoreBackoff) {
+          const retryAt = getItemNextRetryAt(snapshotItem, maxAttempts);
+          if (retryAt !== null && nowFn() < retryAt) {
+            recordNextRetryAt(retryAt);
+            visitedIds.add(snapshotItem.id);
+            continue;
+          }
+        }
+      }
+
+      visitedIds.add(snapshotItem.id);
+      heldIds.delete(snapshotItem.id);
+
+      // Claim the freshest stored copy. Items removed or superseded since the
+      // snapshot (deleted queued photo, cleared room completion, replaced task
+      // toggle) are skipped instead of replaying stale intent.
+      const item = await setOutboxItemProcessing(snapshotItem.id);
+      if (!item) {
+        continue;
+      }
+
+      result.attempted += 1;
+      progressed = true;
+
+      try {
+        const replayResultId = await replayItem(client, item, {
+          authenticatedUserId: options?.authenticatedUserId,
+          setPhotoUploadReceipt,
+        });
+        await setOutboxItemResult(item.id, {
+          status: "SYNCED",
+          resultId: replayResultId,
+        });
+        result.synced += 1;
+      } catch (error) {
+        const message = toErrorMessage(error);
+        const failureStatus = classifyReplayFailureStatus(message, item.type);
+        const processedAt = nowFn();
+        const nextAttempts = item.attempts + 1;
+
+        await setOutboxItemResult(item.id, {
+          status: failureStatus,
+          lastError: message,
+        });
+
+        if (failureStatus === "FAILED") {
+          result.failed += 1;
+          result.stoppedByNetwork = true;
+          if (nextAttempts < maxAttempts) {
+            recordNextRetryAt(processedAt + getRetryBackoffMs(nextAttempts));
+          }
+          break;
+        }
+
+        result.conflicts += 1;
+      }
+    }
+
+    if (!progressed) {
+      break;
     }
   }
 
+  result.heldCompletions = heldIds.size;
+  result.nextRetryAt = earliestNextRetryAt;
   return result;
 }

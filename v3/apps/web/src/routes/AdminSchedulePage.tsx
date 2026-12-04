@@ -1,8 +1,8 @@
-﻿import { useEffect, useMemo, useState } from "react";
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import type { Id } from "convex/_generated/dataModel";
 import { api } from "convex/_generated/api";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import {
   CalendarDays,
@@ -205,6 +205,42 @@ function sameLocalDate(timestamp: number, date: Date) {
   );
 }
 
+/** Parses a `?on=YYYY-MM-DD` deep-link day as a local calendar day; null when absent or malformed. */
+function parseDeepLinkDay(value: string | null) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return null;
+  }
+  const date = new Date(`${value}T12:00:00`);
+  return Number.isFinite(date.getTime()) ? startOfDayLocal(date) : null;
+}
+
+/** Rejects hand-edited or truncated ids before they reach the `v.id("jobs")` validator and crash the page. */
+function parseDeepLinkJobId(value: string | null) {
+  return value && /^[0-9a-z]{16,64}$/.test(value) ? (value as Id<"jobs">) : null;
+}
+
+const JOB_EVENT_LABELS: Record<string, string> = {
+  JOB_STATUS_UPDATED: "Status changed",
+};
+
+function formatJobEventType(eventType: string) {
+  return (
+    JOB_EVENT_LABELS[eventType] ??
+    eventType
+      .toLowerCase()
+      .split("_")
+      .filter(Boolean)
+      .map((word, index) => (index === 0 ? word[0].toUpperCase() + word.slice(1) : word))
+      .join(" ")
+  );
+}
+
+function formatStatusWord(value: unknown) {
+  return typeof value === "string" && value.length > 0
+    ? value.charAt(0) + value.slice(1).toLowerCase().replace(/_/g, " ")
+    : null;
+}
+
 function toDatetimeLocalValue(timestamp: number) {
   const date = new Date(timestamp);
   const pad = (value: number) => value.toString().padStart(2, "0");
@@ -307,6 +343,15 @@ function summarizeMetadata(metadata?: string) {
   }
   try {
     const parsed = JSON.parse(metadata) as Record<string, unknown>;
+    if (parsed.updateId && parsed.nextStatus === 'CANCELLED') {
+      const previous = formatStatusWord(parsed.previousStatus) ?? "Scheduled";
+      return `${previous} → Cancelled · Source: ${String(parsed.mailboxId)} · Message ${String(parsed.deliveryId)}`;
+    }
+    const previousStatus = formatStatusWord(parsed.previousStatus);
+    const nextStatus = formatStatusWord(parsed.nextStatus);
+    if (previousStatus && nextStatus) {
+      return `${previousStatus} → ${nextStatus}${typeof parsed.source === "string" ? ` · ${parsed.source.replace(/_/g, " ")}` : ""}`;
+    }
     const parts = Object.entries(parsed)
       .filter(([, value]) => ["string", "number", "boolean"].includes(typeof value))
       .slice(0, 3)
@@ -374,9 +419,28 @@ export function AdminSchedulePage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [viewMode, setViewMode] = useState<ViewMode>("week");
-  const [anchorDate, setAnchorDate] = useState(() => startOfDayLocal(new Date()));
-  const [selectedJobId, setSelectedJobId] = useState<Id<"jobs"> | null>(null);
-  const requestedJobId = searchParams.get("jobId") as Id<"jobs"> | null;
+  const location = useLocation();
+  const requestedDayParam = searchParams.get("on");
+  const requestedJobId = parseDeepLinkJobId(searchParams.get("jobId"));
+  const [anchorDate, setAnchorDate] = useState(
+    () => parseDeepLinkDay(requestedDayParam) ?? startOfDayLocal(new Date())
+  );
+  // Deep links (`/schedule?jobId=…&on=…#dispatch-drawer`) select that exact job immediately, before
+  // the dispatch list loads, and keep it selected until it is visible in the board. A previously
+  // selected job, the "first job" fallback, or the URL sync below must never override it.
+  const [selectedJobId, setSelectedJobIdState] = useState<Id<"jobs"> | null>(requestedJobId);
+  const deepLinkJobIdRef = useRef<Id<"jobs"> | null>(requestedJobId);
+  const lastRequestedJobIdRef = useRef<Id<"jobs"> | null>(requestedJobId);
+  const lastRequestedDayRef = useRef<string | null>(requestedDayParam);
+  const setSelectedJobId = useCallback((jobId: Id<"jobs"> | null) => {
+    // A manual pick always wins over an unresolved deep link.
+    deepLinkJobIdRef.current = null;
+    setSelectedJobIdState(jobId);
+  }, []);
+  const focusJob = useCallback((jobId: Id<"jobs">) => {
+    deepLinkJobIdRef.current = jobId;
+    setSelectedJobIdState(jobId);
+  }, []);
   const [assigneeFilter, setAssigneeFilter] = useState<"ALL" | "UNASSIGNED" | Id<"users">>("ALL");
   const [propertyFilter, setPropertyFilter] = useState<"ALL" | Id<"properties">>("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | JobStatus>("ALL");
@@ -491,7 +555,7 @@ export function AdminSchedulePage() {
     [filteredJobs]
   );
   const unassignedJobs = useMemo(
-    () => listJobs.filter((job) => getJobAssigneeNames(job).length === 0),
+    () => listJobs.filter((job) => job.status !== 'CANCELLED' && job.status !== 'COMPLETED' && getJobAssigneeNames(job).length === 0),
     [listJobs]
   );
   const monthWeeks = useMemo(() => {
@@ -558,9 +622,40 @@ export function AdminSchedulePage() {
     }
   }, [createForm.assigneeIds, eligibleCreateAssignees]);
 
+  // Same-page navigation (notification bell, Today card, inbox link) changes the URL without
+  // remounting: follow the new `on` day and the new `jobId`, replacing any earlier selection.
+  // Declared before the URL sync effect so the deep link is registered before that effect runs.
   useEffect(() => {
-    if (filteredJobs.length === 0) {
-      setSelectedJobId(null);
+    if (requestedDayParam === lastRequestedDayRef.current) {
+      return;
+    }
+    lastRequestedDayRef.current = requestedDayParam;
+    const day = parseDeepLinkDay(requestedDayParam);
+    if (day) {
+      setAnchorDate((current) => (current.getTime() === day.getTime() ? current : day));
+    }
+  }, [requestedDayParam]);
+
+  useEffect(() => {
+    if (requestedJobId === lastRequestedJobIdRef.current) {
+      return;
+    }
+    lastRequestedJobIdRef.current = requestedJobId;
+    if (requestedJobId && requestedJobId !== selectedJobId) {
+      focusJob(requestedJobId);
+    }
+  }, [focusJob, requestedJobId, selectedJobId]);
+
+  useEffect(() => {
+    if (jobs === undefined) {
+      return;
+    }
+
+    const pendingJobId = deepLinkJobIdRef.current;
+    if (pendingJobId) {
+      if (selectedJobId !== pendingJobId) {
+        setSelectedJobIdState(pendingJobId);
+      }
       return;
     }
 
@@ -568,16 +663,48 @@ export function AdminSchedulePage() {
       return;
     }
 
-    if (requestedJobId && filteredJobs.some((job) => job._id === requestedJobId)) {
-      setSelectedJobId(requestedJobId);
+    setSelectedJobIdState(filteredJobs[0]?._id ?? null);
+  }, [filteredJobs, jobs, selectedJobId]);
+
+  // Resolve a pending deep link once its detail loads: move the board to the job's real day (it
+  // wins over a stale `on`, e.g. a property-timezone date), clear filters hiding it (a CANCELLED
+  // job under a status filter), then bring the drawer and its Recent Events into view.
+  useEffect(() => {
+    const pendingJobId = deepLinkJobIdRef.current;
+    if (!pendingJobId || selectedJobId !== pendingJobId || !selectedJob || selectedJob._id !== pendingJobId) {
       return;
     }
 
-    setSelectedJobId(filteredJobs[0]._id);
-  }, [filteredJobs, requestedJobId, selectedJobId]);
+    if (selectedJob.scheduledStart < windowStart.getTime() || selectedJob.scheduledStart > windowEnd.getTime()) {
+      setAnchorDate(startOfDayLocal(new Date(selectedJob.scheduledStart)));
+      return;
+    }
+
+    if (jobs === undefined) {
+      return;
+    }
+
+    if (!filteredJobs.some((job) => job._id === pendingJobId)) {
+      if (jobs.some((job) => job._id === pendingJobId)) {
+        setAssigneeFilter("ALL");
+        setPropertyFilter("ALL");
+        setStatusFilter("ALL");
+        setJobTypeFilter("ALL");
+      }
+      return;
+    }
+
+    deepLinkJobIdRef.current = null;
+    if (location.hash === "#dispatch-drawer") {
+      const drawer = document.getElementById("dispatch-drawer");
+      const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      drawer?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+      document.getElementById("dispatch-drawer-heading")?.focus({ preventScroll: true });
+    }
+  }, [filteredJobs, jobs, location.hash, selectedJob, selectedJobId, windowEnd, windowStart]);
 
   useEffect(() => {
-    if (jobs === undefined) {
+    if (jobs === undefined || deepLinkJobIdRef.current) {
       return;
     }
 
@@ -702,7 +829,7 @@ export function AdminSchedulePage() {
         notes: createForm.notes.trim() || undefined,
       });
       toast.success("Dispatch job created");
-      setSelectedJobId(jobId);
+      focusJob(jobId);
       setAnchorDate(startOfDayLocal(new Date(scheduledStart)));
       const nextDefaults = buildDefaultCreateForm();
       setCreateConfirmArmed(false);
@@ -1305,7 +1432,7 @@ export function AdminSchedulePage() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <p className="font-semibold">{job.propertyName}</p>
-                        {job.isBackToBack && <span className="b2b-badge">B2B</span>}
+                        {job.isBackToBack && <span className="b2b-badge shrink-0">B2B</span>}
                       </div>
                       {urgency && level && (
                         <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${urgencyLabelTone(level)}`}>
@@ -1537,7 +1664,7 @@ export function AdminSchedulePage() {
                                         onClick={() => setSelectedJobId(job._id)}
                                         type="button"
                                       >
-                                        <p className="text-sm font-semibold truncate text-slate-900">{job.propertyName}</p>
+                                        <p className="text-sm font-semibold truncate text-slate-900">{job.isBackToBack && <B2BMarker />}{job.propertyName}</p>
                                         <p className={`shrink-0 text-xs ${isUnassigned ? "font-semibold text-amber-600" : "text-slate-500"}`}>
                                           {formatJobAssigneeLabel(job)}
                                         </p>
@@ -1625,7 +1752,7 @@ export function AdminSchedulePage() {
                                         type="button"
                                       >
                                         <p className="font-semibold leading-snug truncate text-slate-900">
-                                          {job.propertyName}
+                                          {job.isBackToBack && <B2BMarker />}{job.propertyName}
                                         </p>
                                         <p className={`truncate text-[10px] ${isUnassigned ? "font-semibold text-amber-600" : "text-slate-500"}`}>
                                           {formatJobAssigneeLabel(job)}
@@ -1728,7 +1855,7 @@ export function AdminSchedulePage() {
                                   type="button"
                                 >
                                   <p className="text-sm font-semibold truncate text-slate-900">
-                                    {job.propertyName}
+                                    {job.isBackToBack && <B2BMarker />}{job.propertyName}
                                   </p>
                                   <p className={`shrink-0 text-xs ${isUnassigned ? "font-semibold text-amber-600" : "text-slate-500"}`}>
                                     {formatJobAssigneeLabel(job)}
@@ -1820,7 +1947,7 @@ export function AdminSchedulePage() {
                                     type="button"
                                   >
                                     <p className="text-sm font-semibold leading-snug truncate text-slate-900">
-                                      {job.propertyName}
+                                      {job.isBackToBack && <B2BMarker />}{job.propertyName}
                                     </p>
                                     <p className={`text-xs truncate ${isUnassigned ? "font-semibold text-amber-600" : "text-slate-500"}`}>
                                       {formatJobAssigneeLabel(job)}
@@ -1863,8 +1990,8 @@ export function AdminSchedulePage() {
 
         </div>
 
-        <aside id="dispatch-drawer" className="xl:sticky xl:top-4 xl:self-start rounded-2xl border border-border bg-white p-4">
-          <h2 className="mb-3 text-lg font-bold">Dispatch Drawer</h2>
+        <aside id="dispatch-drawer" className="scroll-mt-4 xl:sticky xl:top-4 xl:self-start rounded-2xl border border-border bg-white p-4">
+          <h2 id="dispatch-drawer-heading" tabIndex={-1} className="mb-3 text-lg font-bold outline-none">Dispatch Drawer</h2>
           {!selectedJobId ? (
             <EmptyState
               icon={<CalendarDays className="h-8 w-8" />}
@@ -1879,14 +2006,21 @@ export function AdminSchedulePage() {
               <div className="skeleton h-10 rounded-xl" />
             </div>
           ) : !selectedJob ? (
-            <p className="text-sm text-slate-500">Job not found.</p>
+            <EmptyState
+              icon={<CalendarDays className="h-8 w-8" />}
+              heading="Job not found"
+              description="This job may have been deleted. Pick another job from the board or list."
+            />
           ) : (
             <div className="space-y-3">
               {/* Job header card */}
               <div className="rounded-2xl border border-border bg-slate-50 p-3">
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-semibold">{selectedJob.property?.name ?? "Unknown property"}</p>
+                  <div className="min-w-0">
+                    <p className="flex flex-wrap items-center gap-2 font-semibold">
+                      {selectedJob.property?.name ?? "Unknown property"}
+                      {selectedJob.isBackToBack && <span className="b2b-badge shrink-0">B2B</span>}
+                    </p>
                     <p className="text-xs text-slate-600">
                       {selectedJob.property?.address ?? "No address on file"}
                     </p>
@@ -1903,10 +2037,18 @@ export function AdminSchedulePage() {
                   {` | ${formatJobAssigneeLabel(selectedJob)}`}
                 </p>
 
+                {selectedJob.isBackToBack && (
+                  <p className="mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800">
+                    <span className="font-bold">Guest arrives {formatArrivalTime(selectedJob.arrivalDeadline)}</span>
+                    {selectedJob.arrivalDeadline ? ` on ${new Date(selectedJob.arrivalDeadline).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}` : ""}
+                    {" "}— the turnover must be finished before then.
+                  </p>
+                )}
+
                 {/* Compact info rows — only show non-empty fields */}
-                {(selectedJob.notes || selectedJob.arrivalDeadline || selectedJob.clientLabel || selectedJob.isBackToBack) && (
+                {(selectedJob.notes || (selectedJob.arrivalDeadline && !selectedJob.isBackToBack) || selectedJob.clientLabel) && (
                   <div className="mt-2 space-y-1 border-t border-border pt-2 text-xs text-slate-600">
-                    {selectedJob.arrivalDeadline && (
+                    {selectedJob.arrivalDeadline && !selectedJob.isBackToBack && (
                       <p><span className="font-semibold text-slate-700">Guest arrival:</span> {formatOptionalDateTime(selectedJob.arrivalDeadline)}</p>
                     )}
                     {selectedJob.clientLabel && (
@@ -2227,6 +2369,7 @@ export function AdminSchedulePage() {
 
               <section>
                 <h3 className="mb-2 text-sm font-bold text-slate-600">Recent Events</h3>
+                <Link className="mb-2 inline-block text-sm font-semibold text-brand-700 hover:underline" to={`/admin/inbox?job=${selectedJob._id}`}>View incoming requests for this job →</Link>
                 {selectedJob.events.length === 0 ? (
                   <p className="text-xs text-slate-400">No events recorded yet.</p>
                 ) : (
@@ -2236,7 +2379,7 @@ export function AdminSchedulePage() {
                       return (
                         <div key={event._id} className="rounded-2xl border border-border bg-slate-50 p-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-sm font-semibold">{event.eventType}</p>
+                            <p className="text-sm font-semibold">{formatJobEventType(event.eventType)}</p>
                             <p className="text-xs text-slate-500">{new Date(event.createdAt).toLocaleString()}</p>
                           </div>
                           {summaryText && <p className="mt-1 text-xs text-slate-500">{summaryText}</p>}
@@ -2252,6 +2395,24 @@ export function AdminSchedulePage() {
       </section>
     </div>
   );
+}
+
+/** Compact B2B flag for dense board cards; sits before the (truncating) property name so it is never cut off. */
+function B2BMarker() {
+  return (
+    <span
+      className="mr-1 inline-flex shrink-0 items-center rounded-full border border-rose-300 bg-rose-100 px-1.5 align-middle text-[10px] font-bold leading-4 tracking-wider text-rose-700"
+      title="B2B turnover: guest arrives 4:00 PM"
+    >
+      B2B<span className="sr-only"> turnover, guest arrives 4:00 PM</span>
+    </span>
+  );
+}
+
+function formatArrivalTime(timestamp?: number) {
+  return timestamp
+    ? new Date(timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+    : "4:00 PM";
 }
 
 function statusLeftBorder(status: JobStatus) {
@@ -2290,11 +2451,11 @@ function JobRow({
               {new Date(job.scheduledStart).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
             </p>
             <span className="truncate text-sm font-semibold text-slate-700">{job.propertyName}</span>
-            {job.isBackToBack && <span className="b2b-badge">B2B</span>}
+            {job.isBackToBack && <span className="b2b-badge shrink-0">B2B</span>}
           </div>
           <p className="mt-0.5 text-xs text-slate-500">
             {formatJobAssigneeLabel(job)} &middot; {job.isBackToBack ? "B2B Turnover" : job.jobType}
-            {job.priority && job.priority !== "MEDIUM" ? ` &middot; ${job.priority}` : ""}
+            {job.priority && job.priority !== "MEDIUM" ? ` · ${job.priority}` : ""}
           </p>
         </div>
         <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusTone(job.status)}`}>

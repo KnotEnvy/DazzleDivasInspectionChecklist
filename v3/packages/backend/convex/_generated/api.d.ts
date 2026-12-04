@@ -25,6 +25,7 @@ import type * as lib_inspectionReporting from "../lib/inspectionReporting.js";
 import type * as lib_invoices from "../lib/invoices.js";
 import type * as lib_jobDeletion from "../lib/jobDeletion.js";
 import type * as lib_jobLifecycle from "../lib/jobLifecycle.js";
+import type * as lib_jobStatusChange from "../lib/jobStatusChange.js";
 import type * as lib_onboardingEmail from "../lib/onboardingEmail.js";
 import type * as lib_permissions from "../lib/permissions.js";
 import type * as lib_photoRetention from "../lib/photoRetention.js";
@@ -44,6 +45,7 @@ import type * as servicePlans from "../servicePlans.js";
 import type * as taskResults from "../taskResults.js";
 import type * as templates from "../templates.js";
 import type * as users from "../users.js";
+import type * as workOrderUpdates from "../workOrderUpdates.js";
 
 import type {
   ApiFromModules,
@@ -69,6 +71,7 @@ declare const fullApi: ApiFromModules<{
   "lib/invoices": typeof lib_invoices;
   "lib/jobDeletion": typeof lib_jobDeletion;
   "lib/jobLifecycle": typeof lib_jobLifecycle;
+  "lib/jobStatusChange": typeof lib_jobStatusChange;
   "lib/onboardingEmail": typeof lib_onboardingEmail;
   "lib/permissions": typeof lib_permissions;
   "lib/photoRetention": typeof lib_photoRetention;
@@ -88,6 +91,7 @@ declare const fullApi: ApiFromModules<{
   taskResults: typeof taskResults;
   templates: typeof templates;
   users: typeof users;
+  workOrderUpdates: typeof workOrderUpdates;
 }>;
 
 /**

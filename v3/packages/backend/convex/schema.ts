@@ -121,6 +121,10 @@ const schema = defineSchema({
     .index("by_property_active", ["propertyId", "isActive"]),
 
   jobs: defineTable({
+    providerWorkOrder: v.optional(v.object({
+      provider: v.string(), clientId: v.string(), propertyKey: v.string(),
+      unit: v.string(), providerJobId: v.string(), revision: v.number(),
+    })),
     propertyId: v.id("properties"),
     servicePlanId: v.optional(v.id("servicePlans")),
     jobType: v.union(
@@ -163,6 +167,7 @@ const schema = defineSchema({
     .index("by_property_start", ["propertyId", "scheduledStart"])
     .index("by_service_plan", ["servicePlanId"])
     .index("by_service_plan_start", ["servicePlanId", "scheduledStart"])
+    .index("by_provider_order", ["providerWorkOrder.providerJobId"])
     .index("by_assignee", ["assigneeId"])
     .index("by_assignee_start", ["assigneeId", "scheduledStart"])
     .index("by_assignee_status_start", ["assigneeId", "status", "scheduledStart"])
@@ -171,6 +176,14 @@ const schema = defineSchema({
     .index("by_status_completed_at", ["status", "completedAt"])
     .index("by_scheduled_start", ["scheduledStart"])
     .index("by_linked_inspection", ["linkedInspectionId"]),
+
+  workOrderUpdates: defineTable({
+    mailboxId: v.string(), deliveryId: v.string(), summary: v.string(),
+    state: v.union(v.literal('pending'), v.literal('approved'), v.literal('stale'), v.literal('review'), v.literal('ignored')),
+    jobId: v.optional(v.id('jobs')), workDate: v.optional(v.string()), unit: v.optional(v.string()),
+    expectedState: v.optional(v.string()), proposedBy: v.optional(v.id('users')),
+    reviewedBy: v.optional(v.id('users')), reviewedAt: v.optional(v.number()),
+  }).index('by_delivery', ['mailboxId', 'deliveryId']).index('by_state', ['state']).index('by_reviewed', ['reviewedAt']).index('by_job', ['jobId']),
 
   jobEvents: defineTable({
     jobId: v.id("jobs"),
@@ -275,6 +288,8 @@ const schema = defineSchema({
     storageId: v.id("_storage"),
     roomInspectionId: v.id("roomInspections"),
     inspectionId: v.id("inspections"),
+    uploadedById: v.optional(v.id("users")),
+    localPhotoId: v.optional(v.string()),
     fileName: v.string(),
     fileSize: v.number(),
     mimeType: v.string(),
@@ -289,7 +304,12 @@ const schema = defineSchema({
   })
     .index("by_room_inspection", ["roomInspectionId"])
     .index("by_inspection", ["inspectionId"])
-    .index("by_storage_id", ["storageId"]),
+    .index("by_storage_id", ["storageId"])
+    .index("by_room_actor_local_photo", [
+      "roomInspectionId",
+      "uploadedById",
+      "localPhotoId",
+    ]),
 
 
   financePropertyConfigs: defineTable({

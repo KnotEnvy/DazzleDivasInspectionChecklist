@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { getOutboxItems, type OutboxItem } from "@/lib/offlineOutbox";
 
 export function useOutboxItems(options?: { includeResolved?: boolean }) {
   const includeResolved = options?.includeResolved === true;
   const [items, setItems] = useState<OutboxItem[]>([]);
+  const { user } = useCurrentUser();
+  const visibleItems = useMemo(() => items.filter((item) => item.type !== "UPLOAD_PHOTO" || !item.payload.ownerId || item.payload.ownerId === user?._id), [items, user?._id]);
 
   const refresh = useCallback(async () => {
     setItems(await getOutboxItems({ includeResolved }));
@@ -20,7 +23,7 @@ export function useOutboxItems(options?: { includeResolved?: boolean }) {
   }, [refresh]);
 
   return {
-    items,
+    items: visibleItems,
     refresh,
   };
 }

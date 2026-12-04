@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,12 +18,10 @@ if (convexArgs.length === 0) {
 
 await mkdir(convexTmpDir, { recursive: true });
 
-const convexCommand = path.join(
-  backendDir,
-  "node_modules",
-  ".bin",
-  process.platform === "win32" ? "convex.exe" : "convex"
-);
+const convexBinName = process.platform === "win32" ? "convex.exe" : "convex";
+const backendConvexCommand = path.join(backendDir, "node_modules", ".bin", convexBinName);
+const rootConvexCommand = path.join(projectRoot, "node_modules", ".bin", convexBinName);
+const convexCommand = existsSync(backendConvexCommand) ? backendConvexCommand : rootConvexCommand;
 const child = spawn(convexCommand, convexArgs, {
   cwd: backendDir,
   env: {

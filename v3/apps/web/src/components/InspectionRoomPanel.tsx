@@ -1,4 +1,4 @@
-import { ChangeEvent, KeyboardEvent, useEffect, useId, useState } from "react";
+import { ChangeEvent, KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { Id } from "convex/_generated/dataModel";
 import { Camera, ChevronDown, ChevronUp, Download } from "lucide-react";
@@ -38,7 +38,9 @@ type InspectionRoomPanelProps = {
   taskIssueDrafts: Record<string, string>;
   roomNotes: string;
   photoKind: PhotoKind;
-  pendingDirectPhotoCount: number;
+  savingPhotoCount: number;
+  unsavedPhotoCount: number;
+  onRetryPhotos: () => void;
   confirmAction: string | null;
   savingTaskId: Id<"taskResults"> | null;
   savingIssueTaskId: Id<"taskResults"> | null;
@@ -126,22 +128,38 @@ async function savePhotoBackup(photo: { blob?: Blob; fileName: string; mimeType:
   return "downloaded";
 }
 
-function PendingPhotoPreview({ blob, alt }: { blob?: Blob; alt: string }) {
+function PendingPhotoPreview({
+  blob,
+  alt,
+  previewKey,
+}: {
+  blob?: Blob;
+  alt: string;
+  previewKey: string;
+}) {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  // Every outbox refresh re-reads IndexedDB and hands us a new Blob instance for
+  // the same immutable local photo. Keying the object URL on the stable
+  // localPhotoId (not Blob identity) keeps previews from being revoked and
+  // re-created on each PROCESSING/FAILED transition during a weak-signal sync.
+  const blobRef = useRef(blob);
+  blobRef.current = blob;
+  const hasBlob = Boolean(blob && blob.size > 0);
 
   useEffect(() => {
-    if (!blob) {
+    const currentBlob = blobRef.current;
+    if (!currentBlob || currentBlob.size === 0) {
       setPreviewUrl(null);
       return;
     }
 
-    const objectUrl = URL.createObjectURL(blob);
+    const objectUrl = URL.createObjectURL(currentBlob);
     setPreviewUrl(objectUrl);
 
     return () => {
       URL.revokeObjectURL(objectUrl);
     };
-  }, [blob]);
+  }, [previewKey, hasBlob]);
 
   if (!previewUrl) {
     return (
@@ -151,7 +169,7 @@ function PendingPhotoPreview({ blob, alt }: { blob?: Blob; alt: string }) {
     );
   }
 
-  return <img alt={alt} className="h-40 w-full object-cover" src={previewUrl} />;
+  return <img alt={alt} className="h-40 w-full object-cover" decoding="async" loading="lazy" src={previewUrl} />;
 }
 
 export function InspectionRoomPanel(props: InspectionRoomPanelProps) {
@@ -161,7 +179,9 @@ export function InspectionRoomPanel(props: InspectionRoomPanelProps) {
     taskIssueDrafts,
     roomNotes,
     photoKind,
-    pendingDirectPhotoCount,
+    savingPhotoCount,
+    unsavedPhotoCount,
+    onRetryPhotos,
     confirmAction,
     savingTaskId,
     savingIssueTaskId,
@@ -211,9 +231,9 @@ export function InspectionRoomPanel(props: InspectionRoomPanelProps) {
   }
 
   const roomTasksComplete = room.taskResults.every((task) => task.completed);
-  const effectivePhotoCount = room.photos.length + pendingDirectPhotoCount;
+  const effectivePhotoCount = room.photos.filter((photo) => !photo.hasConflict).length;
   const roomHasEnoughPhotos = effectivePhotoCount >= room.requiredPhotoMin;
-  const hasAnyPhotoCards = room.photos.length > 0 || pendingDirectPhotoCount > 0;
+  const hasAnyPhotoCards = room.photos.length > 0;
   const prefersAndroidCameraCapture = isAndroidDevice();
 
   function handleFileLabelKeyDown(event: KeyboardEvent<HTMLLabelElement>) {
@@ -433,14 +453,19 @@ export function InspectionRoomPanel(props: InspectionRoomPanelProps) {
               ) : null}
             </div>
             <p className="text-xs font-normal text-slate-500">
-              Pending local photos can be backed up to Photos or Files below if you need a manual
-              fallback.
+              Take your next photo without waiting for an upload. Keep this page open until the photos are saved on this device.
             </p>
-            {pendingDirectPhotoCount > 0 ? (
-              <p className="inline-flex items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
-                <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-brand-500" />
-                {pendingDirectPhotoCount} photo{pendingDirectPhotoCount === 1 ? "" : "s"} uploading
+            {savingPhotoCount > 0 ? (
+              <p role="status" className="inline-flex items-center gap-1.5 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
+                <span aria-hidden="true" className="inline-block h-2 w-2 motion-safe:animate-pulse rounded-full bg-brand-500" />
+                Saving {savingPhotoCount} photo{savingPhotoCount === 1 ? "" : "s"} on this device…
               </p>
+            ) : null}
+            {unsavedPhotoCount > 0 ? (
+              <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                {unsavedPhotoCount} not saved. Check device storage, then retry before leaving this room.
+                <button type="button" className="field-button secondary mt-2 px-4" onClick={onRetryPhotos}>Retry saving</button>
+              </div>
             ) : null}
           </div>
         </div>
@@ -474,7 +499,7 @@ export function InspectionRoomPanel(props: InspectionRoomPanelProps) {
                       src={photo.url}
                     />
                   ) : photo.blob ? (
-                    <PendingPhotoPreview alt={photo.fileName} blob={photo.blob} />
+                    <PendingPhotoPreview alt={photo.fileName} blob={photo.blob} previewKey={String(photo._id)} />
                   ) : (
                     <div className={`flex h-40 items-center justify-center text-sm ${
                       photo.hasConflict
@@ -502,8 +527,8 @@ export function InspectionRoomPanel(props: InspectionRoomPanelProps) {
                       {photo.hasConflict
                         ? <span className="font-semibold text-rose-600"> | needs review</span>
                         : photo.isPendingUpload
-                          ? <span className="font-semibold text-amber-600"> | queued locally</span>
-                          : ""}
+                          ? <span className="font-semibold text-brand-700"> · Saved on device · Awaiting sync</span>
+                          : <span> · Synced</span>}
                     </p>
                   </div>
                   {photo.blob ? (
@@ -551,23 +576,6 @@ export function InspectionRoomPanel(props: InspectionRoomPanelProps) {
                       {removingPhotoId === photo._id ? "Removing..." : "Remove Photo"}
                     </button>
                   )}
-                </div>
-              </div>
-            ))}
-            {Array.from({ length: pendingDirectPhotoCount }).map((_, index) => (
-              <div
-                key={`pending-direct-photo-${index}`}
-                className="overflow-hidden rounded-2xl border border-brand-200 bg-white"
-              >
-                <div className="flex h-40 flex-col items-center justify-center gap-2 bg-brand-50/50">
-                  <span className="inline-block h-3 w-3 animate-pulse rounded-full bg-brand-400" />
-                  <span className="text-sm font-semibold text-brand-700">Uploading...</span>
-                </div>
-                <div className="space-y-1 p-3">
-                  <p className="text-sm font-semibold text-slate-800">Upload in progress</p>
-                  <p className="text-xs text-slate-500">
-                    This photo will appear here when the upload finishes.
-                  </p>
                 </div>
               </div>
             ))}
@@ -643,7 +651,7 @@ export function InspectionRoomPanel(props: InspectionRoomPanelProps) {
           <div className="animate-slide-up flex gap-2">
             <button
               className="field-button danger flex-1 px-4"
-              disabled={completingRoomId === room._id}
+              disabled={!canCompleteRoom || completingRoomId === room._id}
               onClick={() => {
                 setConfirmAction(null);
                 void onCompleteRoom();
