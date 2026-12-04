@@ -11,6 +11,7 @@ import {
   servicePlanTypeValidator,
 } from "./lib/validators";
 import { getJobDeleteBlockReason } from "./lib/jobDeletion";
+import { describeJobStatusChange } from "./lib/jobStatusChange";
 import {
   getChecklistActiveLimitBlockReason,
   getJobChecklistStartTiming,
@@ -872,18 +873,13 @@ export const updateStatus = mutation({
       });
     }
 
-    await ctx.db.patch(job._id, {
-      status: args.status,
-    });
+    const change = describeJobStatusChange(job.status, args.status);
+    await ctx.db.patch(job._id, change.patch);
 
     await recordJobEvent(ctx, {
       jobId: job._id,
       actorId: actor._id,
-      eventType: "JOB_STATUS_UPDATED",
-      metadata: {
-        previousStatus: job.status,
-        nextStatus: args.status,
-      },
+      ...change.event,
     });
 
     if (args.status === "IN_PROGRESS") {

@@ -6,6 +6,8 @@
     "packages/*"
   ],
   "scripts": {
+    "stage:hq": "node staging/server.mjs",
+    "test:hq": "node --test staging/*.test.mjs",
     "dev": "concurrently -n backend,web -c blue,green \"bun run dev:backend\" \"bun run dev:web\"",
     "sync:env": "bun scripts/sync-env.mjs",
     "setup:auth": "bun run --cwd packages/backend setup:auth",
