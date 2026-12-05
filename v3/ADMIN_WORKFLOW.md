@@ -37,3 +37,33 @@ The mailbox route `great-ocean-gmail` accepts both **Breezeway** and **Track** w
 - Sign in as an existing admin. **Dashboard → Today → What changed?** shows a matched request, its source reference, its job, and the before/after. **Approve cancellation** is the only action that changes the job. Follow **View job in schedule** to open the correct week and see the status event in **Recent Events**.
 - **Admin → Work Order Inbox → Record an incoming request** accepts a mailbox label, stable delivery reference, optional provider order ID and notice text. It retains normalized facts, not the entered message. Unknown identity, conflicting dates or an arrival cancellation stay held, without a job mutation. **Review Changes** shows pending decisions and links to **Decision history**. No mail service is configured or invoked.
 - For a genuinely isolated local Convex backend only: `workOrderUpdates:seedLocalExample` is an **internal** mutation accepting `{adminId}` of an existing active synthetic admin (`.invalid` email). It also requires an HTTP loopback `CONVEX_SITE_URL` and backend flag `DAZZLE_HQ_FIXTURES=1`. It creates a dedicated sample property, December 6 and 8 jobs, and synthetic notices, deduplicated on repeat. It never looks up a real unit by name. There is no persona picker or seed control in the web app. Without a verified local backend and authenticated synthetic account, do not run the app against an unknown URL. `staging/server.mjs` is the previous logic demonstrator, **not** this app.
+
+## V3 Live UX Edition Switcher (Staging Explorer)
+
+Staff can compare the three first-principles UX flows live in the same app, without a separate build or data copy.
+
+| Edition | Name in the switcher | Admin view intent |
+| --- | --- | --- |
+| 1 | `Edition 1: Guided One-Thumb Deck` (short label "Focus Deck") | Decision stream: intake, Victoria holder queue, and dispatch decisions one card at a time |
+| 2 | `Edition 2: Spatial Runway & Jewel Bento` (short label "Spatial Bento") | Split-pane operations cockpit: 7-day runway, crew lanes, intake radar, room progress |
+| 3 | `Edition 3: Joyful Butterfly Companion` (short label "Butterfly Story") | Morning briefing led by the Dazzle Butterfly, then a chronological operations river |
+
+### How to switch
+
+- **Flow Lab bar (top of the app).** Click `Edition 1`, `2` or `3` in the radio group. The layers button opens a comparison guide with a **Try live** button for each edition.
+- **Keyboard:** `Alt+1`, `Alt+2`, `Alt+3`. These are ignored while the cursor is in a text field, so they never interrupt typing. On macOS, Option+digit usually types a symbol instead, so use the bar or the URL on a Mac.
+- **URL:** `?edition=1`, `?edition=2` or `?edition=3`. The URL also accepts `focus`, `bento` and `story`. Opening a URL with the parameter saves that choice in this browser.
+- **Default and persistence:** the choice is saved in this browser's local storage under `dazzle_v3_ux_edition`. A new browser or private window starts on Edition 1.
+
+### What stays the same across editions
+
+Switching changes the layout only. All three editions:
+
+- use the live Convex dev/staging deployment `festive-crocodile-100`, so a job, photo or invoice created in one edition appears in the others;
+- replay offline photo uploads from the same outbox;
+- route Great Ocean schedule emails to the Victoria holder until an admin assigns a cleaner (see the Today section above);
+- keep the Finance boundaries from the top of this file:
+  - `OPEN` means the invoice was issued and is awaiting payment. It does not mean it was emailed.
+  - Approved payroll means the amount is approved for payroll. It is not a payout.
+
+Never point a local `.env.local` at `stoic-dinosaur-501`. That is the production deployment. Both `apps/web/.env.local` and `packages/backend/.env.local` should name `festive-crocodile-100`.

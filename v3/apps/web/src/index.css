@@ -80,8 +80,8 @@
   --color-muted: #475569;
   --color-border: #dbe5ef;
 
-  --font-display: "Sora", "Trebuchet MS", sans-serif;
-  --font-body: "Manrope", "Segoe UI", sans-serif;
+  --font-display: "Sora", "Trebuchet MS", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
+  --font-body: "Manrope", "Segoe UI", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
 
   /* Motion tokens → `ease-spring`, `ease-out-soft` utilities */
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
@@ -160,9 +160,15 @@ textarea {
   font: inherit;
 }
 
-a {
-  color: inherit;
-  text-decoration: none;
+/*
+ * Layered so Tailwind `text-*` utilities (e.g. `text-white` on a <Link> button)
+ * win over this reset — unlayered rules beat every @layer in the cascade.
+ */
+@layer base {
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
 }
 
 ::selection {
@@ -1197,4 +1203,163 @@ input[type="checkbox"] {
   box-shadow:
     0 0 0 4px rgba(255,255,255,0.48),
     0 6px 12px rgba(217, 25, 164, 0.2);
+}
+
+/* ─────────────────────────────  Living Dazzle Butterfly Mascot  ───────────────────────────── */
+
+.dz-bf-aura {
+  background: radial-gradient(
+    circle,
+    rgba(236, 72, 153, 0.28) 0%,
+    rgba(34, 211, 238, 0.2) 48%,
+    rgba(251, 191, 36, 0.08) 70%,
+    transparent 100%
+  );
+}
+
+.dz-bf-svg {
+  overflow: visible;
+  filter: drop-shadow(0 6px 14px rgba(131, 24, 67, 0.22));
+}
+
+.dz-bf-wing-left {
+  transform-origin: 78px 74px;
+}
+
+.dz-bf-wing-right {
+  transform-origin: 82px 74px;
+}
+
+.dz-bf-body {
+  transform-origin: 80px 72px;
+}
+
+.dz-bf-sparkle-burst::before,
+.dz-bf-sparkle-burst::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: currentColor;
+}
+
+.dz-bf-sparkle-burst::before {
+  transform: scaleX(0.32);
+}
+
+.dz-bf-sparkle-burst::after {
+  transform: scaleY(0.32);
+}
+
+@keyframes dz-bf-hover-idle {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(-3deg); }
+  25% { transform: translate3d(2px, -4px, 0) rotate(1.5deg); }
+  50% { transform: translate3d(0, -7px, 0) rotate(4deg); }
+  75% { transform: translate3d(-2px, -3px, 0) rotate(-1deg); }
+}
+
+@keyframes dz-bf-wing-l-idle {
+  0%, 100% { transform: scaleX(1) rotate(0deg) skewY(0deg); }
+  45% { transform: scaleX(0.52) rotate(5deg) skewY(4deg); }
+  55% { transform: scaleX(0.58) rotate(4deg) skewY(3deg); }
+}
+
+@keyframes dz-bf-wing-r-idle {
+  0%, 100% { transform: scaleX(1) rotate(0deg) skewY(0deg); }
+  45% { transform: scaleX(0.52) rotate(-5deg) skewY(-4deg); }
+  55% { transform: scaleX(0.58) rotate(-4deg) skewY(-3deg); }
+}
+
+@keyframes dz-bf-wing-l-fast {
+  0%, 100% { transform: scaleX(1.03) rotate(-2deg); }
+  50% { transform: scaleX(0.34) rotate(8deg) skewY(6deg); }
+}
+
+@keyframes dz-bf-wing-r-fast {
+  0%, 100% { transform: scaleX(1.03) rotate(2deg); }
+  50% { transform: scaleX(0.34) rotate(-8deg) skewY(-6deg); }
+}
+
+@keyframes dz-bf-wing-l-rest {
+  0%, 100% { transform: scaleX(0.96) rotate(1deg); }
+  50% { transform: scaleX(0.82) rotate(3deg); }
+}
+
+@keyframes dz-bf-wing-r-rest {
+  0%, 100% { transform: scaleX(0.96) rotate(-1deg); }
+  50% { transform: scaleX(0.82) rotate(-3deg); }
+}
+
+@keyframes dz-bf-joy-flight {
+  0% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+  22% { transform: translate3d(5px, -14px, 0) scale(1.16) rotate(10deg); }
+  48% { transform: translate3d(-6px, -18px, 0) scale(1.2) rotate(-9deg); }
+  75% { transform: translate3d(3px, -7px, 0) scale(1.08) rotate(4deg); }
+  100% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+}
+
+@keyframes dz-bf-sparkle-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.2) rotate(0deg);
+  }
+  28% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--dz-sx, 0px), var(--dz-sy, -24px), 0) scale(var(--dz-sscale, 1)) rotate(75deg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dz-bf-mood-idle {
+    animation: dz-bf-hover-idle 4.2s ease-in-out infinite;
+  }
+  .dz-bf-mood-idle .dz-bf-wing-left {
+    animation: dz-bf-wing-l-idle 2.4s ease-in-out infinite;
+  }
+  .dz-bf-mood-idle .dz-bf-wing-right {
+    animation: dz-bf-wing-r-idle 2.4s ease-in-out infinite;
+  }
+
+  .dz-bf-mood-guiding,
+  .dz-bf-mood-flutter {
+    animation: dz-bf-hover-idle 2.6s ease-in-out infinite;
+  }
+  .dz-bf-mood-guiding .dz-bf-wing-left,
+  .dz-bf-mood-flutter .dz-bf-wing-left {
+    animation: dz-bf-wing-l-fast 0.65s ease-in-out infinite;
+  }
+  .dz-bf-mood-guiding .dz-bf-wing-right,
+  .dz-bf-mood-flutter .dz-bf-wing-right {
+    animation: dz-bf-wing-r-fast 0.65s ease-in-out infinite;
+  }
+
+  .dz-bf-mood-resting .dz-bf-wing-left {
+    animation: dz-bf-wing-l-rest 5.2s ease-in-out infinite;
+  }
+  .dz-bf-mood-resting .dz-bf-wing-right {
+    animation: dz-bf-wing-r-rest 5.2s ease-in-out infinite;
+  }
+
+  .dz-bf-mood-celebrate {
+    animation: dz-bf-joy-flight 1.25s var(--ease-spring) both;
+  }
+  .dz-bf-mood-celebrate .dz-bf-wing-left {
+    animation: dz-bf-wing-l-fast 0.22s ease-in-out 5;
+  }
+  .dz-bf-mood-celebrate .dz-bf-wing-right {
+    animation: dz-bf-wing-r-fast 0.22s ease-in-out 5;
+  }
+
+  .dz-bf-sparkle-burst {
+    animation: dz-bf-sparkle-pop 0.95s var(--ease-out-soft) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dz-bf-sparkle-burst {
+    display: none;
+  }
 }

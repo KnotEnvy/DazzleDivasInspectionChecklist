@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Flame, Heart, Shuffle, Sparkles, Star, Users } from "lucide-react";
-import { ButterflyIcon } from "@/components/ButterflyEmptyState";
+import { DazzleButterfly } from "@/components/DazzleButterfly";
 import {
   getDailyMessage,
   getTimeGreeting,
@@ -117,8 +117,15 @@ export function MotivationBanner({ userName }: MotivationBannerProps) {
       </div>
 
       {/* Butterfly accent */}
-      <div aria-hidden className="animate-flutter pointer-events-none absolute right-3 top-3 h-14 w-14 opacity-90 sm:right-5 sm:top-4 sm:h-16 sm:w-16">
-        <ButterflyIcon />
+      <div className="absolute right-3 top-3 z-10 sm:right-5 sm:top-4">
+        <DazzleButterfly
+          celebrateKey={count}
+          className="flex-row-reverse"
+          interactive
+          label="Daily Spark butterfly"
+          mood="idle"
+          size="md"
+        />
       </div>
 
       <div className="relative">

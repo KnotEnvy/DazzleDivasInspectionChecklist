@@ -248,7 +248,7 @@ function PhotoStatusBadge({ state }: { state: PhotoSyncState | "saving" }) {
 function studioMicroCopy(count: number, required: number) {
   if (count === 0) {
     return required > 0
-      ? "Show off that sparkle — snap your first shot! 📸"
+      ? "Show off that sparkle — snap your first shot!"
       : "No photos required here, but a proud shot never hurts.";
   }
   if (count < required) {
@@ -513,7 +513,7 @@ export function InspectionRoomPanel(props: InspectionRoomPanelProps) {
               className="inline-flex items-center gap-1 rounded-full bg-emerald-400 px-3 py-1 text-xs font-extrabold text-emerald-950 shadow-lg shadow-emerald-500/30 motion-safe:animate-[dz-check-pop_0.45s_cubic-bezier(0.22,1,0.36,1)_both]"
               role="status"
             >
-              Photo minimum met! ✨
+              Photo minimum met!
             </span>
           ) : null}
         </div>

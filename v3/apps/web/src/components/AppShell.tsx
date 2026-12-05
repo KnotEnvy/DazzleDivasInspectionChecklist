@@ -33,6 +33,8 @@ import { useOutboxCount } from "@/hooks/useOutboxCount";
 import { useOutboxItems } from "@/hooks/useOutboxItems";
 import { useOfflineSync } from "@/app/OfflineSyncProvider";
 import { AdminNotificationBell } from "@/components/AdminNotificationBell";
+import { DazzleButterfly } from "@/components/DazzleButterfly";
+import { EditionSwitcher } from "@/editions/EditionSwitcher";
 import { getOutboxReviewHref } from "@/lib/offlineReplay";
 
 const statusPill =
@@ -330,6 +332,9 @@ export function AppShell() {
                 Cleaning Hub
               </span>
             </span>
+            <span className="hidden shrink-0 sm:inline-flex">
+              <DazzleButterfly mood="idle" size="xs" />
+            </span>
           </Link>
 
           <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
@@ -383,6 +388,10 @@ export function AppShell() {
           </div>
         </nav>
       </header>
+
+      <div className="mb-3 md:mb-4">
+        <EditionSwitcher isAdmin={isAdmin} />
+      </div>
 
       <main className="glass-panel flex-1 p-4 outline-none sm:p-5 lg:p-6" id="main-content" tabIndex={-1}>
         <Outlet />

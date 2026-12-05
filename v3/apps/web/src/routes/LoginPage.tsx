@@ -16,7 +16,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { LoadingQuip } from "@/components/LoadingQuip";
-import { ButterflyIcon } from "@/components/ButterflyEmptyState";
+import { DazzleButterfly } from "@/components/DazzleButterfly";
 
 function formatAuthErrorMessage(error: unknown) {
   if (!(error instanceof Error)) {
@@ -120,8 +120,14 @@ export function LoginPage() {
             </div>
 
             <div className="relative mt-10">
-              <div aria-hidden className="animate-flutter mb-6 h-24 w-24 drop-shadow-[0_12px_24px_rgba(15,23,42,0.35)]">
-                <ButterflyIcon />
+              <div className="mb-6 flex items-center">
+                <DazzleButterfly
+                  className="drop-shadow-[0_12px_24px_rgba(15,23,42,0.35)]"
+                  interactive
+                  label="Dazzle Divas butterfly mascot"
+                  mood="guiding"
+                  size="lg"
+                />
               </div>
               <h2 className="font-display text-[34px] font-bold leading-[1.1] tracking-tight">
                 Every room,
@@ -153,8 +159,8 @@ export function LoginPage() {
 
           {/* Sign-in */}
           <div className="flex flex-col justify-center p-6 sm:p-9 md:p-10">
-            <div className="mb-6 flex justify-center md:hidden">
-              <span className="logo-halo animate-pop flex h-20 w-20 items-center justify-center rounded-[26px] p-1">
+            <div className="mb-6 flex flex-wrap items-center justify-center gap-3 md:hidden">
+              <span className="logo-halo animate-pop flex h-20 w-20 shrink-0 items-center justify-center rounded-[26px] p-1">
                 <img
                   alt="Dazzle Divas logo"
                   className="h-full w-full object-contain"
@@ -163,6 +169,12 @@ export function LoginPage() {
                   width={80}
                 />
               </span>
+              <DazzleButterfly
+                interactive
+                label="Dazzle Divas butterfly mascot"
+                mood="idle"
+                size="sm"
+              />
             </div>
 
             <p className="text-center text-[11px] font-extrabold uppercase tracking-[0.24em] text-brand-700 md:text-left">
