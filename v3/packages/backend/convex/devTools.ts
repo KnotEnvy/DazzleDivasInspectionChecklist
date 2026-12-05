@@ -2,7 +2,7 @@ import { action, mutation, query } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { userRoleValidator, assignmentRoleValidator } from "./lib/validators";
-import { createAccount } from "@convex-dev/auth/server";
+import { createAccount, modifyAccountCredentials, retrieveAccount } from "@convex-dev/auth/server";
 import { buildUserProfile, normalizeEmail, type UserRole } from "./auth";
 
 const RESET_CONFIRM_TOKEN = "RESET_DAZZLE_V3";
@@ -847,6 +847,48 @@ export const createDevUser = action({
 
       throw error;
     }
+  },
+});
+
+export const setDevUserPassword = action({
+  args: {
+    confirm: v.string(),
+    email: v.string(),
+    password: v.string(),
+  },
+  handler: async (ctx, args): Promise<{ ok: true; email: string; verified: boolean }> => {
+    assertDevDeployment();
+    assertToken(args.confirm);
+
+    const email = normalizeEmail(args.email);
+    if (!email.endsWith(".test") && !email.endsWith(".invalid")) {
+      throw new Error("setDevUserPassword only allows .test or .invalid dev accounts");
+    }
+    if (args.password.length < 8) {
+      throw new Error("Password must be at least 8 characters");
+    }
+
+    await modifyAccountCredentials(ctx, {
+      provider: "password",
+      account: {
+        id: email,
+        secret: args.password,
+      },
+    });
+
+    const verified = await retrieveAccount(ctx, {
+      provider: "password",
+      account: {
+        id: email,
+        secret: args.password,
+      },
+    });
+
+    return {
+      ok: true,
+      email,
+      verified: Boolean(verified?.user?._id),
+    };
   },
 });
 export const listSetupUsers = query({
