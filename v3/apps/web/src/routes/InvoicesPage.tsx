@@ -6,11 +6,13 @@ import type { Id } from "convex/_generated/dataModel";
 import toast from "react-hot-toast";
 import {
   Building2,
+  ChevronRight,
   CircleDollarSign,
   Clock3,
   FilePlus2,
   Pencil,
   ReceiptText,
+  Search,
   Users,
 } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
@@ -90,6 +92,14 @@ function formatDate(value: number) {
   });
 }
 
+function statusLeftBorder(status: Exclude<InvoiceFilter, "ALL">) {
+  if (status === "PAID") return "border-l-emerald-400";
+  if (status === "OVERDUE") return "border-l-rose-500";
+  if (status === "OPEN") return "border-l-sky-400";
+  if (status === "VOID") return "border-l-slate-300";
+  return "border-l-amber-400";
+}
+
 function statusTone(status: InvoiceFilter) {
   if (status === "PAID") return "border-emerald-200 bg-emerald-50 text-emerald-700";
   if (status === "OVERDUE") return "border-rose-200 bg-rose-50 text-rose-700";
@@ -110,14 +120,41 @@ export function InvoicesPage() {
   const upsertClient = useMutation(api.invoices.upsertClient);
   const [view, setView] = useState<"invoices" | "clients">("invoices");
   const [filter, setFilter] = useState<InvoiceFilter>("ALL");
+  const [searchQuery, setSearchQuery] = useState("");
   const [clientDraft, setClientDraft] = useState<ClientDraft | null>(null);
   const [savingClient, setSavingClient] = useState(false);
 
+  const statusCounts = useMemo(() => {
+    const counts: Record<InvoiceFilter, number> = {
+      ALL: invoices?.length ?? 0,
+      DRAFT: 0,
+      OPEN: 0,
+      OVERDUE: 0,
+      PAID: 0,
+      VOID: 0,
+    };
+    for (const invoice of invoices ?? []) {
+      counts[invoice.displayStatus] += 1;
+    }
+    return counts;
+  }, [invoices]);
+
   const filteredInvoices = useMemo(() => {
     if (!invoices) return [];
-    if (filter === "ALL") return invoices;
-    return invoices.filter((invoice) => invoice.displayStatus === filter);
-  }, [filter, invoices]);
+    const normalizedQuery = searchQuery.trim().toLowerCase();
+    return invoices.filter((invoice) => {
+      if (filter !== "ALL" && invoice.displayStatus !== filter) {
+        return false;
+      }
+      if (normalizedQuery.length > 0) {
+        return (
+          invoice.invoiceNumber.toLowerCase().includes(normalizedQuery) ||
+          invoice.clientName.toLowerCase().includes(normalizedQuery)
+        );
+      }
+      return true;
+    });
+  }, [filter, invoices, searchQuery]);
 
   function editClient(client: InvoiceClient) {
     setClientDraft({
@@ -171,28 +208,32 @@ export function InvoicesPage() {
 
   return (
     <div className="animate-fade-in space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.2em] text-brand-700">
-            Accounts Receivable
-          </p>
-          <h1 className="text-2xl font-bold">Invoices</h1>
-          <p className="text-sm text-slate-600">
-            Build job-backed or manual invoices, save PDFs, and track what is still owed.
-          </p>
+      <section className="rounded-3xl border border-brand-200/70 bg-gradient-to-r from-white via-brand-50/40 to-cyan-50/40 p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-brand-700">
+              Accounts Receivable
+            </p>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-slate-900">
+              Invoices
+            </h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Build job-backed or manual invoices, save PDFs, and track issued invoices awaiting payment.
+            </p>
+          </div>
+          <Link className="field-button primary inline-flex items-center px-5 shadow-sm" to="/invoices/new">
+            <FilePlus2 className="mr-2 h-4 w-4" />
+            New Invoice
+          </Link>
         </div>
-        <Link className="field-button primary px-4" to="/invoices/new">
-          <FilePlus2 className="mr-2 h-4 w-4" />
-          New Invoice
-        </Link>
-      </div>
+      </section>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
           icon={<CircleDollarSign className="h-5 w-5" />}
           label="Outstanding"
           value={formatCurrency(summary?.outstandingAmount)}
-          detail={`${summary?.openCount ?? 0} open`}
+          detail={`${summary?.openCount ?? 0} open · issued, awaiting payment`}
         />
         <MetricCard
           icon={<Clock3 className="h-5 w-5" />}
@@ -216,52 +257,77 @@ export function InvoicesPage() {
         />
       </div>
 
-      <div className="flex gap-2 border-b border-border">
-        <button
-          className={`border-b-2 px-4 py-2 text-sm font-bold ${
-            view === "invoices"
-              ? "border-brand-700 text-brand-700"
-              : "border-transparent text-slate-500"
-          }`}
-          onClick={() => setView("invoices")}
-          type="button"
-        >
-          <ReceiptText className="mr-2 inline-block h-4 w-4" />
-          Invoices
-        </button>
-        <button
-          className={`border-b-2 px-4 py-2 text-sm font-bold ${
-            view === "clients"
-              ? "border-brand-700 text-brand-700"
-              : "border-transparent text-slate-500"
-          }`}
-          onClick={() => setView("clients")}
-          type="button"
-        >
-          <Users className="mr-2 inline-block h-4 w-4" />
-          Invoice Clients
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
+        <div className="flex gap-2">
+          <button
+            className={`border-b-2 px-4 py-2.5 text-sm font-bold transition ${
+              view === "invoices"
+                ? "border-brand-700 text-brand-700"
+                : "border-transparent text-slate-500 hover:text-slate-700"
+            }`}
+            onClick={() => setView("invoices")}
+            type="button"
+          >
+            <ReceiptText className="mr-2 inline-block h-4 w-4" />
+            Invoices
+            {invoices ? (
+              <span className="ml-2 rounded-full bg-brand-50 px-2 py-0.5 text-xs font-bold text-brand-700">
+                {invoices.length}
+              </span>
+            ) : null}
+          </button>
+          <button
+            className={`border-b-2 px-4 py-2.5 text-sm font-bold transition ${
+              view === "clients"
+                ? "border-brand-700 text-brand-700"
+                : "border-transparent text-slate-500 hover:text-slate-700"
+            }`}
+            onClick={() => setView("clients")}
+            type="button"
+          >
+            <Users className="mr-2 inline-block h-4 w-4" />
+            Invoice Clients
+            {clients ? (
+              <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700">
+                {clients.length}
+              </span>
+            ) : null}
+          </button>
+        </div>
       </div>
 
       {view === "invoices" ? (
         <section className="space-y-4">
-          <div className="flex flex-wrap gap-2">
-            {(["ALL", "DRAFT", "OPEN", "OVERDUE", "PAID", "VOID"] as InvoiceFilter[]).map(
-              (status) => (
-                <button
-                  className={`rounded-full border px-3 py-1.5 text-xs font-bold ${
-                    filter === status
-                      ? "border-brand-700 bg-brand-700 text-white"
-                      : "border-border bg-white text-slate-600"
-                  }`}
-                  key={status}
-                  onClick={() => setFilter(status)}
-                  type="button"
-                >
-                  {status}
-                </button>
-              )
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-white p-3 shadow-2xs">
+            <div className="flex flex-wrap gap-1.5">
+              {(["ALL", "DRAFT", "OPEN", "OVERDUE", "PAID", "VOID"] as InvoiceFilter[]).map(
+                (status) => (
+                  <button
+                    className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${
+                      filter === status
+                        ? "border-brand-700 bg-brand-700 text-white shadow-2xs"
+                        : "border-border bg-slate-50 text-slate-600 hover:border-brand-300 hover:text-brand-700"
+                    }`}
+                    key={status}
+                    onClick={() => setFilter(status)}
+                    type="button"
+                  >
+                    {status} ({statusCounts[status]})
+                  </button>
+                )
+              )}
+            </div>
+            <label className="relative min-w-[220px] flex-1 sm:max-w-xs">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                aria-label="Search invoices"
+                className="input min-h-[38px] py-1.5 pl-9 text-sm"
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Search # or client..."
+                type="search"
+                value={searchQuery}
+              />
+            </label>
           </div>
 
           {invoices === undefined ? (
@@ -272,21 +338,29 @@ export function InvoicesPage() {
           ) : filteredInvoices.length === 0 ? (
             <EmptyState
               icon={<ReceiptText className="h-8 w-8" />}
-              heading={filter === "ALL" ? "No invoices yet" : `No ${filter.toLowerCase()} invoices`}
+              heading={
+                searchQuery.trim().length > 0
+                  ? "No invoices match your search"
+                  : filter === "ALL"
+                    ? "No invoices yet"
+                    : `No ${filter.toLowerCase()} invoices`
+              }
               description="Create a manual invoice or start one from an approved job in History."
             />
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {filteredInvoices.map((invoice) => (
                 <Link
-                  className="block rounded-2xl border border-border bg-white p-4 transition hover:border-brand-400 hover:shadow-sm"
+                  className={`group block rounded-2xl border border-border border-l-4 bg-white p-4 shadow-2xs transition hover:border-brand-300 hover:shadow-sm ${statusLeftBorder(
+                    invoice.displayStatus
+                  )}`}
                   key={invoice._id}
                   to={`/invoices/${invoice._id}`}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="font-bold">Invoice #{invoice.invoiceNumber}</p>
+                        <p className="font-bold text-slate-900">Invoice #{invoice.invoiceNumber}</p>
                         <span
                           className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusTone(
                             invoice.displayStatus
@@ -298,14 +372,17 @@ export function InvoicesPage() {
                       <p className="mt-1 text-sm font-semibold text-slate-700">
                         {invoice.clientName}
                       </p>
-                      <p className="text-xs text-slate-500">
+                      <p className="mt-0.5 text-xs text-slate-500">
                         Issued {formatDate(invoice.issueDate)} · Due {formatDate(invoice.dueDate)} ·{" "}
                         {invoice.lineCount} item{invoice.lineCount === 1 ? "" : "s"}
                       </p>
                     </div>
-                    <p className="text-xl font-black text-slate-900">
-                      {formatCurrency(invoice.total)}
-                    </p>
+                    <div className="flex items-center gap-3">
+                      <p className="text-xl font-black tabular-nums text-slate-900">
+                        {formatCurrency(invoice.total)}
+                      </p>
+                      <ChevronRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-brand-700" />
+                    </div>
                   </div>
                 </Link>
               ))}
@@ -597,12 +674,20 @@ function MetricCard({
       : tone === "emerald"
         ? "bg-emerald-50 text-emerald-700"
         : "bg-brand-50 text-brand-700";
+  const borderClass =
+    tone === "rose"
+      ? "border-rose-200/80"
+      : tone === "emerald"
+        ? "border-emerald-200/80"
+        : "border-brand-200/80";
   return (
-    <div className="rounded-2xl border border-border bg-white p-4">
-      <div className={`inline-flex rounded-xl p-2 ${toneClass}`}>{icon}</div>
-      <p className="mt-3 text-xs font-bold uppercase tracking-wide text-slate-500">{label}</p>
-      <p className="mt-1 text-2xl font-black">{value}</p>
-      <p className="text-xs text-slate-500">{detail}</p>
+    <div className={`rounded-2xl border bg-white p-4 shadow-2xs transition hover:shadow-sm ${borderClass}`}>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-bold uppercase tracking-wider text-slate-500">{label}</p>
+        <div className={`inline-flex rounded-xl p-2 ${toneClass}`}>{icon}</div>
+      </div>
+      <p className="mt-2.5 text-2xl font-black tabular-nums text-slate-900">{value}</p>
+      <p className="mt-1 text-xs text-slate-500">{detail}</p>
     </div>
   );
 }

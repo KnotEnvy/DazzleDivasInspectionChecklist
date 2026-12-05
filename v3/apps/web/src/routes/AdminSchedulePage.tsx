@@ -5,11 +5,19 @@ import { api } from "convex/_generated/api";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import {
+  AlertTriangle,
+  Archive,
   CalendarDays,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Inbox,
+  List,
   Plus,
+  Sparkles,
+  UserCheck,
+  XCircle,
 } from "lucide-react";
 import { statusTone } from "@/lib/statusColors";
 import {
@@ -25,7 +33,7 @@ type JobType = "CLEANING" | "INSPECTION" | "DEEP_CLEAN" | "MAINTENANCE";
 type UserRole = "ADMIN" | "CLEANER" | "INSPECTOR";
 type Priority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
 type IntakeSource = "EMAIL" | "TEXT" | "PHONE" | "MANUAL";
-type ViewMode = "month" | "week" | "day";
+type ViewMode = "week" | "month" | "list" | "day";
 type SavingAction =
   | "create"
   | "assign"
@@ -134,7 +142,6 @@ const allStatuses: Array<"ALL" | JobStatus> = [
   "SCHEDULED",
   "IN_PROGRESS",
   "BLOCKED",
-  "CANCELLED",
   "COMPLETED",
 ];
 const jobTypes: Array<JobType | "ALL"> = [
@@ -301,6 +308,22 @@ function formatJobAssigneeLabel(job: {
   return names.map(firstName).join(" + ");
 }
 
+function isVictoriaHeldJob(job: {
+  status?: JobStatus;
+  assigneeName?: string | null;
+  assigneeNames?: string[];
+}) {
+  if (job.status === "CANCELLED" || job.status === "COMPLETED") {
+    return false;
+  }
+  if (job.assigneeName?.toLowerCase().startsWith("victoria")) {
+    return true;
+  }
+  return (job.assigneeNames ?? []).some((name) =>
+    name.toLowerCase().startsWith("victoria")
+  );
+}
+
 function shiftDatetimeLocalValue(value: string, offsetMs: number) {
   const timestamp = fromDatetimeLocalValue(value);
   return Number.isFinite(timestamp) ? toDatetimeLocalValue(timestamp + offsetMs) : "";
@@ -445,6 +468,8 @@ export function AdminSchedulePage() {
   const [propertyFilter, setPropertyFilter] = useState<"ALL" | Id<"properties">>("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | JobStatus>("ALL");
   const [jobTypeFilter, setJobTypeFilter] = useState<JobType | "ALL">("ALL");
+  const [victoriaQueueOnly, setVictoriaQueueOnly] = useState(false);
+  const [showCancelled, setShowCancelled] = useState(false);
   const [assigneeId, setAssigneeId] = useState<Id<"users"> | "">("");
   const [additionalAssigneeIds, setAdditionalAssigneeIds] = useState<Id<"users">[]>([]);
   const [scheduledStartInput, setScheduledStartInput] = useState("");
@@ -466,23 +491,33 @@ export function AdminSchedulePage() {
     if (viewMode === "month") {
       return monthGridStart(anchorDate);
     }
-    return viewMode === "week" ? startOfWeekLocal(anchorDate) : startOfDayLocal(anchorDate);
+    return viewMode === "week" || viewMode === "list"
+      ? startOfWeekLocal(anchorDate)
+      : startOfDayLocal(anchorDate);
   }, [anchorDate, viewMode]);
   const windowEnd = useMemo(() => {
     if (viewMode === "month") {
       return endOfDayLocal(addDays(windowStart, 41));
     }
-    return endOfDayLocal(viewMode === "week" ? addDays(windowStart, 6) : windowStart);
+    return endOfDayLocal(
+      viewMode === "week" || viewMode === "list" ? addDays(windowStart, 6) : windowStart
+    );
   }, [viewMode, windowStart]);
   const visibleDays = useMemo(() => {
-    const totalDays = viewMode === "month" ? 42 : viewMode === "week" ? 7 : 1;
+    const totalDays =
+      viewMode === "month" ? 42 : viewMode === "week" || viewMode === "list" ? 7 : 1;
     return Array.from({ length: totalDays }, (_, index) => addDays(windowStart, index));
   }, [viewMode, windowStart]);
 
-  const jobs = useQuery(api.jobs.listAdminDispatch, {
+  const dispatchQueryArgs = {
     from: windowStart.getTime(),
     to: windowEnd.getTime(),
-  }) as DispatchJob[] | undefined;
+    ...(showCancelled ? { includeCancelled: true } : {}),
+  };
+  const jobs = useQuery(
+    api.jobs.listAdminDispatch,
+    dispatchQueryArgs
+  ) as DispatchJob[] | undefined;
   const selectedJob = useQuery(
     api.jobs.getById,
     selectedJobId ? { jobId: selectedJobId } : "skip"
@@ -512,9 +547,21 @@ export function AdminSchedulePage() {
     [users]
   );
 
+  const victoriaQueueCount = useMemo(
+    () =>
+      (jobs ?? []).filter((job) => job.status !== "CANCELLED" && isVictoriaHeldJob(job)).length,
+    [jobs]
+  );
+
   const filteredJobs = useMemo(
     () =>
       (jobs ?? []).filter((job) => {
+        if (!showCancelled && job.status === "CANCELLED") {
+          return false;
+        }
+        if (victoriaQueueOnly && !isVictoriaHeldJob(job)) {
+          return false;
+        }
         const jobAssigneeIds = job.assigneeIds ?? (job.assigneeId ? [job.assigneeId] : []);
         if (assigneeFilter === "UNASSIGNED" && jobAssigneeIds.length > 0) {
           return false;
@@ -537,7 +584,15 @@ export function AdminSchedulePage() {
         }
         return true;
       }),
-    [assigneeFilter, jobTypeFilter, jobs, propertyFilter, statusFilter]
+    [
+      assigneeFilter,
+      jobTypeFilter,
+      jobs,
+      propertyFilter,
+      showCancelled,
+      statusFilter,
+      victoriaQueueOnly,
+    ]
   );
 
   const jobsByDay = useMemo(
@@ -568,15 +623,18 @@ export function AdminSchedulePage() {
     );
   }, [viewMode, visibleDays]);
 
-  const summary = useMemo(
-    () => ({
-      total: filteredJobs.length,
-      unassigned: filteredJobs.filter((job) => getJobAssigneeNames(job).length === 0).length,
-      inProgress: filteredJobs.filter((job) => job.status === "IN_PROGRESS").length,
-      blocked: filteredJobs.filter((job) => job.status === "BLOCKED").length,
-    }),
-    [filteredJobs]
-  );
+  const summary = useMemo(() => {
+    const activeJobs = filteredJobs.filter((job) => job.status !== "CANCELLED");
+    return {
+      total: activeJobs.length,
+      unassigned: activeJobs.filter(
+        (job) => job.status !== "COMPLETED" && getJobAssigneeNames(job).length === 0
+      ).length,
+      victoriaHeld: activeJobs.filter((job) => isVictoriaHeldJob(job)).length,
+      inProgress: activeJobs.filter((job) => job.status === "IN_PROGRESS").length,
+      blocked: activeJobs.filter((job) => job.status === "BLOCKED").length,
+    };
+  }, [filteredJobs]);
 
   const eligibleAssignees = useMemo(() => {
     if (!selectedJob) {
@@ -659,16 +717,27 @@ export function AdminSchedulePage() {
       return;
     }
 
+    // Keep a deep-linked CANCELLED job open in the drawer for audit inspection even when
+    // cancelled jobs are excluded from the active schedule board.
+    if (
+      selectedJobId &&
+      selectedJob &&
+      selectedJob._id === selectedJobId &&
+      selectedJob.status === "CANCELLED"
+    ) {
+      return;
+    }
+
     if (selectedJobId && filteredJobs.some((job) => job._id === selectedJobId)) {
       return;
     }
 
     setSelectedJobIdState(filteredJobs[0]?._id ?? null);
-  }, [filteredJobs, jobs, selectedJobId]);
+  }, [filteredJobs, jobs, selectedJob, selectedJobId]);
 
   // Resolve a pending deep link once its detail loads: move the board to the job's real day (it
-  // wins over a stale `on`, e.g. a property-timezone date), clear filters hiding it (a CANCELLED
-  // job under a status filter), then bring the drawer and its Recent Events into view.
+  // wins over a stale `on`, e.g. a property-timezone date), clear filters hiding it, then bring
+  // the drawer and its Recent Events into view (including CANCELLED deep-links via getById).
   useEffect(() => {
     const pendingJobId = deepLinkJobIdRef.current;
     if (!pendingJobId || selectedJobId !== pendingJobId || !selectedJob || selectedJob._id !== pendingJobId) {
@@ -684,12 +753,24 @@ export function AdminSchedulePage() {
       return;
     }
 
+    if (selectedJob.status === "CANCELLED" && !showCancelled) {
+      deepLinkJobIdRef.current = null;
+      if (location.hash === "#dispatch-drawer") {
+        const drawer = document.getElementById("dispatch-drawer");
+        const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        drawer?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+        document.getElementById("dispatch-drawer-heading")?.focus({ preventScroll: true });
+      }
+      return;
+    }
+
     if (!filteredJobs.some((job) => job._id === pendingJobId)) {
       if (jobs.some((job) => job._id === pendingJobId)) {
         setAssigneeFilter("ALL");
         setPropertyFilter("ALL");
         setStatusFilter("ALL");
         setJobTypeFilter("ALL");
+        setVictoriaQueueOnly(false);
       }
       return;
     }
@@ -701,7 +782,7 @@ export function AdminSchedulePage() {
       drawer?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
       document.getElementById("dispatch-drawer-heading")?.focus({ preventScroll: true });
     }
-  }, [filteredJobs, jobs, location.hash, selectedJob, selectedJobId, windowEnd, windowStart]);
+  }, [filteredJobs, jobs, location.hash, selectedJob, selectedJobId, showCancelled, windowEnd, windowStart]);
 
   useEffect(() => {
     if (jobs === undefined || deepLinkJobIdRef.current) {
@@ -791,7 +872,7 @@ export function AdminSchedulePage() {
       if (viewMode === "month") {
         return addMonths(current, direction);
       }
-      return addDays(current, direction * (viewMode === "week" ? 7 : 1));
+      return addDays(current, direction * (viewMode === "week" || viewMode === "list" ? 7 : 1));
     });
   }
 
@@ -848,7 +929,7 @@ export function AdminSchedulePage() {
     }
   }
 
-  async function handleStatusSave() {
+  async function handleStatusSave(nextStatus: JobStatus = statusInput) {
     if (!selectedJob) {
       return;
     }
@@ -856,9 +937,16 @@ export function AdminSchedulePage() {
     try {
       await updateStatus({
         jobId: selectedJob._id,
-        status: statusInput,
+        status: nextStatus,
       });
-      toast.success("Job status updated");
+      if (nextStatus === "CANCELLED") {
+        if (!showCancelled) {
+          setSelectedJobId(null);
+        }
+        toast.success("Job cancelled and removed from the schedule");
+      } else {
+        toast.success("Job status updated");
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to update status");
     } finally {
@@ -948,7 +1036,14 @@ export function AdminSchedulePage() {
         });
       }
 
-      toast.success("Dispatch changes saved");
+      if (hasStatusChange && statusInput === "CANCELLED") {
+        if (!showCancelled) {
+          setSelectedJobId(null);
+        }
+        toast.success("Job cancelled and removed from the schedule");
+      } else {
+        toast.success("Dispatch changes saved");
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to save dispatch changes");
     } finally {
@@ -1078,65 +1173,111 @@ export function AdminSchedulePage() {
 
   return (
     <div className="animate-fade-in space-y-5">
-      {/* â”€â”€ Header + nav + view toggle â”€â”€ */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Dispatch Schedule</h1>
-          <p className="text-sm text-slate-600">{windowLabel}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1">
-            <button className="field-button secondary px-3" onClick={() => shiftWindow(-1)} type="button">
-              &larr;
-            </button>
-            <button
-              className="field-button secondary px-3"
-              onClick={() => setAnchorDate(startOfDayLocal(new Date()))}
-              type="button"
-            >
-              Today
-            </button>
-            <button className="field-button secondary px-3" onClick={() => shiftWindow(1)} type="button">
-              &rarr;
-            </button>
+      {/* ── Header + nav + view toggle ── */}
+      <section className="rounded-3xl border border-brand-200/70 bg-gradient-to-r from-white via-brand-50/40 to-cyan-50/40 p-4 shadow-sm sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-brand-700">
+              Dispatch Operations
+            </p>
+            <div className="mt-1 flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
+                Dispatch Schedule
+              </h1>
+              <span className="rounded-full border border-brand-200 bg-white/90 px-3 py-0.5 text-xs font-semibold text-slate-700 shadow-2xs">
+                {windowLabel}
+              </span>
+            </div>
           </div>
-          <div className="inline-flex rounded-full border border-border bg-slate-100 p-1 shadow-inner">
-            {(["month", "week", "day"] as ViewMode[]).map((mode) => (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center rounded-xl border border-border bg-white p-1 shadow-2xs">
               <button
-                key={mode}
-                className={`min-h-[36px] rounded-full px-4 text-sm font-bold capitalize transition ${
-                  viewMode === mode ? "bg-brand-700 text-white shadow-sm" : "text-slate-600 hover:text-brand-700"
-                }`}
-                onClick={() => setViewMode(mode)}
+                aria-label="Previous window"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 transition hover:bg-brand-50 hover:text-brand-700"
+                onClick={() => shiftWindow(-1)}
                 type="button"
               >
-                {mode}
+                <ChevronLeft className="h-4 w-4" />
               </button>
-            ))}
+              <button
+                className="rounded-lg px-3 py-1 text-xs font-bold text-slate-700 transition hover:bg-brand-50 hover:text-brand-700"
+                onClick={() => setAnchorDate(startOfDayLocal(new Date()))}
+                type="button"
+              >
+                Today
+              </button>
+              <button
+                aria-label="Next window"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 transition hover:bg-brand-50 hover:text-brand-700"
+                onClick={() => shiftWindow(1)}
+                type="button"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="inline-flex rounded-full border border-border bg-white/90 p-1 shadow-inner">
+              {(["week", "month", "list", "day"] as ViewMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 text-xs font-bold capitalize transition ${
+                    viewMode === mode
+                      ? "bg-brand-700 text-white shadow-sm"
+                      : "text-slate-600 hover:text-brand-700"
+                  }`}
+                  onClick={() => setViewMode(mode)}
+                  type="button"
+                >
+                  {mode === "list" ? <List className="h-3.5 w-3.5" /> : null}
+                  {mode}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* â”€â”€ Summary pills â”€â”€ */}
-      <section className="flex flex-wrap gap-2 text-xs font-semibold">
-        <span className="rounded-full bg-brand-50 px-3 py-1.5 text-brand-700">
-          {summary.total} jobs
-        </span>
-        {summary.unassigned > 0 && (
-          <span className="rounded-full bg-amber-50 px-3 py-1.5 text-amber-700">
-            {summary.unassigned} unassigned
+        {/* ── Summary pills ── */}
+        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-brand-100/80 pt-3 text-xs font-semibold">
+          <span className="rounded-full border border-brand-200 bg-white px-3 py-1 text-brand-800 shadow-2xs">
+            {summary.total} active job{summary.total === 1 ? "" : "s"}
           </span>
-        )}
-        {summary.inProgress > 0 && (
-          <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-emerald-700">
-            {summary.inProgress} active
-          </span>
-        )}
-        {summary.blocked > 0 && (
-          <span className="rounded-full bg-rose-50 px-3 py-1.5 text-rose-700">
-            {summary.blocked} blocked
-          </span>
-        )}
+          {(victoriaQueueCount > 0 || victoriaQueueOnly) && (
+            <button
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-bold transition ${
+                victoriaQueueOnly
+                  ? "border-amber-400 bg-gradient-to-r from-amber-100 to-brand-100 text-amber-950 ring-2 ring-amber-300/60"
+                  : "border-amber-300 bg-gradient-to-r from-amber-50 to-brand-50 text-amber-900 hover:border-amber-400"
+              }`}
+              onClick={() => {
+                setVictoriaQueueOnly((current) => {
+                  const next = !current;
+                  if (next) {
+                    setAssigneeFilter("ALL");
+                  }
+                  return next;
+                });
+              }}
+              type="button"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+              Victoria Queue ({victoriaQueueCount})
+            </button>
+          )}
+          {summary.unassigned > 0 && (
+            <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-amber-800">
+              {summary.unassigned} unassigned
+            </span>
+          )}
+          {summary.inProgress > 0 && (
+            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-emerald-700">
+              {summary.inProgress} active
+            </span>
+          )}
+          {summary.blocked > 0 && (
+            <span className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-rose-700">
+              {summary.blocked} blocked
+            </span>
+          )}
+        </div>
       </section>
 
       {/* â”€â”€ Quick Add + Unassigned Queue â”€â”€ */}
@@ -1494,18 +1635,88 @@ export function AdminSchedulePage() {
         </section>
       </section>
 
-      {/* â”€â”€ Filters â”€â”€ */}
-      <section className="rounded-2xl border border-border bg-white p-4">
-        <h2 className="mb-3 text-sm font-bold text-slate-600">Filters</h2>
+      {/* ── Filters ── */}
+      <section className="rounded-2xl border border-border bg-white p-4 shadow-2xs">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-sm font-bold text-slate-700">Filters</h2>
+            <button
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition ${
+                victoriaQueueOnly
+                  ? "border-amber-400 bg-gradient-to-r from-amber-100 to-brand-100 text-amber-950 ring-2 ring-amber-300/60"
+                  : "border-amber-200 bg-amber-50/70 text-amber-900 hover:bg-amber-100"
+              }`}
+              onClick={() => {
+                setVictoriaQueueOnly((current) => {
+                  const next = !current;
+                  if (next) {
+                    setAssigneeFilter("ALL");
+                  }
+                  return next;
+                });
+              }}
+              type="button"
+            >
+              <UserCheck className="h-3.5 w-3.5 text-amber-700" />
+              Victoria Queue ({victoriaQueueCount})
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(assigneeFilter !== "ALL" ||
+              propertyFilter !== "ALL" ||
+              statusFilter !== "ALL" ||
+              jobTypeFilter !== "ALL" ||
+              victoriaQueueOnly) && (
+              <button
+                className="text-xs font-semibold text-brand-700 hover:underline"
+                onClick={() => {
+                  setAssigneeFilter("ALL");
+                  setPropertyFilter("ALL");
+                  setStatusFilter("ALL");
+                  setJobTypeFilter("ALL");
+                  setVictoriaQueueOnly(false);
+                }}
+                type="button"
+              >
+                Reset filters
+              </button>
+            )}
+            <button
+              aria-pressed={showCancelled}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                showCancelled
+                  ? "border-rose-300 bg-rose-50 text-rose-800"
+                  : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+              }`}
+              onClick={() => {
+                setShowCancelled((current) => {
+                  const next = !current;
+                  if (!next && statusFilter === "CANCELLED") {
+                    setStatusFilter("ALL");
+                  }
+                  return next;
+                });
+              }}
+              type="button"
+            >
+              <Archive className="h-3.5 w-3.5" />
+              Show cancelled archive
+            </button>
+          </div>
+        </div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <label className="text-sm font-medium text-slate-700">
             Assignee
             <select
               className="input mt-1"
               value={assigneeFilter}
-              onChange={(event) =>
-                setAssigneeFilter(event.target.value as "ALL" | "UNASSIGNED" | Id<"users">)
-              }
+              onChange={(event) => {
+                const next = event.target.value as "ALL" | "UNASSIGNED" | Id<"users">;
+                setAssigneeFilter(next);
+                if (next !== "ALL") {
+                  setVictoriaQueueOnly(false);
+                }
+              }}
             >
               <option value="ALL">All assignees</option>
               <option value="UNASSIGNED">Unassigned only</option>
@@ -1538,7 +1749,7 @@ export function AdminSchedulePage() {
               value={statusFilter}
               onChange={(event) => setStatusFilter(event.target.value as "ALL" | JobStatus)}
             >
-              {allStatuses.map((status) => (
+              {(showCancelled ? [...allStatuses, "CANCELLED" as const] : allStatuses).map((status) => (
                 <option key={status} value={status}>
                   {status === "ALL" ? "All statuses" : status}
                 </option>
@@ -1564,7 +1775,7 @@ export function AdminSchedulePage() {
 
       <section className="grid gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(340px,1fr)]">
         <div className="space-y-4">
-          <section className="rounded-2xl border border-border bg-white p-4">
+          <section className="rounded-2xl border border-border bg-white p-4 shadow-2xs">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-lg font-bold">
@@ -1572,9 +1783,15 @@ export function AdminSchedulePage() {
                     ? "Month Board"
                     : viewMode === "week"
                       ? "Week Board"
-                      : "Day Board"}
+                      : viewMode === "list"
+                        ? "Chronological List"
+                        : "Day Board"}
                 </h2>
-                <p className="text-sm text-slate-600">Manual jobs and recurring jobs appear together here.</p>
+                <p className="text-sm text-slate-600">
+                  {showCancelled
+                    ? "Showing cancelled archive alongside active schedule jobs."
+                    : "Active manual and recurring jobs appear together here."}
+                </p>
               </div>
               <span className="rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
                 {filteredJobs.length} visible
@@ -1647,30 +1864,15 @@ export function AdminSchedulePage() {
                                   </div>
                                 </div>
                                 <div className="space-y-1 p-2">
-                                  {dayJobs.map((job) => {
-                                    const isUnassigned = getJobAssigneeNames(job).length === 0;
-                                    return (
-                                      <button
-                                        key={job._id}
-                                        className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition ${
-                                          isUnassigned
-                                            ? "border border-dashed border-amber-300 bg-amber-50"
-                                            : "border border-slate-200 bg-white"
-                                        } ${
-                                          selectedJobId === job._id
-                                            ? "ring-2 ring-brand-400 ring-offset-1"
-                                            : "active:ring-1 active:ring-brand-300"
-                                        }`}
-                                        onClick={() => setSelectedJobId(job._id)}
-                                        type="button"
-                                      >
-                                        <p className="text-sm font-semibold truncate text-slate-900">{job.isBackToBack && <B2BMarker />}{job.propertyName}</p>
-                                        <p className={`shrink-0 text-xs ${isUnassigned ? "font-semibold text-amber-600" : "text-slate-500"}`}>
-                                          {formatJobAssigneeLabel(job)}
-                                        </p>
-                                      </button>
-                                    );
-                                  })}
+                                  {dayJobs.map((job) => (
+                                    <CalendarJobCard
+                                      key={job._id}
+                                      job={job}
+                                      selected={selectedJobId === job._id}
+                                      onSelect={setSelectedJobId}
+                                      variant="row"
+                                    />
+                                  ))}
                                 </div>
                               </div>
                             );
@@ -1734,32 +1936,15 @@ export function AdminSchedulePage() {
                                 <p className="py-1 text-center text-[11px] text-slate-400">&mdash;</p>
                               ) : (
                                 <>
-                                  {dayJobs.slice(0, 4).map((job) => {
-                                    const isUnassigned = getJobAssigneeNames(job).length === 0;
-                                    return (
-                                      <button
-                                        key={job._id}
-                                        className={`w-full rounded px-1.5 py-1 text-left text-[11px] transition ${
-                                          isUnassigned
-                                            ? "border border-dashed border-amber-300 bg-amber-50"
-                                            : "border border-slate-200 bg-white"
-                                        } ${
-                                          selectedJobId === job._id
-                                            ? "ring-2 ring-brand-400 ring-offset-1"
-                                            : "hover:ring-1 hover:ring-brand-300"
-                                        }`}
-                                        onClick={() => setSelectedJobId(job._id)}
-                                        type="button"
-                                      >
-                                        <p className="font-semibold leading-snug truncate text-slate-900">
-                                          {job.isBackToBack && <B2BMarker />}{job.propertyName}
-                                        </p>
-                                        <p className={`truncate text-[10px] ${isUnassigned ? "font-semibold text-amber-600" : "text-slate-500"}`}>
-                                          {formatJobAssigneeLabel(job)}
-                                        </p>
-                                      </button>
-                                    );
-                                  })}
+                                  {dayJobs.slice(0, 4).map((job) => (
+                                    <CalendarJobCard
+                                      key={job._id}
+                                      job={job}
+                                      selected={selectedJobId === job._id}
+                                      onSelect={setSelectedJobId}
+                                      variant="compact"
+                                    />
+                                  ))}
                                   {dayJobs.length > 4 && (
                                     <p className="text-center text-[10px] font-semibold text-slate-500">
                                       +{dayJobs.length - 4} more
@@ -1837,32 +2022,15 @@ export function AdminSchedulePage() {
                           {dayJobs.length === 0 ? (
                             <p className="py-2 text-center text-xs text-slate-400">No jobs</p>
                           ) : (
-                            dayJobs.map((job) => {
-                              const isUnassigned = getJobAssigneeNames(job).length === 0;
-                              return (
-                                <button
-                                  key={job._id}
-                                  className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left transition ${
-                                    isUnassigned
-                                      ? "border border-dashed border-amber-300 bg-amber-50"
-                                      : "border border-slate-200 bg-white"
-                                  } ${
-                                    selectedJobId === job._id
-                                      ? "ring-2 ring-brand-400 ring-offset-1"
-                                      : "active:ring-1 active:ring-brand-300"
-                                  }`}
-                                  onClick={() => setSelectedJobId(job._id)}
-                                  type="button"
-                                >
-                                  <p className="text-sm font-semibold truncate text-slate-900">
-                                    {job.isBackToBack && <B2BMarker />}{job.propertyName}
-                                  </p>
-                                  <p className={`shrink-0 text-xs ${isUnassigned ? "font-semibold text-amber-600" : "text-slate-500"}`}>
-                                    {formatJobAssigneeLabel(job)}
-                                  </p>
-                                </button>
-                              );
-                            })
+                            dayJobs.map((job) => (
+                              <CalendarJobCard
+                                key={job._id}
+                                job={job}
+                                selected={selectedJobId === job._id}
+                                onSelect={setSelectedJobId}
+                                variant="row"
+                              />
+                            ))
                           )}
                         </div>
                         {workerNames.length > 0 && (
@@ -1929,32 +2097,15 @@ export function AdminSchedulePage() {
                             {dayJobs.length === 0 ? (
                               <p className="py-4 text-center text-xs text-slate-400">No jobs</p>
                             ) : (
-                              dayJobs.map((job) => {
-                                const isUnassigned = getJobAssigneeNames(job).length === 0;
-                                return (
-                                  <button
-                                    key={job._id}
-                                    className={`w-full rounded-lg px-2.5 py-2 text-left transition ${
-                                      isUnassigned
-                                        ? "border border-dashed border-amber-300 bg-amber-50"
-                                        : "border border-slate-200 bg-white"
-                                    } ${
-                                      selectedJobId === job._id
-                                        ? "ring-2 ring-brand-400 ring-offset-1"
-                                        : "hover:ring-1 hover:ring-brand-300 hover:ring-offset-1"
-                                    }`}
-                                    onClick={() => setSelectedJobId(job._id)}
-                                    type="button"
-                                  >
-                                    <p className="text-sm font-semibold leading-snug truncate text-slate-900">
-                                      {job.isBackToBack && <B2BMarker />}{job.propertyName}
-                                    </p>
-                                    <p className={`text-xs truncate ${isUnassigned ? "font-semibold text-amber-600" : "text-slate-500"}`}>
-                                      {formatJobAssigneeLabel(job)}
-                                    </p>
-                                  </button>
-                                );
-                              })
+                              dayJobs.map((job) => (
+                                <CalendarJobCard
+                                  key={job._id}
+                                  job={job}
+                                  selected={selectedJobId === job._id}
+                                  onSelect={setSelectedJobId}
+                                  variant="card"
+                                />
+                              ))
                             )}
                           </div>
                           {workerNames.length > 0 && (
@@ -1974,6 +2125,58 @@ export function AdminSchedulePage() {
                   </div>
                 </div>
               </>
+            ) : viewMode === "list" ? (
+              <div className="space-y-4">
+                {visibleDays.map((day, index) => {
+                  const dayJobs = jobsByDay[index] ?? [];
+                  const isToday = sameLocalDate(Date.now(), day);
+                  if (dayJobs.length === 0 && !isToday) {
+                    return null;
+                  }
+                  const unassignedCount = dayJobs.filter(
+                    (job) => job.status !== "CANCELLED" && job.status !== "COMPLETED" && getJobAssigneeNames(job).length === 0
+                  ).length;
+
+                  return (
+                    <div key={day.toISOString()} className="space-y-2">
+                      <div className={`flex items-center justify-between rounded-xl px-3 py-2 ${isToday ? "bg-brand-50 text-brand-800" : "bg-slate-100/80 text-slate-700"}`}>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold uppercase tracking-[0.14em]">
+                            {isToday ? "Today" : day.toLocaleDateString(undefined, { weekday: "short" })}
+                          </span>
+                          <span className="text-sm font-semibold">
+                            {day.toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-xs font-semibold">
+                          <span>{dayJobs.length} job{dayJobs.length === 1 ? "" : "s"}</span>
+                          {unassignedCount > 0 && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                              {unassignedCount} open
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {dayJobs.length === 0 ? (
+                        <p className="rounded-xl border border-dashed border-border px-3 py-3 text-center text-xs text-slate-400">
+                          No jobs scheduled today
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {dayJobs.map((job) => (
+                            <JobRow
+                              key={job._id}
+                              job={job}
+                              isActive={selectedJobId === job._id}
+                              onSelect={setSelectedJobId}
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             ) : (
               <div className="space-y-3">
                 {jobsByDay[0].map((job) => (
@@ -1990,8 +2193,17 @@ export function AdminSchedulePage() {
 
         </div>
 
-        <aside id="dispatch-drawer" className="scroll-mt-4 xl:sticky xl:top-4 xl:self-start rounded-2xl border border-border bg-white p-4">
-          <h2 id="dispatch-drawer-heading" tabIndex={-1} className="mb-3 text-lg font-bold outline-none">Dispatch Drawer</h2>
+        <aside id="dispatch-drawer" className="scroll-mt-4 xl:sticky xl:top-4 xl:self-start rounded-2xl border border-brand-200/70 bg-white p-4 shadow-sm">
+          <div className="mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+            <h2 id="dispatch-drawer-heading" tabIndex={-1} className="text-lg font-bold outline-none">
+              Dispatch Drawer
+            </h2>
+            {selectedJob ? (
+              <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-brand-700">
+                #{selectedJob._id.slice(-5)}
+              </span>
+            ) : null}
+          </div>
           {!selectedJobId ? (
             <EmptyState
               icon={<CalendarDays className="h-8 w-8" />}
@@ -2013,13 +2225,49 @@ export function AdminSchedulePage() {
             />
           ) : (
             <div className="space-y-3">
+              {selectedJob.status === "CANCELLED" && (
+                <div className="rounded-2xl border border-rose-300 bg-rose-50 p-3 text-rose-900">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                      <div>
+                        <p className="text-sm font-bold">Removed from active schedule (Cancelled)</p>
+                        <p className="mt-0.5 text-xs text-rose-800">
+                          Cancelled jobs are hidden from the active schedule board, queue, and stats. Audit history remains available below.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    className="mt-2 inline-flex items-center rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+                    onClick={() => setSelectedJobId(null)}
+                    type="button"
+                  >
+                    Back to active schedule
+                  </button>
+                </div>
+              )}
+
+              {isVictoriaHeldJob(selectedJob) && (
+                <div className="rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 to-brand-50 px-3 py-2.5 text-amber-950">
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                    Held by Victoria — ready to assign
+                  </div>
+                  <p className="mt-0.5 text-xs text-amber-900/90">
+                    Auto-scheduled to Victoria from intake. Reassign below when a cleaner is confirmed.
+                  </p>
+                </div>
+              )}
+
               {/* Job header card */}
-              <div className="rounded-2xl border border-border bg-slate-50 p-3">
+              <div className="rounded-2xl border border-border bg-gradient-to-br from-slate-50 to-white p-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="flex flex-wrap items-center gap-2 font-semibold">
                       {selectedJob.property?.name ?? "Unknown property"}
                       {selectedJob.isBackToBack && <span className="b2b-badge shrink-0">B2B</span>}
+                      {isVictoriaHeldJob(selectedJob) && <VictoriaBadge label="Held by Victoria" />}
                     </p>
                     <p className="text-xs text-slate-600">
                       {selectedJob.property?.address ?? "No address on file"}
@@ -2257,11 +2505,11 @@ export function AdminSchedulePage() {
                       disabled={savingAction === "status"}
                       onClick={() => {
                         setConfirmAction(null);
-                        void handleStatusSave();
+                        void handleStatusSave("CANCELLED");
                       }}
                       type="button"
                     >
-                      {savingAction === "status" ? "Saving..." : "Confirm Cancel"}
+                      {savingAction === "status" ? "Cancelling..." : "Confirm Cancel"}
                     </button>
                     <button
                       className="field-button ghost flex-1 px-4"
@@ -2275,20 +2523,38 @@ export function AdminSchedulePage() {
                     </button>
                   </div>
                 ) : (
-                  <button
-                    className="field-button primary w-full px-4"
-                    disabled={controlsLocked || savingAction === "saveAll" || !hasDispatchChanges}
-                    onClick={() => {
-                      if (statusInput === "CANCELLED" && statusInput !== selectedJob.status) {
-                        setConfirmAction("cancelStatus");
-                        return;
-                      }
-                      void handleSaveAllDispatchChanges();
-                    }}
-                    type="button"
-                  >
-                    {savingAction === "saveAll" ? "Saving..." : "Save Changes"}
-                  </button>
+                  <div className="space-y-2">
+                    <button
+                      className="field-button primary w-full px-4"
+                      disabled={controlsLocked || savingAction === "saveAll" || !hasDispatchChanges}
+                      onClick={() => {
+                        if (statusInput === "CANCELLED" && statusInput !== selectedJob.status) {
+                          setConfirmAction("cancelStatus");
+                          return;
+                        }
+                        void handleSaveAllDispatchChanges();
+                      }}
+                      type="button"
+                    >
+                      {savingAction === "saveAll" ? "Saving..." : "Save Changes"}
+                    </button>
+                    {selectedJob.status !== "CANCELLED" &&
+                      selectedJob.status !== "COMPLETED" &&
+                      !controlsLocked && (
+                        <button
+                          className="field-button danger inline-flex w-full items-center justify-center gap-1.5 px-4"
+                          disabled={savingAction === "status"}
+                          onClick={() => {
+                            setStatusInput("CANCELLED");
+                            setConfirmAction("cancelStatus");
+                          }}
+                          type="button"
+                        >
+                          <XCircle className="h-4 w-4" />
+                          Cancel Job
+                        </button>
+                      )}
+                  </div>
                 )}
               </section>
 
@@ -2409,6 +2675,114 @@ function B2BMarker() {
   );
 }
 
+function VictoriaBadge({
+  compact = false,
+  label = "Victoria · Assign",
+}: {
+  compact?: boolean;
+  label?: string;
+}) {
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center rounded-full border border-amber-300 bg-gradient-to-r from-amber-50 to-brand-50 font-bold text-amber-900 ${
+        compact ? "px-1.5 py-0 text-[9px] leading-4" : "px-2 py-0.5 text-[10px] leading-4"
+      }`}
+      title="Auto-scheduled to Victoria — assign cleaner"
+    >
+      {label}
+    </span>
+  );
+}
+
+function CalendarJobCard({
+  job,
+  selected,
+  onSelect,
+  variant,
+}: {
+  job: DispatchJob;
+  selected: boolean;
+  onSelect: (jobId: Id<"jobs">) => void;
+  variant: "compact" | "card" | "row";
+}) {
+  const isUnassigned = getJobAssigneeNames(job).length === 0;
+  const isVictoriaHeld = isVictoriaHeldJob(job);
+  const isCancelled = job.status === "CANCELLED";
+
+  const surfaceClass = isCancelled
+    ? "border border-dashed border-rose-200 bg-rose-50/50 opacity-70"
+    : isUnassigned
+      ? "border border-dashed border-amber-300 bg-amber-50"
+      : isVictoriaHeld
+        ? "border border-amber-300/90 bg-gradient-to-r from-amber-50/75 via-white to-brand-50/40"
+        : "border border-slate-200 bg-white";
+
+  const ringClass = selected
+    ? "ring-2 ring-brand-500 ring-offset-1 shadow-xs"
+    : "hover:ring-1 hover:ring-brand-300";
+
+  if (variant === "row") {
+    return (
+      <button
+        className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left transition ${surfaceClass} ${ringClass}`}
+        onClick={() => onSelect(job._id)}
+        type="button"
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <p className={`truncate text-sm font-semibold text-slate-900 ${isCancelled ? "line-through text-slate-500" : ""}`}>
+            {job.isBackToBack && <B2BMarker />}
+            {job.propertyName}
+          </p>
+          {isVictoriaHeld && <VictoriaBadge compact />}
+        </div>
+        <p className={`shrink-0 text-xs ${isUnassigned ? "font-semibold text-amber-700" : "text-slate-500"}`}>
+          {isCancelled ? "Cancelled" : formatJobAssigneeLabel(job)}
+        </p>
+      </button>
+    );
+  }
+
+  if (variant === "compact") {
+    return (
+      <button
+        className={`w-full rounded px-1.5 py-1 text-left text-[11px] transition ${surfaceClass} ${ringClass}`}
+        onClick={() => onSelect(job._id)}
+        type="button"
+      >
+        <p className={`truncate font-semibold leading-snug text-slate-900 ${isCancelled ? "line-through text-slate-500" : ""}`}>
+          {job.isBackToBack && <B2BMarker />}
+          {job.propertyName}
+        </p>
+        <div className="mt-0.5 flex items-center justify-between gap-1">
+          <p className={`truncate text-[10px] ${isUnassigned ? "font-semibold text-amber-700" : "text-slate-500"}`}>
+            {isCancelled ? "Cancelled" : formatJobAssigneeLabel(job)}
+          </p>
+          {isVictoriaHeld && <VictoriaBadge compact label="Victoria" />}
+        </div>
+      </button>
+    );
+  }
+
+  return (
+    <button
+      className={`w-full rounded-lg px-2.5 py-2 text-left transition ${surfaceClass} ${ringClass}`}
+      onClick={() => onSelect(job._id)}
+      type="button"
+    >
+      <p className={`truncate text-sm font-semibold leading-snug text-slate-900 ${isCancelled ? "line-through text-slate-500" : ""}`}>
+        {job.isBackToBack && <B2BMarker />}
+        {job.propertyName}
+      </p>
+      <div className="mt-0.5 flex flex-wrap items-center gap-1">
+        <p className={`truncate text-xs ${isUnassigned ? "font-semibold text-amber-700" : "text-slate-500"}`}>
+          {isCancelled ? "Cancelled" : formatJobAssigneeLabel(job)}
+        </p>
+        {isVictoriaHeld && <VictoriaBadge compact />}
+      </div>
+    </button>
+  );
+}
+
 function formatArrivalTime(timestamp?: number) {
   return timestamp
     ? new Date(timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
@@ -2434,11 +2808,18 @@ function JobRow({
   isActive: boolean;
   onSelect: (jobId: Id<"jobs">) => void;
 }) {
+  const isVictoriaHeld = isVictoriaHeldJob(job);
+  const isCancelled = job.status === "CANCELLED";
+
   return (
     <button
-      className={`w-full rounded-xl border-l-[3px] bg-white px-4 py-3 text-left transition ${statusLeftBorder(job.status)} ${
+      className={`w-full rounded-xl border border-border border-l-[3px] px-4 py-3 text-left transition ${statusLeftBorder(job.status)} ${
+        isVictoriaHeld
+          ? "bg-gradient-to-r from-amber-50/50 via-white to-brand-50/30"
+          : "bg-white"
+      } ${isCancelled ? "opacity-70" : ""} ${
         isActive
-          ? "ring-2 ring-brand-400 ring-offset-1"
+          ? "ring-2 ring-brand-500 ring-offset-1 shadow-xs"
           : "hover:ring-1 hover:ring-brand-200 hover:ring-offset-1"
       }`}
       onClick={() => onSelect(job._id)}
@@ -2446,12 +2827,15 @@ function JobRow({
     >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-baseline gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <p className="text-sm font-bold text-slate-900">
               {new Date(job.scheduledStart).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
             </p>
-            <span className="truncate text-sm font-semibold text-slate-700">{job.propertyName}</span>
+            <span className={`truncate text-sm font-semibold text-slate-700 ${isCancelled ? "line-through" : ""}`}>
+              {job.propertyName}
+            </span>
             {job.isBackToBack && <span className="b2b-badge shrink-0">B2B</span>}
+            {isVictoriaHeld && <VictoriaBadge />}
           </div>
           <p className="mt-0.5 text-xs text-slate-500">
             {formatJobAssigneeLabel(job)} &middot; {job.isBackToBack ? "B2B Turnover" : job.jobType}

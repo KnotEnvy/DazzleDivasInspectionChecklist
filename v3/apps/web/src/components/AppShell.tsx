@@ -1,9 +1,12 @@
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuthActions } from "@convex-dev/auth/react";
+import { useQuery } from "convex/react";
+import { api } from "convex/_generated/api";
 import {
   AlertTriangle,
   Building2,
   CalendarDays,
+  ChevronRight,
   ClipboardList,
   ClipboardPenLine,
   Clock3,
@@ -20,10 +23,11 @@ import {
   WalletCards,
   Wifi,
   WifiOff,
+  X,
+  type LucideIcon,
 } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
-import { useClickOutside } from "@/hooks/useClickOutside";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useOutboxCount } from "@/hooks/useOutboxCount";
 import { useOutboxItems } from "@/hooks/useOutboxItems";
@@ -31,13 +35,26 @@ import { useOfflineSync } from "@/app/OfflineSyncProvider";
 import { AdminNotificationBell } from "@/components/AdminNotificationBell";
 import { getOutboxReviewHref } from "@/lib/offlineReplay";
 
-const baseLink = "rounded-xl px-3 py-2 text-sm font-semibold transition";
-
-const statusPill = "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold";
+const statusPill =
+  "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-bold shadow-[0_1px_2px_rgba(15,23,42,0.05)] transition-colors";
 
 // Routes that live in the admin "More" menu on phones, so the More tab can show it holds the current page.
 const ADMIN_MORE_PATHS = ["/admin", "/admin/inbox", "/admin/templates", "/checklists/new", "/history", "/invoices", "/finance"];
 const WORKER_MORE_PATHS = ["/history"];
+
+const ROLE_LABEL: Record<string, string> = {
+  ADMIN: "Admin",
+  CLEANER: "Cleaner",
+  INSPECTOR: "Inspector",
+};
+
+type NavItem = {
+  to: string;
+  label: string;
+  icon: LucideIcon;
+  end?: boolean;
+  badge?: number;
+};
 
 function isUnderPath(pathname: string, paths: string[]) {
   return paths.some((path) =>
@@ -45,6 +62,21 @@ function isUnderPath(pathname: string, paths: string[]) {
       ? pathname === "/admin" || pathname === "/admin/review-changes"
       : pathname === path || pathname.startsWith(`${path}/`)
   );
+}
+
+function initialsOf(name: string | undefined) {
+  if (!name) return "·";
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const letters = parts.length > 1 ? `${parts[0]![0]}${parts[parts.length - 1]![0]}` : (parts[0] ?? "").slice(0, 2);
+  return letters.toUpperCase() || "·";
+}
+
+function formatBadge(count: number, cap = 50) {
+  return count >= cap ? `${cap}+` : String(count);
+}
+
+function prefersReducedMotion() {
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 
 /**
@@ -74,7 +106,7 @@ function SyncStatusPill({
     );
     const className = `${statusPill} border-rose-300 bg-rose-50 text-rose-800`;
     return attentionHref ? (
-      <Link aria-label={`${text}. Open it to fix.`} className={`${className} hover:bg-rose-100`} to={attentionHref}>
+      <Link aria-label={`${text}. Open it to fix.`} className={`${className} press-tactile focus-ring hover:bg-rose-100`} to={attentionHref}>
         {content}
       </Link>
     ) : (
@@ -119,8 +151,16 @@ function SyncStatusPill({
   }
 
   return (
-    <span aria-label="Online, everything synced" className={`${statusPill} border-emerald-200 bg-emerald-50 text-emerald-800`} role="status">
-      <Wifi aria-hidden className="h-3.5 w-3.5" />
+    <span
+      aria-label="Online, everything synced"
+      className={`${statusPill} border-emerald-200 bg-white/80 text-emerald-800`}
+      role="status"
+    >
+      <span aria-hidden className="relative flex h-2 w-2">
+        <span className="absolute inset-0 rounded-full bg-emerald-400 opacity-60 motion-safe:animate-ping [animation-duration:2.4s]" />
+        <span className="relative h-2 w-2 rounded-full bg-emerald-500" />
+      </span>
+      <Wifi aria-hidden className="hidden h-3.5 w-3.5 sm:block" />
       Online
     </span>
   );
@@ -133,343 +173,353 @@ export function AppShell() {
   const { count } = useOutboxCount();
   const { items } = useOutboxItems();
   const { syncing } = useOfflineSync();
+  const pendingUpdates = useQuery(api.workOrderUpdates.list, user?.role === "ADMIN" ? { view: "pending" } : "skip");
+  const pendingInboxCount = pendingUpdates?.length ?? 0;
   const conflictItems = items.filter((item) => item.status === "CONFLICT");
   const conflictCount = conflictItems.length;
   const { pathname } = useLocation();
   const moreIsActive = isUnderPath(pathname, isAdmin ? ADMIN_MORE_PATHS : WORKER_MORE_PATHS);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const moreRef = useRef<HTMLDivElement>(null);
-  const closeMore = useCallback(() => setMoreOpen(false), []);
-  useClickOutside(moreRef, closeMore);
+
+  // "More" bottom sheet: closed → open → closing (exit animation) → closed.
+  const [sheet, setSheet] = useState<"closed" | "open" | "closing">("closed");
+  const moreOpen = sheet === "open";
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const closeTimer = useRef<number | undefined>(undefined);
+
+  const closeMore = useCallback((restoreFocus = true) => {
+    setSheet((current) => {
+      if (current !== "open") return current;
+      if (prefersReducedMotion()) return "closed";
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = window.setTimeout(() => setSheet("closed"), 200);
+      return "closing";
+    });
+    if (restoreFocus) moreButtonRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const toggleMore = useCallback(() => {
+    if (sheet === "open") {
+      closeMore();
+    } else {
+      window.clearTimeout(closeTimer.current);
+      setSheet("open");
+    }
+  }, [closeMore, sheet]);
+
+  // Navigating anywhere closes the sheet instantly.
+  useEffect(() => {
+    window.clearTimeout(closeTimer.current);
+    setSheet("closed");
+  }, [pathname]);
+
+  useEffect(() => () => window.clearTimeout(closeTimer.current), []);
+
+  // While the sheet is open: lock page scroll, focus the first action, close on Escape.
+  useEffect(() => {
+    if (!moreOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const firstAction = sheetRef.current?.querySelector<HTMLElement>("[data-sheet-action]");
+    firstAction?.focus({ preventScroll: true });
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") closeMore();
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [closeMore, moreOpen]);
+
+  const handleSignOut = useCallback(() => {
+    setSheet("closed");
+    void signOut();
+  }, [signOut]);
+
+  const desktopNav: NavItem[] = isAdmin
+    ? [
+        { to: "/", label: "Dashboard", icon: House, end: true },
+        { to: "/my-schedule", label: "My Schedule", icon: CalendarDays },
+        { to: "/checklists/new", label: "New Checklist", icon: ClipboardList },
+        { to: "/history", label: "History", icon: Clock3 },
+        { to: "/invoices", label: "Invoices", icon: ReceiptText },
+        { to: "/schedule", label: "Dispatch", icon: SlidersHorizontal },
+        { to: "/admin/inbox", label: "Inbox", icon: Inbox, badge: pendingInboxCount },
+        { to: "/admin", label: "Admin", icon: Shield, end: true },
+        { to: "/admin/properties", label: "Properties", icon: Building2 },
+        { to: "/admin/templates", label: "Templates", icon: ClipboardPenLine },
+        { to: "/finance", label: "Finance", icon: DollarSign },
+      ]
+    : [
+        { to: "/", label: "Dashboard", icon: House, end: true },
+        { to: "/my-schedule", label: "My Schedule", icon: CalendarDays },
+        { to: "/checklists/active", label: "Active Inspections", icon: ClipboardList },
+        { to: "/history", label: "History", icon: Clock3 },
+        { to: "/pay", label: "My Pay", icon: WalletCards },
+      ];
+
+  const dockNav: NavItem[] = isAdmin
+    ? [
+        { to: "/", label: "Dashboard", icon: House, end: true },
+        { to: "/my-schedule", label: "Schedule", icon: CalendarDays },
+        { to: "/schedule", label: "Dispatch", icon: SlidersHorizontal },
+        { to: "/admin/properties", label: "Properties", icon: Building2 },
+      ]
+    : [
+        { to: "/", label: "Dashboard", icon: House, end: true },
+        { to: "/my-schedule", label: "Schedule", icon: CalendarDays },
+        { to: "/checklists/active", label: "Active", icon: ClipboardList },
+        { to: "/pay", label: "My Pay", icon: WalletCards },
+      ];
+
+  const moreNav: NavItem[] = isAdmin
+    ? [
+        { to: "/admin/inbox", label: "Inbox", icon: Inbox, badge: pendingInboxCount },
+        { to: "/checklists/new", label: "New Checklist", icon: ClipboardList },
+        { to: "/history", label: "History", icon: Clock3 },
+        { to: "/admin", label: "Admin", icon: Shield, end: true },
+        { to: "/admin/templates", label: "Templates", icon: ClipboardPenLine },
+        { to: "/invoices", label: "Invoices", icon: ReceiptText },
+        { to: "/finance", label: "Finance", icon: DollarSign },
+      ]
+    : [{ to: "/history", label: "History", icon: Clock3 }];
+
+  const roleLabel = user?.role ? ROLE_LABEL[user.role] ?? user.role : "…";
+  const syncPill = (
+    <SyncStatusPill
+      attentionCount={conflictCount}
+      attentionHref={conflictItems[0] ? getOutboxReviewHref(conflictItems[0]) : null}
+      isOnline={isOnline}
+      syncing={syncing}
+      unsentCount={count}
+    />
+  );
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-4 pb-24 pt-4 lg:px-8 lg:pb-8">
-      <header className="glass-panel relative z-[45] mb-4 flex items-center justify-between gap-3 p-3 lg:p-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-white/90 p-0.5 shadow-sm ring-1 ring-brand-100 lg:h-14 lg:w-14">
-            <img
-              alt="Dazzle Divas logo"
-              className="h-full w-full object-contain"
-              src="/pink-dazzleLogo.WEBP"
-            />
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-xs font-bold uppercase tracking-[0.2em] text-brand-700">
-              Dazzle Divas
-            </p>
-            <h1 className="truncate text-lg font-bold lg:text-xl">Cleaning Hub</h1>
+    <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-3 pb-[calc(6.75rem+env(safe-area-inset-bottom))] pt-3 sm:px-4 md:px-6 md:pb-8 md:pt-5 lg:px-8">
+      <a
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70] focus:rounded-xl focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-brand-800 focus:shadow-lg"
+        href="#main-content"
+      >
+        Skip to content
+      </a>
+
+      {/* Command header (frosted; blur lives on a pseudo-element so fixed popovers keep viewport positioning) */}
+      <header className="frost-backdrop z-[45] mb-3 rounded-[22px] md:mb-5 md:rounded-[26px]">
+        <div className="flex items-center justify-between gap-2 p-2 pl-2.5 md:gap-4 md:p-3 md:pl-3.5">
+          <Link
+            aria-label="Dazzle Divas Cleaning Hub — go to dashboard"
+            className="focus-ring group flex min-w-0 items-center gap-2.5 rounded-2xl md:gap-3"
+            to="/"
+          >
+            <span className="logo-halo flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] p-0.5 transition-transform duration-500 ease-spring group-hover:scale-105 md:h-12 md:w-12 md:rounded-2xl">
+              <img
+                alt="Dazzle Divas logo"
+                className="h-full w-full object-contain"
+                height={48}
+                src="/pink-dazzleLogo.WEBP"
+                width={48}
+              />
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-[10px] font-extrabold uppercase tracking-[0.22em] text-brand-700 md:text-[11px]">
+                Dazzle Divas
+              </span>
+              <span className="block truncate font-display text-[15px] font-bold leading-tight tracking-tight text-slate-900 md:text-lg">
+                Cleaning Hub
+              </span>
+            </span>
+          </Link>
+
+          <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
+            {syncPill}
+            {isAdmin ? <AdminNotificationBell /> : null}
+            <div className="hidden items-center rounded-full border border-border bg-white/85 p-1 shadow-[0_1px_2px_rgba(15,23,42,0.05)] md:flex">
+              <span className="flex items-center gap-2 pl-0.5 pr-2.5" title={user?.name ? `Signed in as ${user.name} (${roleLabel})` : undefined}>
+                <span
+                  aria-hidden
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-[linear-gradient(135deg,#f472b6_0%,#be185d_60%,#0891b2_130%)] text-[11px] font-extrabold tracking-wide text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]"
+                >
+                  {initialsOf(user?.name)}
+                </span>
+                <span className="hidden min-w-0 leading-tight lg:block">
+                  <span className="block max-w-[10rem] truncate text-[13px] font-bold text-slate-900">{user?.name ?? "…"}</span>
+                  <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-brand-700">{roleLabel}</span>
+                </span>
+                <span className="sr-only">Signed in as {user?.name ?? "…"} ({roleLabel})</span>
+              </span>
+              <button
+                className="focus-ring press-tactile inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold text-slate-600 transition-colors hover:bg-brand-50 hover:text-brand-800"
+                onClick={() => void signOut()}
+                type="button"
+              >
+                <LogOut aria-hidden className="h-3.5 w-3.5" />
+                Sign Out
+              </button>
+            </div>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          {isAdmin ? <AdminNotificationBell /> : null}
-          <SyncStatusPill
-            attentionCount={conflictCount}
-            attentionHref={conflictItems[0] ? getOutboxReviewHref(conflictItems[0]) : null}
-            isOnline={isOnline}
-            syncing={syncing}
-            unsentCount={count}
-          />
-          <button className="field-button secondary px-3 hidden lg:inline-flex" onClick={() => void signOut()}>
-            Sign Out
-          </button>
-        </div>
+        {/* Desktop / tablet segmented navigation */}
+        <nav aria-label="Main" className="hidden px-2 pb-2 md:block md:px-3 md:pb-3">
+          <div className="segmented-nav scrollbar-none bg-slate-100/70 ring-1 ring-inset ring-slate-200/70 [mask-image:linear-gradient(90deg,transparent_0,#000_6px,#000_calc(100%-6px),transparent_100%)]">
+            {desktopNav.map((item) => (
+              <NavLink
+                key={item.to}
+                className={({ isActive }) => `segmented-item${isActive ? " is-active" : ""}`}
+                end={item.end}
+                to={item.to}
+              >
+                <item.icon aria-hidden className="h-4 w-4" />
+                {item.label}
+                {item.badge ? (
+                  <span className="count-badge" aria-label={`${item.badge} pending`}>
+                    {formatBadge(item.badge)}
+                  </span>
+                ) : null}
+              </NavLink>
+            ))}
+          </div>
+        </nav>
       </header>
 
-      {/* Desktop top nav */}
-      <nav aria-label="Main" className="glass-panel mb-4 hidden flex-wrap items-center gap-2 p-2 lg:flex">
-        <NavLink
-          to="/"
-          end
-          className={({ isActive }) =>
-            `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
-          }
-        >
-          <House className="mr-1 inline-block h-4 w-4" /> Dashboard
-        </NavLink>
-        <NavLink
-          to="/my-schedule"
-          className={({ isActive }) =>
-            `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
-          }
-        >
-          <CalendarDays className="mr-1 inline-block h-4 w-4" /> My Schedule
-        </NavLink>
-        <NavLink
-          to={isAdmin ? "/checklists/new" : "/checklists/active"}
-          className={({ isActive }) =>
-            `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
-          }
-        >
-          <ClipboardList className="mr-1 inline-block h-4 w-4" /> {isAdmin ? "New Checklist" : "Active Inspections"}
-        </NavLink>
-        <NavLink
-          to="/history"
-          className={({ isActive }) =>
-            `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
-          }
-        >
-          <Clock3 className="mr-1 inline-block h-4 w-4" /> History
-        </NavLink>
-        {!isAdmin && (
-          <NavLink
-            to="/pay"
-            className={({ isActive }) =>
-              `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
-            }
-          >
-            <WalletCards className="mr-1 inline-block h-4 w-4" /> My Pay
-          </NavLink>
-        )}
-        {isAdmin && (
-          <NavLink
-            to="/invoices"
-            className={({ isActive }) =>
-              `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
-            }
-          >
-            <ReceiptText className="mr-1 inline-block h-4 w-4" /> Invoices
-          </NavLink>
-        )}
-        {isAdmin && (
-          <NavLink
-            to="/schedule"
-            className={({ isActive }) =>
-              `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
-            }
-          >
-            <SlidersHorizontal className="mr-1 inline-block h-4 w-4" /> Dispatch
-          </NavLink>
-        )}
-        {isAdmin && (
-          <NavLink
-            to="/admin/inbox"
-            className={({ isActive }) =>
-              `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
-            }
-          >
-            <Inbox className="mr-1 inline-block h-4 w-4" /> Inbox
-          </NavLink>
-        )}
-        {isAdmin && (
-          <NavLink
-            to="/admin"
-            end
-            className={({ isActive }) =>
-              `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
-            }
-          >
-            <Shield className="mr-1 inline-block h-4 w-4" /> Admin
-          </NavLink>
-        )}
-        {isAdmin && (
-          <NavLink
-            to="/admin/properties"
-            className={({ isActive }) =>
-              `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
-            }
-          >
-            <Building2 className="mr-1 inline-block h-4 w-4" /> Properties
-          </NavLink>
-        )}
-        {isAdmin && (
-          <NavLink
-            to="/admin/templates"
-            className={({ isActive }) =>
-              `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
-            }
-          >
-            <ClipboardPenLine className="mr-1 inline-block h-4 w-4" /> Templates
-          </NavLink>
-        )}
-        {isAdmin && (
-          <NavLink
-            to="/finance"
-            className={({ isActive }) =>
-              `${baseLink} ${isActive ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`
-            }
-          >
-            <DollarSign className="mr-1 inline-block h-4 w-4" /> Finance
-          </NavLink>
-        )}
-      </nav>
-
-      <main className="glass-panel flex-1 p-4 lg:p-6">
+      <main className="glass-panel flex-1 p-4 outline-none sm:p-5 lg:p-6" id="main-content" tabIndex={-1}>
         <Outlet />
       </main>
 
-      <footer className="mt-3 hidden text-center text-xs text-slate-500 lg:block">
-        Signed in as {user?.name ?? "..."} ({user?.role ?? "..."})
-      </footer>
-
-      {/* Mobile bottom nav */}
-      <nav aria-label="Main" className="bottom-nav flex items-center justify-around px-2 py-2 lg:hidden">
-        {isAdmin ? (
-          <>
-            <MobileNavItem to="/" icon={<House className="h-5 w-5" />} label="Dashboard" end />
-            <MobileNavItem to="/my-schedule" icon={<CalendarDays className="h-5 w-5" />} label="Schedule" />
-            <MobileNavItem to="/schedule" icon={<SlidersHorizontal className="h-5 w-5" />} label="Dispatch" />
-            <MobileNavItem to="/admin/properties" icon={<Building2 className="h-5 w-5" />} label="Properties" />
-            <div className="relative" ref={moreRef}>
-              <button
-                aria-expanded={moreOpen}
-                aria-haspopup="true"
-                className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[11px] font-semibold transition ${
-                  moreIsActive || moreOpen ? "bg-brand-50 text-brand-700" : "text-slate-500 hover:bg-brand-50"
-                }`}
-                onClick={() => setMoreOpen(!moreOpen)}
-                onKeyDown={(e) => { if (e.key === "Escape") setMoreOpen(false); }}
-                type="button"
-              >
-                <MoreHorizontal className="h-5 w-5" />
-                More
-              </button>
-              {moreOpen && (
-                <div className="absolute bottom-full right-0 mb-2 w-52 rounded-2xl border border-border bg-white p-2 shadow-lg" role="menu">
-                  <NavLink
-                    to="/admin/inbox"
-                    className="block rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-brand-50"
-                    onClick={() => setMoreOpen(false)}
-                    role="menuitem"
-                  >
-                    <Inbox className="mr-2 inline-block h-4 w-4" /> Inbox
-                  </NavLink>
-                  <NavLink
-                    to="/checklists/new"
-                    className="block rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-brand-50"
-                    onClick={() => setMoreOpen(false)}
-                    role="menuitem"
-                  >
-                    <ClipboardList className="mr-2 inline-block h-4 w-4" /> New Checklist
-                  </NavLink>
-                  <NavLink
-                    to="/history"
-                    className="block rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-brand-50"
-                    onClick={() => setMoreOpen(false)}
-                    role="menuitem"
-                  >
-                    <Clock3 className="mr-2 inline-block h-4 w-4" /> History
-                  </NavLink>
-                  <NavLink
-                    to="/admin"
-                    end
-                    className="block rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-brand-50"
-                    onClick={() => setMoreOpen(false)}
-                    role="menuitem"
-                  >
-                    <Shield className="mr-2 inline-block h-4 w-4" /> Admin
-                  </NavLink>
-                  <NavLink
-                    to="/admin/templates"
-                    className="block rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-brand-50"
-                    onClick={() => setMoreOpen(false)}
-                    role="menuitem"
-                  >
-                    <ClipboardPenLine className="mr-2 inline-block h-4 w-4" /> Templates
-                  </NavLink>
-                  <NavLink
-                    to="/invoices"
-                    className="block rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-brand-50"
-                    onClick={() => setMoreOpen(false)}
-                    role="menuitem"
-                  >
-                    <ReceiptText className="mr-2 inline-block h-4 w-4" /> Invoices
-                  </NavLink>
-                  <NavLink
-                    to="/finance"
-                    className="block rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-brand-50"
-                    onClick={() => setMoreOpen(false)}
-                    role="menuitem"
-                  >
-                    <DollarSign className="mr-2 inline-block h-4 w-4" /> Finance
-                  </NavLink>
-                  <button
-                    className="mt-1 w-full rounded-xl px-3 py-2 text-left text-sm font-semibold text-slate-700 hover:bg-brand-50"
-                    onClick={() => { setMoreOpen(false); void signOut(); }}
-                    role="menuitem"
-                    type="button"
-                  >
-                    <LogOut className="mr-2 inline-block h-4 w-4" /> Sign Out
-                  </button>
-                </div>
-              )}
-            </div>
-          </>
-        ) : (
-          <>
-            <MobileNavItem to="/" icon={<House className="h-5 w-5" />} label="Dashboard" end />
-            <MobileNavItem to="/my-schedule" icon={<CalendarDays className="h-5 w-5" />} label="Schedule" />
-            <MobileNavItem
-              to="/checklists/active"
-              icon={<ClipboardList className="h-5 w-5" />}
-              label="Active"
-            />
-            <MobileNavItem to="/pay" icon={<WalletCards className="h-5 w-5" />} label="My Pay" />
-            <div className="relative" ref={moreRef}>
-              <button
-                aria-expanded={moreOpen}
-                aria-haspopup="true"
-                className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[11px] font-semibold transition ${
-                  moreIsActive || moreOpen ? "bg-brand-50 text-brand-700" : "text-slate-500 hover:bg-brand-50"
-                }`}
-                onClick={() => setMoreOpen(!moreOpen)}
-                onKeyDown={(event) => { if (event.key === "Escape") setMoreOpen(false); }}
-                type="button"
-              >
-                <MoreHorizontal className="h-5 w-5" />
-                More
-              </button>
-              {moreOpen ? (
-                <div className="absolute bottom-full right-0 mb-2 w-48 rounded-2xl border border-border bg-white p-2 shadow-lg" role="menu">
-                  <NavLink
-                    className="block rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-brand-50"
-                    onClick={() => setMoreOpen(false)}
-                    role="menuitem"
-                    to="/history"
-                  >
-                    <Clock3 className="mr-2 inline-block h-4 w-4" /> History
-                  </NavLink>
-                  <button
-                    className="mt-1 w-full rounded-xl px-3 py-2 text-left text-sm font-semibold text-slate-700 hover:bg-brand-50"
-                    onClick={() => { setMoreOpen(false); void signOut(); }}
-                    role="menuitem"
-                    type="button"
-                  >
-                    <LogOut className="mr-2 inline-block h-4 w-4" /> Sign Out
-                  </button>
-                </div>
+      {/* Mobile floating dock */}
+      <nav aria-label="Main" className="dock md:hidden">
+        <div className="dock-bar surface-frost">
+          {dockNav.map((item) => (
+            <DockLink key={item.to} item={item} />
+          ))}
+          <button
+            ref={moreButtonRef}
+            aria-controls="more-sheet"
+            aria-expanded={moreOpen}
+            aria-haspopup="dialog"
+            className={`dock-item${moreIsActive || moreOpen ? " is-active" : ""}`}
+            onClick={toggleMore}
+            type="button"
+          >
+            <span className="dock-icon relative">
+              <MoreHorizontal aria-hidden className="h-[22px] w-[22px]" />
+              {isAdmin && pendingInboxCount > 0 ? (
+                <span aria-hidden className="pulse-dot absolute -right-1 -top-0.5" />
               ) : null}
-            </div>
-          </>
-        )}
+            </span>
+            <span className="dock-label">More</span>
+            {isAdmin && pendingInboxCount > 0 ? (
+              <span className="sr-only">, {pendingInboxCount} pending inbox updates</span>
+            ) : null}
+          </button>
+        </div>
       </nav>
+
+      {/* Mobile "More" bottom sheet */}
+      {sheet !== "closed" ? (
+        <div className="fixed inset-0 z-[60] md:hidden">
+          <div
+            aria-hidden
+            className={`scrim absolute inset-0 ${sheet === "closing" ? "animate-fade-out" : "animate-fade-in"}`}
+            onClick={() => closeMore()}
+          />
+          <div
+            ref={sheetRef}
+            aria-label="More"
+            aria-modal="true"
+            className={`absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-[28px] border-t border-white bg-white px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-2 shadow-[0_-20px_50px_-20px_rgba(131,24,67,0.35)] ${
+              sheet === "closing" ? "animate-sheet-down" : "animate-sheet-up"
+            }`}
+            id="more-sheet"
+            role="dialog"
+          >
+            <div aria-hidden className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-slate-200" />
+
+            <div className="mb-4 flex items-center gap-3">
+              <span
+                aria-hidden
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,#f472b6_0%,#be185d_60%,#0891b2_130%)] text-sm font-extrabold text-white shadow-[0_6px_16px_-8px_rgba(190,24,93,0.7)]"
+              >
+                {initialsOf(user?.name)}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-display text-base font-bold text-slate-900">{user?.name ?? "…"}</p>
+                <span className="pill-badge mt-0.5">{roleLabel}</span>
+              </div>
+              <button
+                aria-label="Close menu"
+                className="icon-button h-10 w-10"
+                onClick={() => closeMore()}
+                type="button"
+              >
+                <X aria-hidden className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="stagger-children grid grid-cols-3 gap-2">
+              {moreNav.map((item) => (
+                <NavLink
+                  key={item.to}
+                  className={({ isActive }) =>
+                    `press-tactile focus-ring relative flex min-h-[84px] flex-col items-center justify-center gap-2 rounded-2xl border px-2 py-3 text-center text-[12px] font-bold leading-tight transition-colors ${
+                      isActive
+                        ? "border-brand-200 bg-brand-50 text-brand-800"
+                        : "border-slate-200/80 bg-slate-50/70 text-slate-700 hover:border-brand-200 hover:bg-brand-50/60"
+                    }`
+                  }
+                  data-sheet-action
+                  end={item.end}
+                  onClick={() => closeMore(false)}
+                  to={item.to}
+                >
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-brand-700 shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-brand-100">
+                    <item.icon aria-hidden className="h-[18px] w-[18px]" />
+                  </span>
+                  {item.label}
+                  {item.badge ? (
+                    <span className="count-badge absolute right-2 top-2" aria-label={`${item.badge} pending`}>
+                      {formatBadge(item.badge)}
+                    </span>
+                  ) : null}
+                </NavLink>
+              ))}
+            </div>
+
+            <button
+              className="press-tactile focus-ring mt-3 flex min-h-[52px] w-full items-center gap-3 rounded-2xl border border-rose-100 bg-rose-50/60 px-4 text-left text-sm font-bold text-rose-700 transition-colors hover:bg-rose-50"
+              data-sheet-action
+              onClick={handleSignOut}
+              type="button"
+            >
+              <LogOut aria-hidden className="h-[18px] w-[18px]" />
+              <span className="flex-1">Sign Out</span>
+              <ChevronRight aria-hidden className="h-4 w-4 opacity-60" />
+            </button>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function MobileNavItem({
-  to,
-  icon,
-  label,
-  end,
-}: {
-  to: string;
-  icon: React.ReactNode;
-  label: string;
-  end?: boolean;
-}) {
+function DockLink({ item }: { item: NavItem }) {
+  const Icon = item.icon;
   return (
     <NavLink
-      to={to}
-      end={end}
-      className={({ isActive }) =>
-        `flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1 text-[11px] font-semibold transition ${
-          isActive ? "bg-brand-50 text-brand-700" : "text-slate-500 hover:bg-brand-50"
-        }`
-      }
+      className={({ isActive }) => `dock-item${isActive ? " is-active" : ""}`}
+      end={item.end}
+      to={item.to}
     >
-      {icon}
-      {label}
+      {({ isActive }) => (
+        <>
+          <span className="dock-icon">
+            <Icon aria-hidden className="h-[22px] w-[22px]" strokeWidth={isActive ? 2.4 : 2} />
+          </span>
+          <span className="dock-label">{item.label}</span>
+        </>
+      )}
     </NavLink>
   );
 }

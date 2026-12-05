@@ -180,7 +180,10 @@ const schema = defineSchema({
   workOrderUpdates: defineTable({
     mailboxId: v.string(), deliveryId: v.string(), summary: v.string(),
     state: v.union(v.literal('pending'), v.literal('approved'), v.literal('stale'), v.literal('review'), v.literal('ignored')),
-    jobId: v.optional(v.id('jobs')), workDate: v.optional(v.string()), unit: v.optional(v.string()),
+    action: v.optional(v.union(v.literal('schedule'), v.literal('reschedule'), v.literal('cancel'))),
+    provider: v.optional(v.string()),
+    propertyId: v.optional(v.id('properties')),
+    jobId: v.optional(v.id('jobs')), previousWorkDate: v.optional(v.string()), workDate: v.optional(v.string()), unit: v.optional(v.string()),
     expectedState: v.optional(v.string()), proposedBy: v.optional(v.id('users')),
     reviewedBy: v.optional(v.id('users')), reviewedAt: v.optional(v.number()),
   }).index('by_delivery', ['mailboxId', 'deliveryId']).index('by_state', ['state']).index('by_reviewed', ['reviewedAt']).index('by_job', ['jobId']),

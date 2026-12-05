@@ -933,6 +933,46 @@ export const seedPilotWorkOrderPair = mutation({
           .unique()
       : null;
 
+    const activeCleaners = (
+      await ctx.db
+        .query("users")
+        .withIndex("by_role", (q: any) => q.eq("role", "CLEANER"))
+        .collect()
+    ).filter((user: Doc<"users">) => user.isActive);
+    const victoria =
+      activeCleaners.find((user: Doc<"users">) =>
+        user.name.trim().toLowerCase().startsWith("victoria")
+      ) ??
+      activeCleaners.find(
+        (user: Doc<"users">) => user.email.trim().toLowerCase() === "victoria@dazzledivas.test"
+      ) ??
+      null;
+
+    const ensureCleanerAssignment = async (
+      propertyId: Id<"properties">,
+      userId: Id<"users">
+    ) => {
+      const existingAssignment = await ctx.db
+        .query("propertyAssignments")
+        .withIndex("by_property_user_role_active", (q: any) =>
+          q
+            .eq("propertyId", propertyId)
+            .eq("userId", userId)
+            .eq("assignmentRole", "CLEANER")
+            .eq("isActive", true)
+        )
+        .unique();
+      if (!existingAssignment) {
+        await ctx.db.insert("propertyAssignments", {
+          propertyId,
+          userId,
+          assignmentRole: "CLEANER",
+          startDate: Date.now(),
+          isActive: true,
+        });
+      }
+    };
+
     const unit507Name = `${TEST_PILOT_PREFIX} Unit 507 · Great Ocean`;
     const allProps = await ctx.db.query("properties").collect();
     let prop507 = allProps.find((p: Doc<"properties">) => p.name === unit507Name);
@@ -950,6 +990,13 @@ export const seedPilotWorkOrderPair = mutation({
         isActive: true,
       });
       prop507 = (await ctx.db.get(propId))!;
+    }
+
+    if (cleaner && cleaner.role === "CLEANER" && cleaner.isActive) {
+      await ensureCleanerAssignment(prop507._id, cleaner._id);
+    }
+    if (victoria) {
+      await ensureCleanerAssignment(prop507._id, victoria._id);
     }
 
     const ensureWorkOrderJob = async (day: number, providerJobId: string) => {
@@ -1022,24 +1069,9 @@ export const seedPilotWorkOrderPair = mutation({
         sprintProp = (await ctx.db.get(sprintId))!;
       }
 
-      const existingAssignment = await ctx.db
-        .query("propertyAssignments")
-        .withIndex("by_property_user_role_active", (q: any) =>
-          q
-            .eq("propertyId", sprintProp!._id)
-            .eq("userId", cleaner._id)
-            .eq("assignmentRole", "CLEANER")
-            .eq("isActive", true)
-        )
-        .unique();
-      if (!existingAssignment) {
-        await ctx.db.insert("propertyAssignments", {
-          propertyId: sprintProp._id,
-          userId: cleaner._id,
-          assignmentRole: "CLEANER",
-          startDate: Date.now(),
-          isActive: true,
-        });
+      await ensureCleanerAssignment(sprintProp._id, cleaner._id);
+      if (victoria) {
+        await ensureCleanerAssignment(sprintProp._id, victoria._id);
       }
 
       const existingFinanceCfg = await ctx.db
@@ -1112,6 +1144,15 @@ export const seedPilotWorkOrderPair = mutation({
           }),
           createdAt: Date.now(),
         });
+      }
+    }
+
+    if (victoria) {
+      const pilotProperties = await findPilotProperties(ctx);
+      for (const pilotProperty of pilotProperties) {
+        if (pilotProperty.isActive && !pilotProperty.isArchived) {
+          await ensureCleanerAssignment(pilotProperty._id, victoria._id);
+        }
       }
     }
 

@@ -337,56 +337,122 @@ export function FinancePage() {
 
   return (
     <div className="animate-fade-in space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-brand-700">Finance</p>
-          <h1 className="mt-1 text-2xl font-bold">Payroll, Revenue, and Job Economics</h1>
-          <p className="text-sm text-slate-600">
-            Finance stays admin-only and combines cleaning revenue with approved cleaner and inspector payroll.
-          </p>
+      <section className="rounded-3xl border border-brand-200/70 bg-gradient-to-r from-white via-brand-50/40 to-cyan-50/40 p-5 shadow-sm">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-brand-700">
+              Admin Finance
+            </p>
+            <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-slate-900">
+              Payroll, Revenue, and Job Economics
+            </h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Finance stays admin-only and combines cleaning revenue with payroll approved for cleaners and inspectors.
+            </p>
+          </div>
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+              <button
+                className="rounded-full border border-border bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
+                onClick={() => {
+                  setRangeFrom(toDateInputValue(addDays(today, -14)));
+                  setRangeTo(toDateInputValue(addDays(today, 30)));
+                }}
+                type="button"
+              >
+                -14d / +30d
+              </button>
+              <button
+                className="rounded-full border border-border bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
+                onClick={() => {
+                  setRangeFrom(toDateInputValue(startOfMonth(today)));
+                  setRangeTo(toDateInputValue(addDays(addMonths(startOfMonth(today), 1), -1)));
+                }}
+                type="button"
+              >
+                This Month
+              </button>
+              <button
+                className="rounded-full border border-border bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
+                onClick={() => {
+                  setRangeFrom(toDateInputValue(addDays(today, -30)));
+                  setRangeTo(toDateInputValue(today));
+                }}
+                type="button"
+              >
+                Last 30d
+              </button>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="text-xs font-semibold text-slate-600">
+                From
+                <input
+                  className="input mt-1 bg-white"
+                  onChange={(event) => setRangeFrom(event.target.value)}
+                  type="date"
+                  value={rangeFrom}
+                />
+              </label>
+              <label className="text-xs font-semibold text-slate-600">
+                To
+                <input
+                  className="input mt-1 bg-white"
+                  onChange={(event) => setRangeTo(event.target.value)}
+                  type="date"
+                  value={rangeTo}
+                />
+              </label>
+            </div>
+          </div>
         </div>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <label className="text-sm font-medium text-slate-700">
-            From
-            <input
-              className="input mt-1"
-              onChange={(event) => setRangeFrom(event.target.value)}
-              type="date"
-              value={rangeFrom}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            To
-            <input
-              className="input mt-1"
-              onChange={(event) => setRangeTo(event.target.value)}
-              type="date"
-              value={rangeTo}
-            />
-          </label>
-        </div>
-      </div>
-
-      <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <MetricCard icon={<TrendingUp className="h-5 w-5" />} label="Forecast Revenue" value={formatCurrency(overview?.forecastRevenue)} />
-        <MetricCard icon={<DollarSign className="h-5 w-5" />} label="Pending Review" value={formatCurrency(overview?.pendingReviewRevenue)} />
-        <MetricCard icon={<Wallet className="h-5 w-5" />} label="Realized Revenue" value={formatCurrency(overview?.realizedRevenue)} />
-        <MetricCard icon={<Calculator className="h-5 w-5" />} label="Approved Payroll" value={formatCurrency(overview?.approvedPayroll)} />
       </section>
 
-      <section className="rounded-2xl border border-border bg-white p-4">
-        <div className="flex flex-wrap gap-2">
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <MetricCard
+          detail="Scheduled & upcoming jobs"
+          icon={<TrendingUp className="h-5 w-5" />}
+          label="Forecast Revenue"
+          tone="brand"
+          value={formatCurrency(overview?.forecastRevenue)}
+        />
+        <MetricCard
+          detail={`${overview?.pendingReviewCount ?? 0} completed awaiting review`}
+          icon={<DollarSign className="h-5 w-5" />}
+          label="Pending Review"
+          tone="amber"
+          value={formatCurrency(overview?.pendingReviewRevenue)}
+        />
+        <MetricCard
+          detail="Approved cleaning revenue"
+          icon={<Wallet className="h-5 w-5" />}
+          label="Realized Revenue"
+          tone="emerald"
+          value={formatCurrency(overview?.realizedRevenue)}
+        />
+        <MetricCard
+          detail="Approved for payroll"
+          icon={<Calculator className="h-5 w-5" />}
+          label="Approved Payroll"
+          tone="cyan"
+          value={formatCurrency(overview?.approvedPayroll)}
+        />
+      </section>
+
+      <section className="rounded-2xl border border-border bg-white p-2.5 shadow-2xs">
+        <div className="flex flex-wrap gap-1.5">
           {([
             ["overview", "Overview"],
             ["payroll", "Payroll"],
             ["revenue", "Revenue"],
             ["clients", "Clients"],
-            ["jobs", "Jobs"],
+            ["jobs", `Jobs${jobs ? ` (${jobs.length})` : ""}`],
           ] as const).map(([tab, label]) => (
             <button
               key={tab}
-              className={`rounded-full px-4 py-2 text-sm font-semibold ${
-                activeTab === tab ? "bg-brand-700 text-white" : "bg-slate-100 text-slate-600"
+              className={`rounded-xl px-4 py-2 text-sm font-bold transition ${
+                activeTab === tab
+                  ? "bg-brand-700 text-white shadow-sm"
+                  : "text-slate-600 hover:bg-brand-50 hover:text-brand-700"
               }`}
               onClick={() => setActiveTab(tab)}
               type="button"
@@ -417,7 +483,7 @@ export function FinancePage() {
               <QueueRow label="Forecast jobs" value={String(forecastJobs.length)} />
               <QueueRow label="Approved jobs" value={String(approvedJobs.length)} />
               <QueueRow label="Invoice drafts" value={String(invoiceSummary?.draftCount ?? 0)} />
-              <QueueRow label="Open invoices" value={String(invoiceSummary?.openCount ?? 0)} />
+              <QueueRow label="Open invoices (awaiting payment)" value={String(invoiceSummary?.openCount ?? 0)} />
               <QueueRow label="Overdue invoices" value={String(invoiceSummary?.overdueCount ?? 0)} />
               <Link className="field-button secondary mt-2 w-full justify-center px-4" to="/history">
                 Open History Review
@@ -509,22 +575,27 @@ export function FinancePage() {
               {payroll.map((worker) => (
                 <div key={worker.assigneeId} className="rounded-2xl border border-border bg-slate-50 p-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <p className="font-semibold">{firstName(worker.assigneeName)}</p>
-                      <p className="text-sm text-slate-600">
-                        Payroll {formatCurrency(worker.totalPayroll)} | Revenue {formatCurrency(worker.totalRevenue)} | Gross {formatCurrency(worker.grossMargin)}
-                      </p>
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-600 to-cyan-600 text-sm font-extrabold text-white shadow-xs">
+                        {firstName(worker.assigneeName).slice(0, 2).toUpperCase()}
+                      </div>
+                      <div>
+                        <p className="font-bold text-slate-900">{firstName(worker.assigneeName)}</p>
+                        <p className="text-sm tabular-nums text-slate-600">
+                          Approved for payroll {formatCurrency(worker.totalPayroll)} &middot; Revenue {formatCurrency(worker.totalRevenue)} &middot; Gross {formatCurrency(worker.grossMargin)}
+                        </p>
+                      </div>
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-2">
                       <Link
                         aria-label={`Print ${payrollPeriod.toLowerCase()} pay stub for ${worker.assigneeName}`}
-                        className="inline-flex min-h-9 items-center gap-2 rounded-full border border-brand-200 bg-white px-3 py-1 text-xs font-semibold text-brand-700"
+                        className="inline-flex min-h-9 items-center gap-2 rounded-xl border border-brand-200 bg-white px-3.5 py-1.5 text-xs font-bold text-brand-700 shadow-2xs transition hover:border-brand-400 hover:bg-brand-50"
                         rel="noreferrer"
                         target="_blank"
                         to={`/finance/pay-stub/${worker.assigneeId}/${payrollPeriodStart}/${payrollPeriod.toLowerCase()}`}
                       >
                         <Printer className="h-3.5 w-3.5" />
-                        Pay Stub
+                        Pay Stub / PDF
                       </Link>
                       <button
                         aria-expanded={!collapsedPayees[worker.assigneeId]}
@@ -759,29 +830,64 @@ export function FinancePage() {
   );
 }
 
-function MetricCard({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
+function MetricCard({
+  detail,
+  icon,
+  label,
+  tone = "brand",
+  value,
+}: {
+  detail?: string;
+  icon: ReactNode;
+  label: string;
+  tone?: "brand" | "amber" | "emerald" | "cyan";
+  value: string;
+}) {
+  const toneStyles = {
+    brand: {
+      card: "border-brand-200/80 bg-white",
+      badge: "bg-brand-50 text-brand-700",
+    },
+    amber: {
+      card: "border-amber-200/80 bg-white",
+      badge: "bg-amber-50 text-amber-700",
+    },
+    emerald: {
+      card: "border-emerald-200/80 bg-white",
+      badge: "bg-emerald-50 text-emerald-700",
+    },
+    cyan: {
+      card: "border-cyan-200/80 bg-white",
+      badge: "bg-cyan-50 text-cyan-700",
+    },
+  }[tone];
+
   return (
-    <div className="rounded-2xl border border-border bg-white p-4">
-      <div className="flex items-center gap-2 text-brand-700">{icon}<span className="text-sm font-semibold">{label}</span></div>
-      <p className="mt-3 text-2xl font-bold text-slate-900">{value}</p>
+    <div className={`rounded-2xl border p-4 shadow-2xs transition hover:shadow-sm ${toneStyles.card}`}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-bold uppercase tracking-wider text-slate-500">{label}</span>
+        <div className={`inline-flex rounded-xl p-2 ${toneStyles.badge}`}>{icon}</div>
+      </div>
+      <p className="mt-2.5 text-2xl font-extrabold tabular-nums text-slate-900">{value}</p>
+      {detail ? <p className="mt-1 text-xs text-slate-500">{detail}</p> : null}
     </div>
   );
 }
 
 function OverviewStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-2xl border border-border bg-slate-50 p-3">
-      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
-      <p className="mt-1 text-xl font-bold text-slate-900">{value}</p>
+    <div className="rounded-2xl border border-border bg-slate-50/80 p-3.5">
+      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{label}</p>
+      <p className="mt-1 text-xl font-extrabold tabular-nums text-slate-900">{value}</p>
     </div>
   );
 }
 
 function QueueRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between rounded-xl border border-border bg-slate-50 px-3 py-2">
+    <div className="flex items-center justify-between rounded-xl border border-border bg-slate-50/80 px-3 py-2.5">
       <span className="font-medium text-slate-700">{label}</span>
-      <span className="font-semibold text-slate-900">{value}</span>
+      <span className="font-bold tabular-nums text-slate-900">{value}</span>
     </div>
   );
 }
@@ -789,8 +895,8 @@ function QueueRow({ label, value }: { label: string; value: string }) {
 function RevenueCell({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-xl border border-border bg-white px-3 py-2 text-sm">
-      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
-      <p className="mt-1 font-semibold text-slate-900">{value}</p>
+      <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="mt-1 font-bold tabular-nums text-slate-900">{value}</p>
     </div>
   );
 }
@@ -805,9 +911,13 @@ function PayrollMetric({
   value: string;
 }) {
   return (
-    <div className="rounded-xl border border-border bg-white px-3 py-2 text-center">
+    <div
+      className={`rounded-xl border px-3 py-2 text-center ${
+        accent ? "border-emerald-200 bg-emerald-50/60" : "border-border bg-white"
+      }`}
+    >
       <dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</dt>
-      <dd className={`mt-1 font-bold ${accent ? "text-emerald-700" : "text-slate-900"}`}>
+      <dd className={`mt-1 font-bold tabular-nums ${accent ? "text-emerald-700" : "text-slate-900"}`}>
         {value}
       </dd>
     </div>

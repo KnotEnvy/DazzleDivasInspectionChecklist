@@ -1,6 +1,7 @@
 /**
- * Synthetic integration test for the real v3 `workOrderUpdates` Convex handlers
- * (recordRequest / approve / list / seedLocalExample), not the staging adapter.
+ * Synthetic integration test for the real v3 `workOrderUpdates` & `jobs` Convex handlers
+ * (recordRequest / approve / list / gmailStatus / syncGmail / seedLocalExample /
+ *  listAdminDispatch / listByProperty / getById), not the staging adapter.
  *
  * Scope and limitations (read before trusting a green run):
  * - No Convex backend runs here. Handlers are invoked through the registered
@@ -12,12 +13,21 @@
  *   transactional behaviour.
  * - Auth goes through the real `requireAdmin` -> `getAuthUserId` path with a fake
  *   identity whose subject is `<userId>|<sessionId>`.
- * - All data is synthetic (`*.invalid` emails, fixture deliveries from
+ * - All data is synthetic (`*.invalid` / `*.test` emails, fixture deliveries from
  *   `@dazzle/shared` workOrderIntake). No secrets, network, or deploy.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { approve, list, recordRequest, seedLocalExample } from './workOrderUpdates';
-import { fixtureDeliveries } from '../../shared/src/workOrderIntake.mjs';
+import {
+  approve,
+  buildPropertyLocalWindow,
+  gmailStatus,
+  list,
+  recordRequest,
+  seedLocalExample,
+  syncGmail,
+} from './workOrderUpdates';
+import { getById, listAdminDispatch, listByProperty } from './jobs';
+import { fixtureDeliveries, normalizeDeliveryId } from '../../shared/src/workOrderIntake.mjs';
 
 type Row = Record<string, unknown> & { _id: string; _creationTime: number };
 type Cond = { path: string; op: 'eq' | 'gt' | 'gte' | 'lt' | 'lte'; value: unknown };
@@ -119,6 +129,10 @@ async function call<T = any>(fn: unknown, userId: string | null, args: Record<st
         ? { subject: `${userId}|synthetic-session`, issuer: 'https://synthetic.invalid', tokenIdentifier: `synthetic|${userId}` }
         : null,
     },
+    runQuery: async (_ref: unknown, queryArgs: { userId?: string }) => {
+      if (queryArgs?.userId) return await db.get(queryArgs.userId);
+      return null;
+    },
   };
   const before = db.snapshot();
   try {
@@ -135,7 +149,9 @@ const DEC8 = Date.UTC(2026, 11, 8, 14);
 
 let adminId: string;
 let workerId: string;
+let victoriaId: string;
 let propertyId: string;
+let atlanticPropId: string;
 let dec6: string;
 let dec8: string;
 
@@ -143,7 +159,9 @@ async function seed() {
   db = new FakeDb();
   adminId = await db.insert('users', { name: 'Synthetic Admin', email: 'admin@synthetic.invalid', role: 'ADMIN', isActive: true });
   workerId = await db.insert('users', { name: 'Synthetic Cleaner', email: 'cleaner@synthetic.invalid', role: 'CLEANER', isActive: true });
+  victoriaId = await db.insert('users', { name: 'Victoria Morales', email: 'victoria@dazzledivas.test', role: 'CLEANER', isActive: true });
   propertyId = await db.insert('properties', { name: 'Unit 507 · Synthetic', address: 'Synthetic property', clientLabel: 'Great Ocean · Synthetic', propertyType: 'RESIDENTIAL', timezone: 'America/New_York', isActive: true });
+  atlanticPropId = await db.insert('properties', { name: 'Atlantic Villa 101', address: '101 Atlantic Ave, New Smyrna Beach, FL', clientLabel: 'Great Ocean', propertyType: 'RESIDENTIAL', timezone: 'America/New_York', isActive: true });
   const job = (day: number, scheduledStart: number) => db.insert('jobs', {
     propertyId, jobType: 'CLEANING', status: 'SCHEDULED', scheduledStart, scheduledEnd: scheduledStart + 7_200_000, createdById: adminId,
     providerWorkOrder: { provider: 'track', clientId: 'great-ocean', propertyKey: 'go-507', unit: '507', providerJobId: `go-wo-${day}`, revision: 1 },
@@ -166,19 +184,25 @@ describe('workOrderUpdates native handlers (synthetic, in-memory ctx)', () => {
     const rows = db.rows('workOrderUpdates');
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      _id: updateId, state: 'pending', mailboxId: 'great-ocean-gmail', deliveryId: source.deliveryId,
-      jobId: dec6, unit: '507', workDate: '2026-12-06', proposedBy: adminId,
+      _id: updateId, state: 'pending', action: 'cancel', provider: 'track',
+      mailboxId: 'great-ocean-gmail', deliveryId: source.deliveryId,
+      jobId: dec6, propertyId, unit: '507', workDate: '2026-12-06', proposedBy: adminId,
     });
     expect(typeof rows[0].expectedState).toBe('string');
     expect(rows[0].summary).toContain('unit 507 on 2026-12-06');
-    // A proposal alone never touches the schedule or writes events.
+    // A cancel proposal alone never touches the schedule or writes events.
     expect(db.rows('jobs')).toEqual(jobsBefore);
     expect(db.rows('jobEvents')).toEqual([]);
     // The raw synthetic secret in the notice body is never persisted.
     expect(db.dump()).not.toContain('SYNTHETIC-RAW-DOOR-CODE-4821');
   });
 
-  it('approval cancels Dec 6, leaves Dec 8 unchanged, and writes one audit event', async () => {
+  it('approval cancels Dec 6, leaves Dec 8 unchanged, removes Dec 6 from admin dispatch & property list, and writes one audit event', async () => {
+    const windowFrom = Date.UTC(2026, 11, 5, 0);
+    const windowTo = Date.UTC(2026, 11, 10, 0);
+    const beforeDispatch = await call<any[]>(listAdminDispatch, adminId, { from: windowFrom, to: windowTo });
+    expect(beforeDispatch.map(j => j._id)).toEqual([dec6, dec8]);
+
     const updateId = await propose();
     const [dec6Before, dec8Before] = [await db.get(dec6), await db.get(dec8)];
 
@@ -190,6 +214,21 @@ describe('workOrderUpdates native handlers (synthetic, in-memory ctx)', () => {
     expect(update).toMatchObject({ state: 'approved', reviewedBy: adminId });
     expect(typeof update?.reviewedAt).toBe('number');
 
+    // Cancelled job is removed from default dispatch and property schedule views while Dec 8 stays visible.
+    const afterDispatch = await call<any[]>(listAdminDispatch, adminId, { from: windowFrom, to: windowTo });
+    expect(afterDispatch.map(j => j._id)).toEqual([dec8]);
+    const afterDispatchAll = await call<any[]>(listAdminDispatch, adminId, { from: windowFrom, to: windowTo, includeCancelled: true });
+    expect(afterDispatchAll.map(j => j._id)).toEqual([dec6, dec8]);
+
+    const afterByProperty = await call<any[]>(listByProperty, adminId, { propertyId, from: windowFrom, to: windowTo });
+    expect(afterByProperty.map(j => j._id)).toEqual([dec8]);
+    const afterByPropertyAll = await call<any[]>(listByProperty, adminId, { propertyId, from: windowFrom, to: windowTo, includeCancelled: true });
+    expect(afterByPropertyAll.map(j => j._id)).toEqual([dec6, dec8]);
+
+    // Deep-link / history lookup via getById still returns the cancelled job.
+    const cancelledDetail = await call<any>(getById, adminId, { jobId: dec6 });
+    expect(cancelledDetail).toMatchObject({ _id: dec6, status: 'CANCELLED' });
+
     const events = db.rows('jobEvents');
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ jobId: dec6, actorId: adminId, eventType: 'JOB_STATUS_UPDATED', createdAt: update?.reviewedAt });
@@ -199,7 +238,8 @@ describe('workOrderUpdates native handlers (synthetic, in-memory ctx)', () => {
 
     const history = await call<any[]>(list, adminId, { view: 'history' });
     expect(history).toEqual([expect.objectContaining({
-      id: updateId, state: 'approved', jobId: dec6, workDate: '2026-12-06', reviewer: 'Synthetic Admin',
+      id: updateId, state: 'approved', action: 'cancel', provider: 'track',
+      jobId: dec6, propertyId, workDate: '2026-12-06', reviewer: 'Synthetic Admin',
       schedule: expect.objectContaining({ status: 'CANCELLED', start: DEC6, timezone: 'America/New_York' }),
     })]);
     expect(await call<any[]>(list, adminId, { view: 'pending' })).toEqual([]);
@@ -222,6 +262,257 @@ describe('workOrderUpdates native handlers (synthetic, in-memory ctx)', () => {
     expect((await db.get(redelivered))?.jobId).toBeUndefined();
     expect(statusEvents()).toHaveLength(1);
     expect((await db.get(dec8))?.status).toBe('SCHEDULED');
+  });
+
+  it('auto-schedules Great Ocean Breezeway emails to Victoria with Gmail Message-ID normalization and allows admin reassignment', async () => {
+    const rawMessageId = '<CAH+abc@mail.gmail.com>';
+    const updateId = await call<string>(recordRequest, adminId, {
+      mailboxId: 'great-ocean-gmail',
+      deliveryId: rawMessageId,
+      providerJobId: ' #BW 101-12 ',
+      message:
+        'Breezeway Task Assigned: Departure Clean for Atlantic Villa 101 on Dec 12, 2026 after guest departure. Task #BW 101-12. Guest: Jane Secret. Door code: 994411.',
+    });
+
+    const update = await db.get(updateId);
+    expect(update).toMatchObject({
+      state: 'pending',
+      action: 'schedule',
+      provider: 'breezeway',
+      mailboxId: 'great-ocean-gmail',
+      deliveryId: normalizeDeliveryId(rawMessageId),
+      propertyId: atlanticPropId,
+      unit: '101',
+      workDate: '2026-12-12',
+      proposedBy: adminId,
+    });
+    expect(update?.deliveryId).toBe('CAH-abc-mail.gmail.com');
+    expect(typeof update?.jobId).toBe('string');
+
+    // Never persist raw guest name or door code.
+    expect(db.dump()).not.toContain('Jane Secret');
+    expect(db.dump()).not.toContain('994411');
+
+    // Job is immediately SCHEDULED and assigned to Victoria at 10:00 AM–1:00 PM America/New_York.
+    const createdJob = await db.get(update!.jobId as string);
+    const expectedWindow = buildPropertyLocalWindow('2026-12-12', 'America/New_York', 10, 3);
+    expect(createdJob).toMatchObject({
+      propertyId: atlanticPropId,
+      jobType: 'CLEANING',
+      status: 'SCHEDULED',
+      assigneeId: victoriaId,
+      intakeSource: 'EMAIL',
+      priority: 'HIGH',
+      clientLabel: 'Great Ocean',
+      scheduledStart: expectedWindow.scheduledStart,
+      scheduledEnd: expectedWindow.scheduledEnd,
+      providerWorkOrder: {
+        provider: 'breezeway',
+        clientId: 'great-ocean',
+        propertyKey: 'go-101',
+        unit: '101',
+        providerJobId: 'bw-101-12',
+        revision: 1,
+      },
+    });
+
+    // Victoria automatically gets an active CLEANER propertyAssignment.
+    const victoriaAssignments = db
+      .rows('propertyAssignments')
+      .filter(a => a.propertyId === atlanticPropId && a.userId === victoriaId && a.assignmentRole === 'CLEANER' && a.isActive);
+    expect(victoriaAssignments).toHaveLength(1);
+
+    // JOB_CREATED audit event logged with autoAssignedToVictoria: true.
+    const createdEvents = db.rows('jobEvents').filter(e => e.jobId === createdJob?._id && e.eventType === 'JOB_CREATED');
+    expect(createdEvents).toHaveLength(1);
+    expect(JSON.parse(createdEvents[0].metadata as string)).toMatchObject({
+      source: 'work_order_email',
+      mailboxId: 'great-ocean-gmail',
+      deliveryId: 'CAH-abc-mail.gmail.com',
+      provider: 'breezeway',
+      autoAssignedToVictoria: true,
+    });
+
+    // Today view surfaces the pending schedule card with Victoria's assigneeId.
+    const todayRows = await call<any[]>(list, adminId, { view: 'today' });
+    expect(todayRows).toEqual([
+      expect.objectContaining({
+        id: updateId,
+        state: 'pending',
+        action: 'schedule',
+        provider: 'breezeway',
+        propertyId: atlanticPropId,
+        jobId: createdJob?._id,
+        workDate: '2026-12-12',
+        schedule: expect.objectContaining({
+          property: 'Atlantic Villa 101',
+          assignee: 'Victoria Morales',
+          assigneeId: victoriaId,
+          status: 'SCHEDULED',
+        }),
+      }),
+    ]);
+
+    // Admin approves and reassigns from Victoria to Synthetic Cleaner.
+    await expect(call(approve, adminId, { updateId, assigneeId: workerId })).resolves.toBe('approved');
+
+    const reassignedJob = await db.get(createdJob!._id as string);
+    expect(reassignedJob?.assigneeId).toBe(workerId);
+    const workerAssignments = db
+      .rows('propertyAssignments')
+      .filter(a => a.propertyId === atlanticPropId && a.userId === workerId && a.assignmentRole === 'CLEANER' && a.isActive);
+    expect(workerAssignments).toHaveLength(1);
+
+    const assignedEvents = db.rows('jobEvents').filter(e => e.jobId === createdJob?._id && e.eventType === 'JOB_ASSIGNED');
+    expect(assignedEvents).toHaveLength(1);
+    expect(JSON.parse(assignedEvents[0].metadata as string)).toMatchObject({
+      previousAssigneeId: victoriaId,
+      nextAssigneeId: workerId,
+      updateId,
+    });
+  });
+
+  it('proposes and approves a Breezeway reschedule from Dec 12 to Dec 15, increments revision, logs JOB_RESCHEDULED, and keeps pending schedule card fresh', async () => {
+    // 1. Schedule Atlantic Villa 101 on Dec 12, 2026 (leave schedule card pending).
+    const scheduleUpdateId = await call<string>(recordRequest, adminId, {
+      mailboxId: 'great-ocean-gmail',
+      deliveryId: '<bw-sched-101@mail.gmail.com>',
+      message: 'Breezeway Departure Clean scheduled for Atlantic Villa 101 on 2026-12-12. Task #BW-101-12.',
+    });
+    const scheduleUpdate = await db.get(scheduleUpdateId);
+    const jobId = scheduleUpdate!.jobId as string;
+    const jobBefore = await db.get(jobId);
+
+    // 2. Second Breezeway email (with omitted deliveryId -> deterministic auto-hash) moves it from Dec 12 to Dec 15.
+    const rescheduleMessage =
+      'Breezeway Task Updated: Departure Clean for Atlantic Villa 101 (Task #BW-101-12) moved from Dec 12, 2026 to Dec 15, 2026.';
+    const rescheduleUpdateId = await call<string>(recordRequest, adminId, {
+      mailboxId: 'great-ocean-gmail',
+      message: rescheduleMessage,
+    });
+
+    // Duplicate paste with omitted deliveryId deduplicates cleanly.
+    expect(
+      await call<string>(recordRequest, adminId, {
+        mailboxId: 'great-ocean-gmail',
+        message: rescheduleMessage,
+      }),
+    ).toBe(rescheduleUpdateId);
+
+    const rescheduleUpdate = await db.get(rescheduleUpdateId);
+    expect(rescheduleUpdate).toMatchObject({
+      state: 'pending',
+      action: 'reschedule',
+      provider: 'breezeway',
+      jobId,
+      propertyId: atlanticPropId,
+      previousWorkDate: '2026-12-12',
+      workDate: '2026-12-15',
+    });
+    expect(String(rescheduleUpdate?.deliveryId)).toMatch(/^auto-[0-9a-f]{16}$/);
+
+    // Job date has not moved before approval.
+    expect((await db.get(jobId))?.scheduledStart).toBe(jobBefore?.scheduledStart);
+
+    // 3. Approve reschedule.
+    await expect(call(approve, adminId, { updateId: rescheduleUpdateId })).resolves.toBe('approved');
+
+    const expectedDec15 = buildPropertyLocalWindow('2026-12-15', 'America/New_York', 10, 3);
+    const movedJob = await db.get(jobId);
+    expect(movedJob).toMatchObject({
+      scheduledStart: expectedDec15.scheduledStart,
+      scheduledEnd: expectedDec15.scheduledEnd,
+      status: 'SCHEDULED',
+      providerWorkOrder: expect.objectContaining({
+        provider: 'breezeway',
+        providerJobId: 'bw-101-12',
+        revision: 2,
+      }),
+    });
+
+    const rescheduleEvents = db.rows('jobEvents').filter(e => e.jobId === jobId && e.eventType === 'JOB_RESCHEDULED');
+    expect(rescheduleEvents).toHaveLength(1);
+    expect(JSON.parse(rescheduleEvents[0].metadata as string)).toMatchObject({
+      previousScheduledStart: jobBefore?.scheduledStart,
+      nextScheduledStart: expectedDec15.scheduledStart,
+      updateId: rescheduleUpdateId,
+      mailboxId: 'great-ocean-gmail',
+    });
+
+    // Pending sibling schedule update was refreshed to 2026-12-15 and can still be approved cleanly.
+    const refreshedScheduleUpdate = await db.get(scheduleUpdateId);
+    expect(refreshedScheduleUpdate).toMatchObject({ state: 'pending', workDate: '2026-12-15' });
+    await expect(call(approve, adminId, { updateId: scheduleUpdateId, assigneeId: workerId })).resolves.toBe('approved');
+    expect((await db.get(jobId))?.assigneeId).toBe(workerId);
+  });
+
+  it('ignores pure guest arrivals, holds arrival cancellations and unsupported providers in review, and stales sibling pending updates on cancel', async () => {
+    const arrivalId = await call<string>(recordRequest, adminId, {
+      mailboxId: 'great-ocean-gmail',
+      deliveryId: 'arrival-only-1',
+      message: 'Guest Arrival Confirmation - Atlantic Villa 101 - Dec 12, 2026. Guest check-in at 4 PM.',
+    });
+    expect(await db.get(arrivalId)).toMatchObject({ state: 'ignored' });
+
+    const arrivalCancelId = await call<string>(recordRequest, adminId, {
+      mailboxId: 'great-ocean-gmail',
+      deliveryId: 'arrival-cancel-1',
+      message: 'Guest Arrival Cancelled - Atlantic Villa 101 - Dec 12, 2026. Check whether housekeeping schedule needs review.',
+    });
+    expect(await db.get(arrivalCancelId)).toMatchObject({ state: 'review' });
+
+    const turnoId = await call<string>(recordRequest, adminId, {
+      mailboxId: 'great-ocean-gmail',
+      deliveryId: 'turno-notice-1',
+      message: 'Turno Departure Clean scheduled for Atlantic Villa 101 on 2026-12-12.',
+    });
+    expect(await db.get(turnoId)).toMatchObject({ state: 'review' });
+
+    // Schedule + Cancel sibling stale check:
+    const schedId = await call<string>(recordRequest, adminId, {
+      mailboxId: 'great-ocean-gmail',
+      deliveryId: 'bw-sched-sibling',
+      message: 'Breezeway Departure Clean scheduled for Atlantic Villa 101 on 2026-12-18. Task #BW-101-18.',
+    });
+    const cancelId = await call<string>(recordRequest, adminId, {
+      mailboxId: 'great-ocean-gmail',
+      deliveryId: 'bw-cancel-sibling',
+      message: 'Breezeway Departure Clean for Atlantic Villa 101 on 2026-12-18 (Task #BW-101-18) has been cancelled.',
+    });
+    await expect(call(approve, adminId, { updateId: cancelId })).resolves.toBe('approved');
+    expect(await db.get(schedId)).toMatchObject({ state: 'stale' });
+  });
+
+  it('reports gmailStatus and returns a clean unconfigured response from syncGmail without throwing', async () => {
+    const saved = {
+      id: process.env.GMAIL_CLIENT_ID,
+      secret: process.env.GMAIL_CLIENT_SECRET,
+      token: process.env.GMAIL_REFRESH_TOKEN,
+    };
+    delete process.env.GMAIL_CLIENT_ID;
+    delete process.env.GMAIL_CLIENT_SECRET;
+    delete process.env.GMAIL_REFRESH_TOKEN;
+    try {
+      const status = await call<any>(gmailStatus, adminId, {});
+      expect(status).toEqual({
+        configured: false,
+        mailboxLabel: 'Great Ocean Gmail · Breezeway & Track',
+        defaultAssigneeName: 'Victoria Morales',
+      });
+
+      const syncRes = await call<any>(syncGmail, adminId, {});
+      expect(syncRes).toEqual({
+        ok: false,
+        configured: false,
+        imported: 0,
+        message:
+          'Gmail API OAuth env vars (GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN) are not set on this deployment yet. Use Paste Email or Quick Test Emails below.',
+      });
+    } finally {
+      if (saved.id !== undefined) process.env.GMAIL_CLIENT_ID = saved.id;
+      if (saved.secret !== undefined) process.env.GMAIL_CLIENT_SECRET = saved.secret;
+      if (saved.token !== undefined) process.env.GMAIL_REFRESH_TOKEN = saved.token;
+    }
   });
 
   const staleCases: Array<[string, () => Promise<unknown>]> = [
@@ -258,6 +549,8 @@ describe('workOrderUpdates native handlers (synthetic, in-memory ctx)', () => {
       await expect(propose(userId, { deliveryId: 'go-gmail-denied-attempt' })).rejects.toThrow(message);
       await expect(call(approve, userId, { updateId })).rejects.toThrow(message);
       await expect(call(list, userId, { view: 'inbox' })).rejects.toThrow(message);
+      await expect(call(gmailStatus, userId, {})).rejects.toThrow(message);
+      await expect(call(syncGmail, userId, {})).rejects.toThrow(message);
     }
 
     expect(db.dump()).toBe(before);
@@ -265,8 +558,12 @@ describe('workOrderUpdates native handlers (synthetic, in-memory ctx)', () => {
     expect(await db.get(updateId)).toMatchObject({ state: 'pending' });
   });
 
-  it('holds notices without a provider job id for review instead of guessing', async () => {
-    const updateId = await propose(adminId, { providerJobId: '', deliveryId: 'go-gmail-no-provider-id' });
+  it('holds unidentifiable cancellation notices for review instead of guessing', async () => {
+    const updateId = await propose(adminId, {
+      providerJobId: '',
+      deliveryId: 'go-gmail-unknown-unit',
+      message: 'Work Order cancelled for Unit 999 on 2026-12-06.',
+    });
     expect(await db.get(updateId)).toMatchObject({ state: 'review' });
     expect((await db.get(updateId))?.jobId).toBeUndefined();
     await expect(call(approve, adminId, { updateId })).rejects.toThrow('no longer awaiting approval');
@@ -300,7 +597,7 @@ describe('seedLocalExample fixture routing (synthetic, in-memory ctx)', () => {
     expect(Object.keys(byDelivery)).toHaveLength(fixtureDeliveries.length);
 
     const proposal = await db.get(updateId);
-    const seededJobs = db.rows('jobs').filter(job => job.propertyId !== propertyId);
+    const seededJobs = db.rows('jobs').filter(job => job.propertyId !== propertyId && job.propertyId !== atlanticPropId);
     const [seeded6, seeded8] = ['go-wo-6', 'go-wo-8'].map(id => seededJobs.find(job => (job.providerWorkOrder as { providerJobId: string }).providerJobId === id)!);
     expect(proposal).toMatchObject({ state: 'pending', jobId: seeded6._id, workDate: '2026-12-06' });
 

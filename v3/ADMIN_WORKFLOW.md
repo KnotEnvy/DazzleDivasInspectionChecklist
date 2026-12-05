@@ -10,9 +10,27 @@
 | Completed job → invoice → payment | [Invoice eligibility](packages/backend/convex/invoices.ts) requires completed **cleaning**, approved `jobFinancials`, and a property assigned to the invoice client. `invoiceLineItems.jobId` is optional for manual lines; another non-void invoice cannot reuse a job. Issue moves a nonempty draft to `OPEN`; recording full payment moves it to `PAID` with date, method/reference and an event. A reasoned correction reopens it. [Finance](apps/web/src/routes/FinancePage.tsx) and the [invoice editor](apps/web/src/routes/InvoiceEditorPage.tsx) already expose those records. | `issuedAt` does not prove an email was sent or received. Marking paid records a payment; it does not collect one. No partial-payment ledger was found in that flow. |
 | Completed job → payroll review → history | [Finance approval](packages/backend/convex/finance.ts) snapshots room-combo units, per-combo rate, unit bonus, payroll and applicable revenue. Inputs come from property config, worker/role pay profile and admin overrides. Payroll is units × rate + bonus; approval requires completed eligible work and complete inputs. Unlocking is audited. Admin payroll and worker My Pay report approved amounts, split among assignees; paid-hour equivalents are distinct from elapsed checklist time. | Approval/pay-stub printing is not a payout. No payroll disbursement, bank transaction or independent payroll-paid ledger was found. Customer payment must not mark crew pay as paid. |
 
+**Finance boundary rules (unchanged):**
+- `OPEN` means the invoice was **issued**. It does not mean it was emailed, sent or received.
+- A payment applies to the **linked** invoice only. It records payment; it does not collect money or change crew pay.
+- **Approved payroll is not a payout.** Approval records the amount owed; it does not show that money moved.
+
 **First implemented decision:** keep the signal attached to the job. Normalize the delivery, deduplicate mailbox + delivery identity, compare client/property/provider/work-order revision and date, and present a proposed cancellation. An admin can act on Today without opening several tools. Conflicts stay in Inbox; approval rechecks the job and writes its existing status event. The crew continues to use the existing schedule and checklist. Finance does not participate.
 
-**Later proposals, not current behavior:** verified mailbox intake and proposed create/reschedule/assignment actions. These need trusted provider identity, client/property mapping and explicit time/eligibility/conflict checks before presenting a decision. Do not infer a sales lead, sent invoice or payroll payment from the data above.
+## Great Ocean Gmail (Breezeway & Track) → Inbox → Today → Schedule
+
+The mailbox route `great-ocean-gmail` accepts both **Breezeway** and **Track** work-order notices for `great-ocean` via `matchWorkOrderEmail` in [workOrderIntake.mjs](packages/shared/src/workOrderIntake.mjs) and [workOrderUpdates.ts](packages/backend/convex/workOrderUpdates.ts). Optional live Gmail OAuth sync (`syncGmail` / `gmailStatus`) activates only when `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, and `GMAIL_REFRESH_TOKEN` are configured on the Convex deployment; otherwise Inbox operates via email paste or the 3-step Breezeway test lifecycle without throwing errors.
+
+### Implemented behavior
+
+| Incoming email kind | Current behavior | Effect on the job & schedule |
+| --- | --- | --- |
+| `schedule` — Great Ocean Breezeway or Track clean (`departure clean`, `turnover clean`, `new task`, `work order`) | Matches active property by `propertyKey`, property name, or unit; normalizes Gmail `<Message-ID>` (or hashes blank references); creates a `SCHEDULED` cleaning job assigned to **Victoria** (holding assignee) and opens a `pending` `schedule` card on Today (**Scheduled to Victoria · Assign Cleaner**). | Job is reserved immediately under Victoria (`JOB_CREATED`) so turnovers are not missed; admin picks a cleaner on Today (**Assign Cleaner**) or clicks **Keep Victoria** to log `JOB_ASSIGNED` and move the item to Decision history. |
+| `reschedule` — Breezeway or Track date move (`from <dateA> to <dateB>` or `moved to <dateB>`) | Matches the unstarted `SCHEDULED` job and creates a `pending` `reschedule` card on Today showing `previousWorkDate → workDate` with an expected-state snapshot. | **Approve Date Move** rechecks the snapshot, shifts `scheduledStart`/`scheduledEnd` in the property's timezone, increments `providerWorkOrder.revision`, and writes `JOB_RESCHEDULED`. |
+| `cancel` — Breezeway or Track work-order cancellation | Creates a `pending` `cancel` card on Today with an expected-state snapshot. | **Approve Cancellation** rechecks the snapshot, sets status to `CANCELLED`, writes `JOB_STATUS_UPDATED`, and **removes the cancelled job from active schedule views** (`listAdminDispatch`, `listByProperty`, and `listMyUpcoming`), while keeping audit access in Decision history and `getById`. |
+| Unsupported third-party provider (`turno`, `guesty`, `hostaway`, etc.) or Namecheap work-order notice | Held for review (`review`) without creating, moving, or cancelling a job. | None. |
+| Pure guest arrival/check-in or inspection notice | Ignored (`ignored`), or held in `review` if cancelled without cleaning-task cues. | None. |
+| Ambiguous kind, conflicting non-directional dates, or unknown unit/property | Held for review (`review`) with sanitized reason; raw email text and door codes are never persisted. | None. |
 
 ## Click path in the native app
 

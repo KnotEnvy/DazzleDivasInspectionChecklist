@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@500;600;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@500;600;700;800&display=swap");
 @import "tailwindcss";
 
 @page {
@@ -9,6 +9,11 @@
 @media print {
   body {
     background: white !important;
+  }
+
+  body::before,
+  .app-mesh {
+    display: none !important;
   }
 
   .no-print {
@@ -60,9 +65,14 @@
   --color-brand-600: #db2777;
   --color-brand-700: #be185d;
   --color-brand-800: #9d174d;
+  --color-brand-900: #831843;
 
+  --color-accent-50: #ecfeff;
+  --color-accent-100: #cffafe;
+  --color-accent-200: #a5f3fc;
   --color-accent-400: #22d3ee;
   --color-accent-500: #06b6d4;
+  --color-accent-600: #0891b2;
 
   --color-bg: #f8fafc;
   --color-panel: #ffffff;
@@ -72,13 +82,35 @@
 
   --font-display: "Sora", "Trebuchet MS", sans-serif;
   --font-body: "Manrope", "Segoe UI", sans-serif;
+
+  /* Motion tokens → `ease-spring`, `ease-out-soft` utilities */
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Elevation tokens → `shadow-soft`, `shadow-lift`, `shadow-glow-brand`, `shadow-glow-go` utilities */
+  --shadow-soft: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px -6px rgba(15, 23, 42, 0.08);
+  --shadow-lift: 0 1px 2px rgba(15, 23, 42, 0.05), 0 12px 32px -12px rgba(131, 24, 67, 0.18);
+  --shadow-glow-brand: 0 1px 1px rgba(131, 24, 67, 0.25), 0 8px 22px -8px rgba(219, 39, 119, 0.55);
+  --shadow-glow-go: 0 1px 1px rgba(6, 78, 59, 0.25), 0 8px 22px -8px rgba(5, 150, 105, 0.55);
 }
 
 :root {
   color: var(--color-ink);
-  background: radial-gradient(circle at 85% -15%, #fbcfe8 0%, transparent 42%),
-    radial-gradient(circle at -10% 120%, #cffafe 0%, transparent 35%),
-    var(--color-bg);
+  background: var(--color-bg);
+  -webkit-tap-highlight-color: transparent;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  /* Mirrors of the @theme motion/elevation tokens so plain CSS can always rely on them. */
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
+  --shadow-soft: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px -6px rgba(15, 23, 42, 0.08);
+  --shadow-lift: 0 1px 2px rgba(15, 23, 42, 0.05), 0 12px 32px -12px rgba(131, 24, 67, 0.18);
+  --shadow-glow-brand: 0 1px 1px rgba(131, 24, 67, 0.25), 0 8px 22px -8px rgba(219, 39, 119, 0.55);
+  --shadow-glow-go: 0 1px 1px rgba(6, 78, 59, 0.25), 0 8px 22px -8px rgba(5, 150, 105, 0.55);
+  --ring-brand: 0 0 0 3px color-mix(in srgb, var(--color-brand-500) 22%, transparent);
+  --surface-border: color-mix(in srgb, var(--color-border) 82%, var(--color-brand-100));
 }
 
 * {
@@ -91,6 +123,26 @@ body {
   font-family: var(--font-body);
   color: var(--color-ink);
   background: transparent;
+}
+
+/*
+ * Ambient mesh. A single fixed, non-animated layer made only of gradients —
+ * no filters, no blend modes — so it is painted once and never repaints while
+ * scrolling, even on lower-tier phones.
+ */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60% 45% at 100% 0%, #fce7f3 0%, rgba(252, 231, 243, 0) 70%),
+    radial-gradient(45% 38% at 82% 8%, rgba(251, 207, 232, 0.7) 0%, rgba(251, 207, 232, 0) 70%),
+    radial-gradient(55% 45% at 0% 100%, #ecfeff 0%, rgba(236, 254, 255, 0) 70%),
+    radial-gradient(40% 35% at 12% 88%, rgba(207, 250, 254, 0.55) 0%, rgba(207, 250, 254, 0) 70%),
+    radial-gradient(50% 40% at 0% 0%, #fdf2f8 0%, rgba(253, 242, 248, 0) 75%),
+    linear-gradient(180deg, #fdf2f8 0%, #f8fafc 38%, #f8fafc 100%);
 }
 
 h1,
@@ -113,20 +165,222 @@ a {
   text-decoration: none;
 }
 
-.glass-panel {
-  background: color-mix(in srgb, var(--color-panel) 85%, transparent);
-  border: 1px solid var(--color-border);
-  border-radius: 16px;
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+::selection {
+  background: var(--color-brand-200);
+  color: var(--color-brand-900);
 }
 
+/* ─────────────────────────────  Surfaces  ───────────────────────────── */
+
+/*
+ * No backdrop-filter here on purpose: glass panels wrap whole pages, and a
+ * blurred backdrop over a large scrolling area is the #1 source of scroll jank
+ * on budget phones. It would also trap `position: fixed` modals inside the panel.
+ */
+.glass-panel {
+  background: color-mix(in srgb, var(--color-panel) 90%, transparent);
+  border: 1px solid var(--surface-border);
+  border-radius: 16px;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.9) inset,
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 10px 30px -18px rgba(131, 24, 67, 0.16);
+}
+
+/* Layered so Tailwind utilities (position, display, spacing) can always override these helpers. */
+@layer components {
+.surface-card {
+  background: var(--color-panel);
+  border: 1px solid var(--surface-border);
+  border-radius: 18px;
+  box-shadow: var(--shadow-soft);
+  transition:
+    box-shadow 0.28s var(--ease-spring),
+    border-color 0.28s var(--ease-spring),
+    transform 0.28s var(--ease-spring);
+}
+
+a.surface-card:hover,
+button.surface-card:hover,
+.surface-card.is-interactive:hover {
+  border-color: var(--color-brand-200);
+  box-shadow: var(--shadow-lift);
+}
+
+.surface-elevated {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 255, 255, 0.92) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: 22px;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-brand-100) 70%, transparent),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 18px 48px -20px rgba(131, 24, 67, 0.28),
+    0 6px 16px -10px rgba(8, 145, 178, 0.14);
+}
+
+/* Soft frosted surface for small floating chrome (headers, docks, popovers). */
+.surface-frost {
+  background: color-mix(in srgb, #ffffff 80%, transparent);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-border) 65%, transparent),
+    0 10px 30px -16px rgba(131, 24, 67, 0.22);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .surface-frost {
+    background: color-mix(in srgb, #ffffff 70%, transparent);
+    -webkit-backdrop-filter: saturate(1.6) blur(14px);
+    backdrop-filter: saturate(1.6) blur(14px);
+  }
+}
+
+/*
+ * Frosted chrome whose blur lives on a pseudo-element. Unlike backdrop-filter on
+ * the host, this does NOT turn the host into a containing block for
+ * `position: fixed` descendants (popovers, drawers keep viewport positioning).
+ */
+.frost-backdrop {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-border) 60%, transparent),
+    0 12px 32px -18px rgba(131, 24, 67, 0.28);
+}
+
+.frost-backdrop::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.8) 100%);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .frost-backdrop::before {
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.84) 0%, rgba(255, 255, 255, 0.68) 100%);
+    -webkit-backdrop-filter: saturate(1.6) blur(14px);
+    backdrop-filter: saturate(1.6) blur(14px);
+  }
+}
+
+/*
+ * Brand gradient hairline border (pink → magenta → cyan) that keeps the
+ * element's own background. Uses the padding-box / border-box trick, so no
+ * pseudo-elements and no positioning are imposed on the host.
+ */
+.brand-gradient-border {
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(var(--bgb-fill, #ffffff), var(--bgb-fill, #ffffff)) padding-box,
+    linear-gradient(135deg, #f472b6 0%, #be185d 45%, #06b6d4 100%) border-box;
+}
+
+.text-brand-gradient {
+  background: linear-gradient(110deg, #be185d 0%, #ec4899 45%, #0891b2 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* ─────────────────────────────  Pills & badges  ───────────────────────────── */
+
+.pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: 9999px;
+  border: 1px solid var(--color-brand-200);
+  background: var(--color-brand-50);
+  color: var(--color-brand-800);
+  padding: 0.15rem 0.6rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.1rem;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.pill-badge.accent { border-color: #a5f3fc; background: #ecfeff; color: #0e7490; }
+.pill-badge.success { border-color: #a7f3d0; background: #ecfdf5; color: #047857; }
+.pill-badge.warn { border-color: #fde68a; background: #fffbeb; color: #b45309; }
+.pill-badge.danger { border-color: #fecdd3; background: #fff1f2; color: #be123c; }
+.pill-badge.neutral { border-color: #e2e8f0; background: #f8fafc; color: #475569; }
+.pill-badge.solid {
+  border-color: transparent;
+  background: linear-gradient(135deg, #ec4899 0%, #be185d 100%);
+  color: #ffffff;
+  box-shadow: 0 4px 10px -4px rgba(190, 24, 93, 0.6);
+}
+
+/* Count bubble (nav badges, bells). */
+.count-badge {
+  display: inline-flex;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  padding: 0 0.3rem;
+  background: linear-gradient(135deg, #f43f5e 0%, #be185d 100%);
+  color: #ffffff;
+  font-size: 0.625rem;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 2px #ffffff, 0 3px 8px -2px rgba(190, 24, 93, 0.55);
+}
+}
+
+/* ─────────────────────────────  Buttons  ───────────────────────────── */
+
+/*
+ * NOTE: `.field-button` intentionally sets no display, padding or position so
+ * the Tailwind utilities pages pair it with (`hidden lg:inline-flex`, `px-4`,
+ * `flex-1`, …) keep full control over layout.
+ */
 .field-button {
   border-radius: 14px;
   border: 1px solid transparent;
   min-height: 44px;
   font-weight: 700;
-  transition: all 0.18s ease;
+  letter-spacing: -0.005em;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  transition:
+    transform 0.22s var(--ease-spring),
+    box-shadow 0.22s var(--ease-spring),
+    background-color 0.18s ease,
+    background-position 0.4s var(--ease-spring),
+    border-color 0.18s ease,
+    color 0.18s ease,
+    opacity 0.18s ease;
+}
+
+.field-button:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: 2px;
+}
+
+.field-button:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+  transition-duration: 0.08s;
 }
 
 .field-button:disabled {
@@ -135,18 +389,46 @@ a {
 }
 
 .field-button.primary {
-  background: var(--color-brand-700);
+  background-color: var(--color-brand-700);
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0) 52%),
+    linear-gradient(135deg, #ec4899 0%, #db2777 38%, #be185d 72%, #9d174d 100%);
+  background-size: 100% 100%, 160% 160%;
+  background-position: 0 0, 0% 0%;
   color: white;
+  border-color: color-mix(in srgb, var(--color-brand-800) 55%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    var(--shadow-glow-brand);
+  text-shadow: 0 1px 0 rgba(131, 24, 67, 0.25);
 }
 
 .field-button.primary:hover:not(:disabled) {
-  background: var(--color-brand-800);
+  background-color: var(--color-brand-800);
+  background-position: 0 0, 100% 100%;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 1px 1px rgba(131, 24, 67, 0.25),
+    0 12px 28px -10px rgba(219, 39, 119, 0.6);
+}
+
+.field-button.primary:active:not(:disabled) {
+  box-shadow:
+    inset 0 1px 2px rgba(131, 24, 67, 0.35),
+    0 4px 10px -6px rgba(219, 39, 119, 0.55);
 }
 
 .field-button.secondary {
   background: white;
   color: var(--color-brand-800);
   border-color: var(--color-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+
+.field-button.secondary:hover:not(:disabled) {
+  border-color: var(--color-brand-200);
+  background: color-mix(in srgb, var(--color-brand-50) 55%, #ffffff);
+  box-shadow: 0 6px 16px -10px rgba(190, 24, 93, 0.35);
 }
 
 .field-button.ghost {
@@ -159,12 +441,28 @@ a {
 }
 
 .field-button.go {
-  background: #059669;
+  background-color: #059669;
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0) 52%),
+    linear-gradient(135deg, #10b981 0%, #059669 55%, #047857 100%);
   color: white;
+  border-color: color-mix(in srgb, #065f46 50%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    var(--shadow-glow-go);
+  text-shadow: 0 1px 0 rgba(6, 78, 59, 0.25);
 }
 
 .field-button.go:hover:not(:disabled) {
-  background: #047857;
+  background-color: #047857;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 1px 1px rgba(6, 78, 59, 0.25),
+    0 12px 28px -10px rgba(16, 185, 129, 0.6);
+}
+
+.field-button.go:focus-visible {
+  outline-color: #10b981;
 }
 
 .field-button.danger {
@@ -175,7 +473,68 @@ a {
 
 .field-button.danger:hover:not(:disabled) {
   background: #fff1f2;
+  border-color: #fda4af;
 }
+
+.field-button.danger:focus-visible {
+  outline-color: #f43f5e;
+}
+
+/* Layered helpers; utilities win. */
+@layer components {
+/* Small icon-only chrome button (header bells, close buttons). */
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 1px solid var(--color-border);
+  background: #ffffff;
+  color: #475569;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform 0.22s var(--ease-spring),
+    border-color 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.22s var(--ease-spring),
+    background-color 0.18s ease;
+}
+
+.icon-button:hover {
+  border-color: var(--color-brand-300);
+  color: var(--color-brand-700);
+  box-shadow: 0 6px 16px -10px rgba(190, 24, 93, 0.45);
+}
+
+.icon-button:active {
+  transform: scale(0.94);
+  transition-duration: 0.08s;
+}
+
+.icon-button:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: 2px;
+}
+
+/* Opt-in tactile press for any clickable (cards, nav items, chips). */
+.press-tactile {
+  transition: transform 0.22s var(--ease-spring);
+  touch-action: manipulation;
+}
+
+.press-tactile:active {
+  transform: translateY(1px) scale(0.985);
+  transition-duration: 0.08s;
+}
+
+.focus-ring:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: 2px;
+}
+}
+
+/* ─────────────────────────────  B2B  ───────────────────────────── */
 
 .b2b-card-accent {
   border-left: 4px solid #be123c;
@@ -196,6 +555,8 @@ a {
   color: #be123c;
 }
 
+/* ─────────────────────────────  Inputs  ───────────────────────────── */
+
 .input {
   width: 100%;
   border-radius: 12px;
@@ -203,13 +564,30 @@ a {
   background: #fff;
   min-height: 44px;
   padding: 0.625rem 0.75rem;
-  transition: box-shadow 0.18s ease;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition:
+    box-shadow 0.2s var(--ease-spring),
+    border-color 0.18s ease,
+    background-color 0.18s ease;
+}
+
+.input::placeholder {
+  color: #94a3b8;
+}
+
+.input:hover:not(:focus):not(:disabled) {
+  border-color: color-mix(in srgb, var(--color-brand-200) 70%, var(--color-border));
 }
 
 .input:focus {
   outline: none;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-brand-500) 15%, transparent);
+  box-shadow: var(--ring-brand), inset 0 1px 2px rgba(15, 23, 42, 0.03);
   border-color: var(--color-brand-400);
+}
+
+.input:disabled {
+  background: #f8fafc;
+  color: #64748b;
 }
 
 input[type="checkbox"] {
@@ -219,6 +597,8 @@ input[type="checkbox"] {
   cursor: pointer;
   flex-shrink: 0;
 }
+
+/* ─────────────────────────────  Navigation chrome  ───────────────────────────── */
 
 .bottom-nav {
   position: fixed;
@@ -233,6 +613,211 @@ input[type="checkbox"] {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Layered navigation chrome; utilities win. */
+@layer components {
+/*
+ * Floating mobile dock. The wrapper is transparent and ignores taps so content
+ * behind its margins stays reachable; only the frosted bar itself is hit-testable.
+ */
+.dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  pointer-events: none;
+  padding: 0 10px calc(env(safe-area-inset-bottom, 0px) + 10px);
+}
+
+.dock-bar {
+  pointer-events: auto;
+  margin: 0 auto;
+  max-width: 30rem;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 6px;
+  border-radius: 24px;
+}
+
+.dock-item {
+  position: relative;
+  display: flex;
+  min-height: 52px;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: 18px;
+  padding: 4px 2px;
+  color: #64748b;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    color 0.2s ease,
+    background-color 0.2s ease,
+    transform 0.22s var(--ease-spring);
+}
+
+.dock-item:active {
+  transform: scale(0.94);
+  transition-duration: 0.08s;
+}
+
+.dock-item:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: -2px;
+}
+
+.dock-item > .dock-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-item .dock-icon {
+  display: inline-flex;
+  transition: transform 0.35s var(--ease-spring);
+}
+
+.dock-item::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  width: 22px;
+  height: 3px;
+  border-radius: 0 0 4px 4px;
+  background: linear-gradient(90deg, #f472b6, #be185d);
+  box-shadow: 0 2px 8px rgba(236, 72, 153, 0.6);
+  transform: translateX(-50%) scaleX(0);
+  opacity: 0;
+  transition:
+    transform 0.35s var(--ease-spring),
+    opacity 0.2s ease;
+}
+
+.dock-item.is-active {
+  color: var(--color-brand-700);
+  background: color-mix(in srgb, var(--color-brand-50) 85%, transparent);
+}
+
+.dock-item.is-active::before {
+  transform: translateX(-50%) scaleX(1);
+  opacity: 1;
+}
+
+.dock-item.is-active .dock-icon {
+  transform: translateY(-1px) scale(1.08);
+}
+
+/* Desktop segmented navigation. */
+.segmented-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  padding: 5px;
+  border-radius: 18px;
+  scroll-padding-inline: 12px;
+}
+
+.segmented-item {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.45rem;
+  border-radius: 13px;
+  padding: 0.5rem 0.8rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: #475569;
+  white-space: nowrap;
+  transition:
+    color 0.18s ease,
+    background-color 0.18s ease,
+    box-shadow 0.25s var(--ease-spring),
+    transform 0.22s var(--ease-spring);
+}
+
+.segmented-item:hover {
+  color: var(--color-brand-800);
+  background: color-mix(in srgb, var(--color-brand-50) 85%, transparent);
+}
+
+.segmented-item:active {
+  transform: scale(0.97);
+  transition-duration: 0.08s;
+}
+
+.segmented-item:focus-visible {
+  outline: 2px solid var(--color-brand-500);
+  outline-offset: 1px;
+}
+
+.segmented-item.is-active {
+  color: #ffffff;
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.2) 0%, rgba(255, 255, 255, 0) 55%),
+    linear-gradient(135deg, #ec4899 0%, #be185d 70%, #9d174d 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 6px 16px -8px rgba(219, 39, 119, 0.75);
+}
+
+.segmented-item.is-active .count-badge {
+  background: #ffffff;
+  color: var(--color-brand-700);
+  box-shadow: none;
+}
+
+/* Logo badge with a soft brand halo. */
+.logo-halo {
+  position: relative;
+  isolation: isolate;
+  background: #ffffff;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-brand-200) 80%, transparent),
+    0 6px 18px -8px rgba(236, 72, 153, 0.55),
+    0 0 0 4px rgba(253, 242, 248, 0.9);
+}
+
+.logo-halo::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  z-index: -1;
+  border-radius: inherit;
+  background: radial-gradient(closest-side, rgba(236, 72, 153, 0.35), rgba(6, 182, 212, 0.12) 60%, transparent);
+}
+
+/* Overlay used behind sheets and drawers. */
+.scrim {
+  background: rgba(15, 23, 42, 0.38);
+}
+
+/* Unread / live dot with a pulsing halo. */
+.pulse-dot {
+  position: relative;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: #ec4899;
+  box-shadow: 0 0 0 2px #ffffff;
+}
+}
+
 .skeleton {
   background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
   background-size: 200% 100%;
@@ -240,34 +825,185 @@ input[type="checkbox"] {
   border-radius: 8px;
 }
 
+/* ─────────────────────────────  Motion  ───────────────────────────── */
+
 @keyframes skeleton-shimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
 }
 
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slide-up {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes scale-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes pop {
+  0% { opacity: 0; transform: scale(0.85); }
+  60% { opacity: 1; transform: scale(1.04); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes sheet-up {
+  from { transform: translateY(105%); }
+  to { transform: translateY(0); }
+}
+
+@keyframes sheet-down {
+  from { transform: translateY(0); }
+  to { transform: translateY(105%); }
+}
+
+@keyframes fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes dropdown-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes pulse-ring {
+  0% { transform: scale(1); opacity: 0.55; }
+  80%, 100% { transform: scale(2.6); opacity: 0; }
+}
+
+@keyframes sheen-sweep {
+  0% { transform: translateX(-120%) skewX(-18deg); }
+  60%, 100% { transform: translateX(260%) skewX(-18deg); }
+}
+
+@keyframes aurora-drift {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-3%, 2%, 0) scale(1.06); }
+}
+
+@keyframes butterfly-flutter {
+  0%, 100% { transform: translateY(0) rotate(-4deg); }
+  50% { transform: translateY(-5px) rotate(3deg); }
+}
+
+@keyframes butterfly-z-rise {
+  0% { opacity: 0; transform: translateY(10px) scale(0.8); }
+  20% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-26px) translateX(8px) scale(1.05); }
+}
+
+@keyframes motivation-enter {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes motivation-text {
+  from { opacity: 0; transform: translateX(-8px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes motivation-icon-float {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-6px) rotate(3deg); }
+}
+
+@keyframes motivation-icon-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.1); }
+}
+
+/*
+ * Every animation class below is opt-in and only runs when motion is welcome.
+ * Entrances use `backwards` fill so no transform lingers after they finish:
+ * that keeps :active press feedback working and never traps `position: fixed`
+ * descendants (modals, drawers) inside an animated container.
+ */
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes fade-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
-  }
-
-  @keyframes slide-up {
-    from { opacity: 0; transform: translateY(8px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
-
-  @keyframes butterfly-z-rise {
-    0% { opacity: 0; transform: translateY(10px) scale(0.8); }
-    20% { opacity: 1; }
-    100% { opacity: 0; transform: translateY(-26px) translateX(8px) scale(1.05); }
-  }
-
   .animate-fade-in {
-    animation: fade-in 0.25s ease-out both;
+    animation: fade-in 0.3s ease-out backwards;
   }
 
   .animate-slide-up {
-    animation: slide-up 0.25s ease-out both;
+    animation: slide-up 0.45s var(--ease-spring) backwards;
+  }
+
+  .animate-scale-in {
+    animation: scale-in 0.35s var(--ease-spring) backwards;
+  }
+
+  .animate-pop {
+    animation: pop 0.45s var(--ease-spring) backwards;
+  }
+
+  .animate-delay-1 { animation-delay: 60ms; }
+  .animate-delay-2 { animation-delay: 120ms; }
+  .animate-delay-3 { animation-delay: 180ms; }
+  .animate-delay-4 { animation-delay: 240ms; }
+  .animate-delay-5 { animation-delay: 300ms; }
+
+  /* Staggered entrance: put `.stagger-children` on a list; its first 8 children cascade in. */
+  .stagger-children > * {
+    animation: slide-up 0.45s var(--ease-spring) backwards;
+  }
+  .stagger-children > *:nth-child(2) { animation-delay: 45ms; }
+  .stagger-children > *:nth-child(3) { animation-delay: 90ms; }
+  .stagger-children > *:nth-child(4) { animation-delay: 135ms; }
+  .stagger-children > *:nth-child(5) { animation-delay: 180ms; }
+  .stagger-children > *:nth-child(6) { animation-delay: 225ms; }
+  .stagger-children > *:nth-child(7) { animation-delay: 270ms; }
+  .stagger-children > *:nth-child(n + 8) { animation-delay: 315ms; }
+
+  .animate-sheet-up {
+    animation: sheet-up 0.42s var(--ease-spring) backwards;
+  }
+
+  .animate-sheet-down {
+    animation: sheet-down 0.2s cubic-bezier(0.4, 0, 1, 1) both;
+  }
+
+  .animate-fade-out {
+    animation: fade-out 0.2s ease-in both;
+  }
+
+  .animate-dropdown-in {
+    transform-origin: top right;
+    animation: dropdown-in 0.28s var(--ease-spring) backwards;
+  }
+
+  .pulse-dot::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: inherit;
+    animation: pulse-ring 1.8s var(--ease-out-soft, ease-out) infinite;
+  }
+
+  /* One-shot diagonal light sweep; host needs `position: relative; overflow: hidden`. */
+  .sheen-sweep::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 40%;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+    animation: sheen-sweep 2.6s var(--ease-spring) 0.4s 1 both;
+  }
+
+  .animate-aurora {
+    animation: aurora-drift 18s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .animate-flutter {
+    animation: butterfly-flutter 4.5s ease-in-out infinite;
   }
 
   .butterfly-scene-animated .butterfly-z {
@@ -283,32 +1019,12 @@ input[type="checkbox"] {
   }
 
   /* ── Motivation Banner Animations ── */
-  @keyframes motivation-enter {
-    from { opacity: 0; transform: translateY(12px) scale(0.98); }
-    to { opacity: 1; transform: translateY(0) scale(1); }
-  }
-
-  @keyframes motivation-text {
-    from { opacity: 0; transform: translateX(-8px); }
-    to { opacity: 1; transform: translateX(0); }
-  }
-
-  @keyframes motivation-icon-float {
-    0%, 100% { transform: translateY(0) rotate(0deg); }
-    50% { transform: translateY(-6px) rotate(3deg); }
-  }
-
-  @keyframes motivation-icon-pulse {
-    0%, 100% { transform: scale(1); }
-    50% { transform: scale(1.1); }
-  }
-
   .motivation-banner {
-    animation: motivation-enter 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: motivation-enter 0.5s var(--ease-spring) backwards;
   }
 
   .motivation-text-enter {
-    animation: motivation-text 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: motivation-text 0.45s var(--ease-spring) backwards;
     animation-delay: 0.15s;
   }
 
@@ -328,6 +1044,15 @@ input[type="checkbox"] {
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-in,
   .animate-slide-up,
+  .animate-scale-in,
+  .animate-pop,
+  .animate-sheet-up,
+  .animate-sheet-down,
+  .animate-fade-out,
+  .animate-dropdown-in,
+  .animate-aurora,
+  .animate-flutter,
+  .stagger-children > *,
   .butterfly-scene-animated .butterfly-z,
   .motivation-banner,
   .motivation-text-enter,
@@ -335,7 +1060,26 @@ input[type="checkbox"] {
   .motivation-icon-pulse {
     animation: none;
   }
+
+  .field-button,
+  .icon-button,
+  .press-tactile,
+  .dock-item,
+  .segmented-item,
+  .surface-card {
+    transition-duration: 0.01ms;
+  }
+
+  .field-button:active:not(:disabled),
+  .icon-button:active,
+  .press-tactile:active,
+  .dock-item:active,
+  .segmented-item:active {
+    transform: none;
+  }
 }
+
+/* ─────────────────────────────  Butterfly empty state  ───────────────────────────── */
 
 .butterfly-scene {
   position: relative;

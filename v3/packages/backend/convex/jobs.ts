@@ -480,11 +480,13 @@ export const listAdminDispatch = query({
   args: {
     from: v.optional(v.number()),
     to: v.optional(v.number()),
+    includeCancelled: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const from = args.from ?? Date.now();
     const to = args.to ?? from + 14 * DAY_MS;
+    const includeCancelled = args.includeCancelled === true;
 
     if (to <= from) {
       throw new Error("`to` must be greater than `from`");
@@ -497,7 +499,14 @@ export const listAdminDispatch = query({
       )
       .collect();
 
-    return await hydrateJobListItems(ctx, jobs.sort((a, b) => a.scheduledStart - b.scheduledStart));
+    const visibleJobs = includeCancelled
+      ? jobs
+      : jobs.filter((job) => job.status !== "CANCELLED");
+
+    return await hydrateJobListItems(
+      ctx,
+      visibleJobs.sort((a, b) => a.scheduledStart - b.scheduledStart)
+    );
   },
 });
 
@@ -506,11 +515,13 @@ export const listByProperty = query({
     propertyId: v.id("properties"),
     from: v.optional(v.number()),
     to: v.optional(v.number()),
+    includeCancelled: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const from = args.from ?? Date.now() - DAY_MS;
     const to = args.to ?? Date.now() + 14 * DAY_MS;
+    const includeCancelled = args.includeCancelled === true;
 
     const jobs = await ctx.db
       .query("jobs")
@@ -522,7 +533,14 @@ export const listByProperty = query({
       )
       .collect();
 
-    return await hydrateJobListItems(ctx, jobs.sort((a, b) => a.scheduledStart - b.scheduledStart));
+    const visibleJobs = includeCancelled
+      ? jobs
+      : jobs.filter((job) => job.status !== "CANCELLED");
+
+    return await hydrateJobListItems(
+      ctx,
+      visibleJobs.sort((a, b) => a.scheduledStart - b.scheduledStart)
+    );
   },
 });
 

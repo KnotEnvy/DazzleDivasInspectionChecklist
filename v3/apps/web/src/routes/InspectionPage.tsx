@@ -5,7 +5,18 @@ import { useNavigate, useParams } from "react-router-dom";
 import type { Id } from "convex/_generated/dataModel";
 import { api } from "convex/_generated/api";
 import toast from "react-hot-toast";
-import { CheckCircle2, ChevronDown, ChevronUp, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  Camera,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ListChecks,
+  PartyPopper,
+  Sparkles,
+  TriangleAlert,
+} from "lucide-react";
 import { CompletedInspectionReview } from "@/components/CompletedInspectionReview";
 import { InspectionFinancePanel, type InspectionFinanceReview } from "@/components/InspectionFinancePanel";
 import { InspectionRoomPanel } from "@/components/InspectionRoomPanel";
@@ -32,7 +43,6 @@ import {
 import { getNextHydratedDraft } from "@/lib/draftHydration";
 import { applyInspectionOutboxOverlay } from "@/lib/offlineInspectionState";
 import { saveCapturedPhoto } from "@/lib/photoUploadOptimization";
-import { roomStatusTone } from "@/lib/statusColors";
 
 type RoomSummary = {
   _id: Id<"roomInspections">;
@@ -129,6 +139,66 @@ function parseFinanceDraftValue(value: string) {
   const parsed = Number(trimmed);
   return Number.isFinite(parsed) ? parsed : null;
 }
+
+/** Room progress counts every task plus each required proof photo, so momentum builds with every tap. */
+function roomPercent(room: Pick<RoomSummary, "status" | "completedTasks" | "totalTasks" | "photoCount" | "requiredPhotoMin">) {
+  if (room.status === "COMPLETED") return 100;
+  const units = room.totalTasks + room.requiredPhotoMin;
+  if (units === 0) return 0;
+  const done = room.completedTasks + Math.min(room.photoCount, room.requiredPhotoMin);
+  return Math.round((done / units) * 100);
+}
+
+function overallPercent(rooms: RoomSummary[]) {
+  let units = 0;
+  let done = 0;
+  for (const room of rooms) {
+    const roomUnits = Math.max(1, room.totalTasks + room.requiredPhotoMin);
+    units += roomUnits;
+    done += room.status === "COMPLETED"
+      ? roomUnits
+      : room.completedTasks + Math.min(room.photoCount, room.requiredPhotoMin);
+  }
+  return units === 0 ? 0 : Math.min(100, Math.round((done / units) * 100));
+}
+
+function momentumCopy(percent: number, roomsRemaining: number) {
+  if (percent >= 100 || roomsRemaining === 0) return "Every room is done — finalize below! 🎉";
+  if (percent >= 75) return "Almost there — finish strong! 💪";
+  if (percent >= 40) return "Great momentum — keep it rolling ✨";
+  if (percent > 0) return "Nice start! Every tap counts.";
+  return "Let's make it sparkle — open a room to begin.";
+}
+
+const CONFETTI_COLORS = ["#ec4899", "#10b981", "#f59e0b", "#38bdf8", "#a855f7", "#f472b6"];
+const CONFETTI_PIECES = Array.from({ length: 30 }, (_, index) => ({
+  left: (index * 37 + 7) % 100,
+  delay: (index % 8) * 0.07,
+  duration: 1.15 + ((index * 13) % 7) * 0.09,
+  drift: ((index * 29) % 80) - 40,
+  spin: 240 + ((index * 53) % 360),
+  color: CONFETTI_COLORS[index % CONFETTI_COLORS.length],
+  shape: index % 3,
+}));
+
+const CELEBRATION_KEYFRAMES = `
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes dz-confetti-fall {
+    0% { opacity: 0; transform: translate3d(0, -24px, 0) rotate(0deg); }
+    12% { opacity: 1; }
+    100% { opacity: 0; transform: translate3d(var(--dz-drift), 360px, 0) rotate(var(--dz-spin)); }
+  }
+  @keyframes dz-pop {
+    0% { opacity: 0; transform: scale(0.4); }
+    60% { opacity: 1; transform: scale(1.12); }
+    100% { opacity: 1; transform: scale(1); }
+  }
+  @keyframes dz-twinkle {
+    0%, 100% { opacity: 0.25; transform: scale(0.6) rotate(0deg); }
+    50% { opacity: 1; transform: scale(1.1) rotate(20deg); }
+  }
+}
+`;
 
 
 
@@ -249,6 +319,8 @@ export function InspectionPage() {
       completedTasks: rooms.reduce((sum, room) => sum + room.completedTasks, 0),
       issues: rooms.reduce((sum, room) => sum + (room.issueCount ?? 0), 0),
       photos: rooms.reduce((sum, room) => sum + room.photoCount, 0),
+      requiredPhotos: rooms.reduce((sum, room) => sum + room.requiredPhotoMin, 0),
+      percent: overallPercent(rooms),
     };
   }, [inspectionView]);
 
@@ -783,38 +855,77 @@ export function InspectionPage() {
       {showCompletionCelebration ? (
         <div
           aria-modal="true"
+          aria-labelledby="checklist-complete-heading"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-5 backdrop-blur-sm"
           role="dialog"
         >
-          <div className="animate-slide-up w-full max-w-md overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-2xl">
-            <div className="bg-emerald-600 px-5 py-4 text-white">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-5 w-5" />
-                <p className="text-sm font-bold uppercase tracking-[0.18em]">Finished</p>
-              </div>
+          <style>{CELEBRATION_KEYFRAMES}</style>
+          <div className="animate-slide-up relative w-full max-w-md overflow-hidden rounded-3xl border border-emerald-200 bg-white shadow-2xl">
+            {/* Confetti burst — only rendered for motion-safe users */}
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 hidden overflow-hidden motion-safe:block">
+              {CONFETTI_PIECES.map((piece, index) => (
+                <span
+                  key={index}
+                  className="absolute top-0 block motion-safe:animate-[dz-confetti-fall_1.4s_cubic-bezier(0.2,0.7,0.4,1)_both]"
+                  style={{
+                    left: `${piece.left}%`,
+                    width: piece.shape === 2 ? 4 : 8,
+                    height: piece.shape === 1 ? 8 : 12,
+                    borderRadius: piece.shape === 1 ? 9999 : 2,
+                    background: piece.color,
+                    animationDelay: `${piece.delay}s`,
+                    animationDuration: `${piece.duration}s`,
+                    ["--dz-drift" as string]: `${piece.drift}px`,
+                    ["--dz-spin" as string]: `${piece.spin}deg`,
+                  }}
+                />
+              ))}
             </div>
-            <div className="p-6 text-center" ref={completionRewardRef} tabIndex={-1}>
-              <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-                <CheckCircle2 className="h-12 w-12" />
+            <div className="relative bg-linear-to-br from-emerald-500 via-emerald-600 to-teal-600 px-5 py-4 text-white">
+              <div className="flex items-center gap-2">
+                <PartyPopper className="h-5 w-5" />
+                <p className="text-sm font-extrabold uppercase tracking-[0.18em]">Finished</p>
               </div>
-              <h2 className="mt-4 text-2xl font-bold text-slate-900">Checklist Complete</h2>
+              <Sparkles aria-hidden="true" className="absolute right-5 top-3 h-5 w-5 text-emerald-100 motion-safe:animate-[dz-twinkle_1.6s_ease-in-out_infinite]" />
+              <Sparkles aria-hidden="true" className="absolute right-12 top-7 h-3 w-3 text-white motion-safe:animate-[dz-twinkle_1.6s_ease-in-out_0.5s_infinite]" />
+            </div>
+            <div className="relative p-6 text-center" ref={completionRewardRef} tabIndex={-1}>
+              <div className="relative mx-auto flex h-24 w-24 items-center justify-center">
+                <span aria-hidden="true" className="absolute inset-0 rounded-full bg-emerald-200/70 motion-safe:animate-ping" />
+                <span className="relative flex h-24 w-24 items-center justify-center rounded-full bg-linear-to-br from-emerald-100 to-emerald-200 text-emerald-700 shadow-inner motion-safe:animate-[dz-pop_0.55s_cubic-bezier(0.22,1,0.36,1)_both]">
+                  <CheckCircle2 className="h-14 w-14" />
+                </span>
+              </div>
+              <h2 className="mt-5 text-2xl font-extrabold tracking-tight text-slate-900" id="checklist-complete-heading">
+                Checklist Complete
+              </h2>
+              <p className="mt-1 text-base font-bold text-emerald-700">
+                {user?.name ? `Sparkling work, ${user.name.trim().split(/\s+/)[0]}!` : "Sparkling work!"} ✨
+              </p>
               <p className="mt-2 text-sm text-slate-600">
-                {inspectionView.propertyName} is finished and saved for admin review.
+                {inspectionView.propertyName} is finished and saved for admin review. Guests are going to love it.
               </p>
               <div className="mt-5 grid grid-cols-3 gap-2 text-sm">
-                <div className="rounded-xl bg-slate-50 p-3">
-                  <p className="text-xs text-slate-500">Rooms</p>
-                  <p className="font-bold text-slate-900">{totals.rooms}</p>
+                <div className="rounded-2xl bg-emerald-50 p-3 ring-1 ring-emerald-100">
+                  <p className="text-xs font-semibold text-emerald-700">Rooms</p>
+                  <p className="text-xl font-extrabold text-slate-900">{totals.rooms}</p>
                 </div>
-                <div className="rounded-xl bg-slate-50 p-3">
-                  <p className="text-xs text-slate-500">Tasks</p>
-                  <p className="font-bold text-slate-900">{totals.totalTasks}</p>
+                <div className="rounded-2xl bg-emerald-50 p-3 ring-1 ring-emerald-100">
+                  <p className="text-xs font-semibold text-emerald-700">Tasks</p>
+                  <p className="text-xl font-extrabold text-slate-900">{totals.totalTasks}</p>
                 </div>
-                <div className="rounded-xl bg-slate-50 p-3">
-                  <p className="text-xs text-slate-500">Photos</p>
-                  <p className="font-bold text-slate-900">{totals.photos}</p>
+                <div className="rounded-2xl bg-emerald-50 p-3 ring-1 ring-emerald-100">
+                  <p className="text-xs font-semibold text-emerald-700">Photos</p>
+                  <p className="text-xl font-extrabold text-slate-900">{totals.photos}</p>
                 </div>
               </div>
+              {totals.issues > 0 ? (
+                <p className="mt-3 text-xs font-semibold text-rose-700">
+                  {totals.issues} issue{totals.issues === 1 ? "" : "s"} flagged for follow-up — thanks for catching {totals.issues === 1 ? "it" : "them"}!
+                </p>
+              ) : (
+                <p className="mt-3 text-xs font-semibold text-slate-500">No issues flagged. Spotless. 🧽</p>
+              )}
             </div>
           </div>
         </div>
@@ -824,10 +935,20 @@ export function InspectionPage() {
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-brand-700">
             {inspectionView.type}
           </p>
-          <h1 className="text-2xl font-bold">{inspectionView.propertyName}</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight">{inspectionView.propertyName}</h1>
           <p className="text-sm text-slate-600">Status: {inspection?.status !== "COMPLETED" && inspectionView.status === "COMPLETED" ? "Finish saved on device · Awaiting confirmation" : inspectionView.status}</p>
         </div>
-        <div className="max-w-sm rounded-2xl border border-border bg-white p-3 text-sm text-slate-600">
+        <div
+          className={`inline-flex max-w-sm items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${
+            isOnline
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-amber-200 bg-amber-50 text-amber-900"
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 flex-shrink-0 rounded-full ${isOnline ? "bg-emerald-500" : "bg-amber-500 motion-safe:animate-pulse"}`}
+          />
           {isOnline
             ? "Live sync active. Any queued field edits will replay automatically."
             : "Offline detected. Field edits are being queued on this device."}
@@ -884,43 +1005,90 @@ export function InspectionPage() {
         </section>
       ) : null}
 
-      <section className="grid gap-3 md:grid-cols-5">
-        <SummaryCard label="Rooms" value={`${totals.completedRooms}/${totals.rooms}`} />
-        <SummaryCard label="Tasks" value={`${totals.completedTasks}/${totals.totalTasks}`} />
-        <SummaryCard label="Issues" value={String(totals.issues)} />
-        <SummaryCard label="Photos" value={String(totals.photos)} />
-        <SummaryCard label="Selected Room" value={selectedRoomSummary?.roomName ?? "None"} />
+      {/* ── Sticky progress HUD ── */}
+      <section
+        aria-label="Checklist progress"
+        className="sticky top-2 z-30 rounded-3xl border border-border bg-white/95 p-3 shadow-lg shadow-slate-900/5 backdrop-blur"
+      >
+        <div className="flex items-center gap-3">
+          <ProgressRing percent={totals.percent} />
+          <div className="min-w-0 flex-1">
+            <p aria-live="polite" className="truncate text-sm font-extrabold text-slate-900">
+              {hasNoRooms ? "No rooms on this checklist yet" : momentumCopy(totals.percent, roomsRemaining)}
+            </p>
+            <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100">
+              <div
+                className={`h-full rounded-full transition-[width] duration-500 ease-out ${
+                  totals.percent >= 100
+                    ? "bg-emerald-500"
+                    : "bg-linear-to-r from-brand-500 via-fuchsia-500 to-emerald-500 bg-[length:200%_100%] motion-safe:animate-[dz-hud-shimmer_3s_linear_infinite]"
+                }`}
+                style={{ width: `${Math.max(totals.percent, totals.percent > 0 ? 4 : 0)}%` }}
+              />
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+              <HudStat
+                done={totals.rooms > 0 && totals.completedRooms === totals.rooms}
+                label="Rooms"
+                value={`${totals.completedRooms}/${totals.rooms}`}
+              />
+              <HudStat
+                done={totals.totalTasks > 0 && totals.completedTasks === totals.totalTasks}
+                label="Tasks"
+                value={`${totals.completedTasks}/${totals.totalTasks}`}
+              />
+              <HudStat
+                done={totals.requiredPhotos > 0 && totals.photos >= totals.requiredPhotos}
+                label="Photos"
+                value={String(totals.photos)}
+              />
+              {totals.issues > 0 ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-rose-700 ring-1 ring-rose-200">
+                  <TriangleAlert aria-hidden="true" className="h-3 w-3" />
+                  {totals.issues} issue{totals.issues === 1 ? "" : "s"}
+                </span>
+              ) : null}
+            </div>
+          </div>
+        </div>
+        {!hasNoRooms && nextPendingRoom && selectedRoomId !== nextPendingRoom._id ? (
+          <button
+            className="mt-2.5 flex min-h-[44px] w-full items-center justify-between gap-2 rounded-2xl bg-brand-50 px-3 py-2 text-left text-sm font-bold text-brand-800 ring-1 ring-brand-200 transition hover:bg-brand-100 motion-safe:active:scale-[0.99]"
+            onClick={() => {
+              setSelectedRoomId(nextPendingRoom._id);
+              requestAnimationFrame(() =>
+                document
+                  .getElementById(`room-${nextPendingRoom._id}`)
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" })
+              );
+            }}
+            type="button"
+          >
+            <span className="min-w-0 truncate">
+              Jump to {nextPendingRoom.roomName}
+              <span className="ml-1.5 font-semibold text-brand-600">
+                · {roomsRemaining} room{roomsRemaining === 1 ? "" : "s"} left
+              </span>
+            </span>
+            <ArrowRight aria-hidden="true" className="h-4 w-4 flex-shrink-0" />
+          </button>
+        ) : selectedRoomSummary ? (
+          <p className="mt-2 truncate px-1 text-xs font-semibold text-slate-500">
+            Working in <span className="text-brand-700">{selectedRoomSummary.roomName}</span>
+          </p>
+        ) : null}
+        <style>{`@media (prefers-reduced-motion: no-preference) { @keyframes dz-hud-shimmer { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } } }`}</style>
       </section>
 
-      {!hasNoRooms && nextPendingRoom ? (
-        <section className="rounded-2xl border border-border bg-white p-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+      <section className="space-y-4">
+        <section className="rounded-3xl border border-border bg-white p-4">
+          <div className="mb-3 flex items-end justify-between gap-3">
             <div>
-              <h2 className="text-lg font-bold">Field Progress</h2>
+              <h2 className="text-lg font-extrabold tracking-tight">Rooms</h2>
               <p className="text-sm text-slate-600">
-                {roomsRemaining} room{roomsRemaining === 1 ? "" : "s"} remaining. Focus on one
-                room at a time and move in order.
+                Tap a room to open its tasks, photos, and notes. One room at a time keeps things quick.
               </p>
             </div>
-            <button
-              className="field-button secondary px-4"
-              onClick={() => setSelectedRoomId(nextPendingRoom._id)}
-              type="button"
-            >
-              Jump to {nextPendingRoom.roomName}
-            </button>
-          </div>
-        </section>
-      ) : null}
-
-      <section className="space-y-4">
-        <section className="rounded-2xl border border-border bg-white p-4">
-          <div className="mb-3">
-            <h2 className="text-lg font-bold">Rooms</h2>
-            <p className="text-sm text-slate-600">
-              Select a room to open its tasks, photos, and notes. Selecting a different room closes the
-              current one.
-            </p>
           </div>
           {hasNoRooms ? (
             <div className="rounded-2xl border border-dashed border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
@@ -938,75 +1106,105 @@ export function InspectionPage() {
               </p>
             </div>
           ) : (
-            <div className="space-y-2">
-              {inspectionView.roomInspections.map((room) => {
+            <div className="space-y-2.5">
+              {inspectionView.roomInspections.map((room, roomIndex) => {
                 const isOpen = selectedRoomId === room._id;
+                const isDone = room.status === "COMPLETED";
+                const percent = roomPercent(room);
+                const tasksDone = room.totalTasks > 0 && room.completedTasks >= room.totalTasks;
+                const photosMet = room.photoCount >= room.requiredPhotoMin;
 
                 return (
                   <div
                     key={room._id}
                     id={`room-${room._id}`}
-                    className={`overflow-hidden rounded-2xl border transition ${
-                      isOpen ? "border-brand-500 bg-brand-50" : "border-border bg-slate-50"
+                    className={`scroll-mt-40 overflow-hidden rounded-2xl border transition-all duration-200 ${
+                      isOpen
+                        ? "border-brand-500 bg-white shadow-md shadow-brand-500/10 ring-2 ring-brand-200"
+                        : isDone
+                          ? "border-emerald-300 bg-emerald-50/70 shadow-[0_0_0_3px_rgba(16,185,129,0.10),0_10px_24px_-14px_rgba(16,185,129,0.55)]"
+                          : "border-border bg-white hover:border-brand-300"
                     }`}
                   >
                     <button
                       aria-expanded={isOpen}
-                      className={`w-full p-3 text-left transition ${isOpen ? "" : "hover:bg-white"}`}
+                      className="flex min-h-[68px] w-full items-center gap-3 p-3 text-left transition motion-safe:active:scale-[0.995]"
                       onClick={() => setSelectedRoomId((current) => (current === room._id ? null : room._id))}
                       type="button"
                     >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <p className="font-semibold">{room.roomName}</p>
-                            {isOpen ? (
-                              <ChevronUp className="h-4 w-4 text-slate-500" />
-                            ) : (
-                              <ChevronDown className="h-4 w-4 text-slate-500" />
-                            )}
-                          </div>
-                          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                            <div
-                              className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-                              style={{ width: `${room.totalTasks > 0 ? (room.completedTasks / room.totalTasks) * 100 : 0}%` }}
-                            />
-                          </div>
-                          <p className="mt-1 text-xs text-slate-500">
-                            Tasks {room.completedTasks}/{room.totalTasks} | Photos {room.photoCount}/
-                            {room.requiredPhotoMin}
+                      <span
+                        aria-hidden="true"
+                        className={`flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full text-sm font-extrabold transition ${
+                          isDone
+                            ? "bg-emerald-500 text-white shadow-md shadow-emerald-500/30"
+                            : isOpen
+                              ? "bg-brand-600 text-white"
+                              : "bg-slate-100 text-slate-600"
+                        }`}
+                      >
+                        {isDone ? <Check className="h-5 w-5" strokeWidth={3} /> : roomIndex + 1}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <p className={`truncate font-bold ${isDone ? "text-emerald-900" : "text-slate-900"}`}>
+                            {room.roomName}
                           </p>
-                          {(room.issueCount ?? 0) > 0 ? (
-                            <p className="mt-1 text-xs text-rose-700">
-                              {room.issueCount} issue{room.issueCount === 1 ? "" : "s"} flagged
-                            </p>
+                          {isDone ? (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-emerald-700">
+                              Done
+                            </span>
                           ) : null}
-                          {room.status !== "COMPLETED" ? (
-                            <p className="mt-1 text-xs text-amber-700">
-                              {room.totalTasks - room.completedTasks} tasks left and{" "}
-                              {Math.max(0, room.requiredPhotoMin - room.photoCount)} photos still needed
-                            </p>
-                          ) : (
-                            <p className="mt-1 text-xs text-emerald-700">Room completed and ready.</p>
-                          )}
+                          <span className="ml-auto flex-shrink-0 text-slate-400">
+                            {isOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                          </span>
                         </div>
-                        <span
-                          className={`rounded-full border px-2 py-1 text-[11px] font-semibold ${roomStatusTone(
-                            room.status
-                          )}`}
-                        >
-                          {room.status}
-                        </span>
+                        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80">
+                          <div
+                            className={`h-full rounded-full transition-[width] duration-500 ease-out ${
+                              isDone ? "bg-emerald-500" : "bg-linear-to-r from-brand-500 to-emerald-500"
+                            }`}
+                            style={{ width: `${percent}%` }}
+                          />
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] font-bold">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ring-1 ${
+                              tasksDone || isDone
+                                ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                                : "bg-slate-50 text-slate-600 ring-slate-200"
+                            }`}
+                          >
+                            <ListChecks aria-hidden="true" className="h-3 w-3" />
+                            Tasks {room.completedTasks}/{room.totalTasks}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ring-1 ${
+                              photosMet || isDone
+                                ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                                : "bg-slate-50 text-slate-600 ring-slate-200"
+                            }`}
+                          >
+                            <Camera aria-hidden="true" className="h-3 w-3" />
+                            Photos {room.photoCount}/{room.requiredPhotoMin}
+                          </span>
+                          {(room.issueCount ?? 0) > 0 ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-rose-700 ring-1 ring-rose-200">
+                              <TriangleAlert aria-hidden="true" className="h-3 w-3" />
+                              {room.issueCount} issue{room.issueCount === 1 ? "" : "s"} flagged
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
                     </button>
 
                     {isOpen ? (
-                      <div className="border-t border-brand-100 bg-white p-4">
+                      <div className="animate-slide-up border-t border-brand-100 bg-white p-4">
                         <InspectionRoomPanel
                           canCompleteRoom={canCompleteSelectedRoom}
                           completingRoomId={completingRoomId}
                           confirmAction={confirmAction}
                           inspectionStatus={inspectionView.status}
+                          isOnline={isOnline}
                           onCompleteRoom={handleCompleteRoom}
                           onPhotoUpload={handlePhotoUpload}
                           onRemovePhoto={handleRemovePhoto}
@@ -1039,23 +1237,34 @@ export function InspectionPage() {
         </section>
 
         {!selectedRoomId && !hasNoRooms ? (
-          <div className="rounded-2xl border border-dashed border-border bg-white p-4 text-sm text-slate-500">
+          <div className="rounded-2xl border border-dashed border-border bg-white p-4 text-center text-sm text-slate-500">
             Select a room to open its checklist steps.
           </div>
         ) : null}
 
         <section className="space-y-4">
-          <div className="rounded-2xl border border-border bg-white p-4">
+          <div
+            className={`rounded-3xl border p-4 transition ${
+              canCompleteInspection
+                ? "border-emerald-300 bg-linear-to-b from-emerald-50 to-white shadow-[0_0_0_3px_rgba(16,185,129,0.10)]"
+                : "border-border bg-white"
+            }`}
+          >
             <div className="mb-3">
-              <h2 className="text-lg font-bold">Finalize Checklist</h2>
+              <h2 className="text-lg font-extrabold tracking-tight">Finalize Checklist</h2>
               <p className="text-sm text-slate-600">
                 Complete the final checklist only after every room is marked complete.
               </p>
             </div>
             {roomsRemaining > 0 ? (
-              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <div className="mb-3 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
                 Complete the remaining {roomsRemaining} room{roomsRemaining === 1 ? "" : "s"} before
                 finishing the checklist.
+              </div>
+            ) : canCompleteInspection ? (
+              <div className="mb-3 flex items-center gap-2 rounded-2xl border border-emerald-200 bg-white p-3 text-sm font-bold text-emerald-800">
+                <PartyPopper aria-hidden="true" className="h-4 w-4 flex-shrink-0" />
+                Every room is done — add a quick summary and finish strong!
               </div>
             ) : null}
             <textarea
@@ -1068,7 +1277,7 @@ export function InspectionPage() {
             {confirmAction === "completeInspection" ? (
               <div className="animate-slide-up mt-3 flex gap-2">
                 <button
-                  className="field-button danger flex-1 px-4"
+                  className="min-h-[48px] flex-1 rounded-2xl bg-emerald-600 px-4 font-extrabold text-white shadow-md shadow-emerald-600/25 transition hover:bg-emerald-700 motion-safe:active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
                   disabled={!canCompleteInspection || completingInspection}
                   onClick={() => { setConfirmAction(null); void handleCompleteInspection(); }}
                   type="button"
@@ -1085,7 +1294,11 @@ export function InspectionPage() {
               </div>
             ) : (
               <button
-                className="field-button primary mt-3 w-full px-5"
+                className={`mt-3 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl px-5 font-extrabold transition duration-150 motion-safe:active:scale-[0.98] disabled:cursor-not-allowed ${
+                  canCompleteInspection
+                    ? "bg-linear-to-r from-emerald-500 to-emerald-600 text-white shadow-lg shadow-emerald-600/25 hover:from-emerald-600 hover:to-emerald-700"
+                    : "bg-slate-100 text-slate-400"
+                }`}
                 disabled={!canCompleteInspection || completingInspection}
                 onClick={() => setConfirmAction("completeInspection")}
                 type="button"
@@ -1114,28 +1327,62 @@ export function InspectionPage() {
   );
 }
 
-function SummaryCard({ label, value }: { label: string; value: string }) {
+function ProgressRing({ percent }: { percent: number }) {
+  const radius = 22;
+  const circumference = 2 * Math.PI * radius;
+  const clamped = Math.max(0, Math.min(100, percent));
+  const complete = clamped >= 100;
   return (
-    <div className="rounded-2xl border border-border bg-white p-4">
-      <p className="text-sm text-slate-500">{label}</p>
-      <p className="text-2xl font-bold">{value}</p>
+    <div
+      aria-label={`${clamped}% complete`}
+      aria-valuemax={100}
+      aria-valuemin={0}
+      aria-valuenow={clamped}
+      className="relative h-14 w-14 flex-shrink-0"
+      role="progressbar"
+    >
+      <svg aria-hidden="true" className="h-14 w-14 -rotate-90" viewBox="0 0 56 56">
+        <defs>
+          <linearGradient id="dz-hud-ring" x1="0" x2="1" y1="0" y2="1">
+            <stop offset="0%" stopColor="#ec4899" />
+            <stop offset="100%" stopColor="#10b981" />
+          </linearGradient>
+        </defs>
+        <circle cx="28" cy="28" fill="none" r={radius} stroke="#f1f5f9" strokeWidth="6" />
+        <circle
+          cx="28"
+          cy="28"
+          fill="none"
+          r={radius}
+          stroke={complete ? "#10b981" : "url(#dz-hud-ring)"}
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - clamped / 100)}
+          strokeLinecap="round"
+          strokeWidth="6"
+          style={{ transition: "stroke-dashoffset 500ms cubic-bezier(0.22, 1, 0.36, 1)" }}
+        />
+      </svg>
+      <span
+        className={`absolute inset-0 flex items-center justify-center text-[13px] font-extrabold tabular-nums ${
+          complete ? "text-emerald-600" : "text-slate-900"
+        }`}
+      >
+        {complete ? <Check className="h-6 w-6" strokeWidth={3} /> : `${clamped}%`}
+      </span>
     </div>
   );
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+function HudStat({ label, value, done }: { label: string; value: string; done: boolean }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 ring-1 transition-colors ${
+        done ? "bg-emerald-50 text-emerald-700 ring-emerald-200" : "bg-slate-50 text-slate-600 ring-slate-200"
+      }`}
+    >
+      {done ? <Check aria-hidden="true" className="h-3 w-3" strokeWidth={3} /> : null}
+      <span className="font-semibold">{label}</span>
+      <span className="tabular-nums text-slate-900">{value}</span>
+    </span>
+  );
+}
