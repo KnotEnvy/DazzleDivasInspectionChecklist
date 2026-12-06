@@ -1,4 +1,4 @@
-import { action, mutation, query } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { userRoleValidator, assignmentRoleValidator } from "./lib/validators";
@@ -11,10 +11,25 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 function assertDevDeployment() {
   const deployment = process.env.CONVEX_DEPLOYMENT ?? "";
-  // In some local/dev runtime contexts this env var can be unset.
-  // Only explicitly block known prod deployments.
-  if (deployment && !deployment.startsWith("dev:")) {
-    throw new Error("This mutation is only allowed on a dev deployment");
+  const cloudUrl = process.env.CONVEX_CLOUD_URL ?? "";
+  const siteUrl = process.env.SITE_URL ?? process.env.CONVEX_SITE_URL ?? "";
+  if (
+    deployment.includes("stoic-dinosaur-501") ||
+    cloudUrl.includes("stoic-dinosaur-501") ||
+    siteUrl.includes("dazzledivascleaning.com")
+  ) {
+    throw new Error("This tool is disabled outside isolated dev deployments");
+  }
+
+  if (!(
+    deployment.startsWith("dev:") ||
+    cloudUrl.includes("festive-crocodile-100") ||
+    cloudUrl.includes("127.0.0.1") ||
+    cloudUrl.includes("localhost") ||
+    siteUrl.includes("127.0.0.1") ||
+    siteUrl.includes("localhost")
+  )) {
+    throw new Error("This tool is disabled outside isolated dev deployments");
   }
 }
 
@@ -167,7 +182,7 @@ async function deleteInspectionTree(ctx: any, inspectionIds: Id<"inspections">[]
   };
 }
 
-export const resetProjectData = mutation({
+export const resetProjectData = internalMutation({
   args: {
     confirm: v.string(),
   },
@@ -322,7 +337,7 @@ const SAMPLE_PROPERTIES = [
   },
 ];
 
-export const seedStarterData = mutation({
+export const seedStarterData = internalMutation({
   args: {
     confirm: v.string(),
   },
@@ -386,7 +401,7 @@ export const seedStarterData = mutation({
   },
 });
 
-export const seedPilotTestProperties = mutation({
+export const seedPilotTestProperties = internalMutation({
   args: {
     confirm: v.string(),
   },
@@ -572,7 +587,7 @@ export const seedPilotTestProperties = mutation({
   },
 });
 
-export const removePilotTestProperties = mutation({
+export const removePilotTestProperties = internalMutation({
   args: {
     confirm: v.string(),
   },
@@ -688,7 +703,7 @@ export const removePilotTestProperties = mutation({
   },
 });
 
-export const setUserRoleByEmail = mutation({
+export const setUserRoleByEmail = internalMutation({
   args: {
     confirm: v.string(),
     email: v.string(),
@@ -721,7 +736,7 @@ export const setUserRoleByEmail = mutation({
   },
 });
 
-export const assignUserToAllProperties = mutation({
+export const assignUserToAllProperties = internalMutation({
   args: {
     confirm: v.string(),
     email: v.string(),
@@ -787,7 +802,7 @@ export const assignUserToAllProperties = mutation({
   },
 });
 
-export const createDevUser = action({
+export const createDevUser = internalAction({
   args: {
     name: v.string(),
     email: v.string(),
@@ -850,7 +865,7 @@ export const createDevUser = action({
   },
 });
 
-export const setDevUserPassword = action({
+export const setDevUserPassword = internalAction({
   args: {
     confirm: v.string(),
     email: v.string(),
@@ -891,7 +906,7 @@ export const setDevUserPassword = action({
     };
   },
 });
-export const listSetupUsers = query({
+export const listSetupUsers = internalQuery({
   args: {},
   handler: async (ctx) => {
     assertDevDeployment();
@@ -908,7 +923,7 @@ export const listSetupUsers = query({
   },
 });
 
-export const seedPilotWorkOrderPair = mutation({
+export const seedPilotWorkOrderPair = internalMutation({
   args: {
     confirm: v.string(),
     adminEmail: v.string(),

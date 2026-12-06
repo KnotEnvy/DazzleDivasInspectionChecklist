@@ -76,7 +76,9 @@ Two mailboxes feed Work Order Intake. A matching notice can create a job or prop
 | Mailbox | Purpose | Configure on the Convex deployment | What runs today |
 | --- | --- | --- | --- |
 | **Great Ocean Gmail** | Breezeway and Track notices for Great Ocean (mailbox route `great-ocean-gmail`) | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | Live OAuth sync (`syncGmail`) runs only when all three are set. Without them, use Paste Email or the Quick Test Emails. |
-| **Business Private Email** | The business mailbox on Namecheap Private Email (mailbox route `private-email`) | Required: `PRIVATE_EMAIL_USER`, `PRIVATE_EMAIL_PASSWORD`. Optional: `PRIVATE_EMAIL_IMAP_HOST` (default `mail.privateemail.com`), `PRIVATE_EMAIL_IMAP_PORT` (default `993`), and `PRIVATE_EMAIL_ALLOWED_SENDERS` | Live IMAP sync (`syncPrivateEmail`) runs when both credentials are set. It connects to `mail.privateemail.com:993` over SSL by default and reads the mailbox with `EXAMINE "INBOX"` and `BODY.PEEK` without marking messages read. |
+| **Business Private Email** | `Dazzle@dazzledivascleaning.com` on Namecheap Private Email (mailbox route `private-email`) | Set `PRIVATE_EMAIL_USER` to the mailbox address and set `PRIVATE_EMAIL_PASSWORD`. Optional: `PRIVATE_EMAIL_IMAP_HOST` (default `mail.privateemail.com`), `PRIVATE_EMAIL_IMAP_PORT` (default `993`), and `PRIVATE_EMAIL_ALLOWED_SENDERS` | Live IMAP sync (`syncPrivateEmail`) runs when both credentials are set. It connects to `mail.privateemail.com:993` over SSL by default and reads the mailbox with `EXAMINE "INBOX"` and `BODY.PEEK` without marking messages read. |
+
+For operator assistant tooling, use the [Private Email MCP endpoint](https://mcp.privateemail.com/mcp). Convex mailbox sync uses IMAP, not MCP.
 
 Automated Business Private Email intake (IMAP and the Resend webhook) trusts the sender address only if it matches:
 
@@ -87,8 +89,8 @@ Automated Business Private Email intake (IMAP and the Resend webhook) trusts the
 Unknown or missing senders are held in `review` with a sanitized summary. They do not create jobs or produce actionable reschedule or cancellation proposals. Admin Paste Email and Quick Test Emails still follow the manual intake workflow.
 
 Rules for both mailboxes:
-- Set credentials as environment variables on the Convex deployment you are testing. Never put values in this file, in committed `.env` files, or in chat.
-- Test against `festive-crocodile-100` only. Do not point any mailbox sync at `stoic-dinosaur-501`.
+- Configure live mailbox sync on the production Convex deployment `stoic-dinosaur-501`. Use separate test mailbox credentials on `festive-crocodile-100`.
+- Set secrets as environment variables on the intended Convex deployment. Never put them in this file, in committed `.env` files, or in chat.
 
 ## Transactional Email: ResendJS
 
@@ -97,15 +99,15 @@ Outbound email is centralized in `packages/backend/convex/lib/resendService.ts`.
 | Variable | Purpose |
 | --- | --- |
 | `RESEND_API_KEY` | Required to send. The inbound webhook also needs receiving access to retrieve email bodies from Resend. |
-| `RESEND_FROM_EMAIL` | Required to send. Use an address on a sending domain verified in Resend. |
-| `RESEND_REPLY_TO_EMAIL` | Optional reply address for outbound email. Defaults to `PRIVATE_EMAIL_USER` when unset. |
+| `RESEND_FROM_EMAIL` | Required to send. Set to `notify@dazzledivascleaning.com` in production after verifying the sending domain in Resend. |
+| `RESEND_REPLY_TO_EMAIL` | Set to `helpdesk@dazzledivascleaning.com` in production. Falls back to `PRIVATE_EMAIL_USER` when unset. |
 | `RESEND_WEBHOOK_SECRET` | Required for the inbound route. Set the Svix `whsec_` signing secret for `POST /webhooks/resend` on the Convex site URL. |
 
 The webhook verifies the Svix signature before processing `email.received` into Business Private Email intake. It does not import delivery, bounce, or open events. A valid signature authenticates delivery by Resend, not the original sender; use a controlled forwarding address and apply the sender rules above.
 
-Recommended configuration:
+Production configuration on `stoic-dinosaur-501`:
 
-1. Verify the sending domain in Resend, then set `RESEND_FROM_EMAIL` to an address on that domain.
-2. Set `RESEND_REPLY_TO_EMAIL` if replies should go somewhere other than `PRIVATE_EMAIL_USER`.
-3. Keep every `RESEND_*` and `PRIVATE_EMAIL_*` value in the Convex deployment environment, never in a committed file.
+1. Verify `dazzledivascleaning.com` in Resend, then set `RESEND_FROM_EMAIL` and `RESEND_REPLY_TO_EMAIL` as listed above.
+2. Set the Resend API key and, if inbound forwarding is enabled, the webhook signing secret on the production deployment.
+3. Keep credentials in the Convex deployment environment, never in a committed file.
 4. After changing a value, use the Admin page to send a Resend test email to a controlled, deliverable test inbox and confirm it arrives before inviting real staff.
