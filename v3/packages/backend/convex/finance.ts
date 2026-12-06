@@ -866,7 +866,11 @@ export const getOverview = query({
   },
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
+    return readFinanceOverview(ctx, args);
+  },
+});
 
+export async function readFinanceOverview(ctx: QueryCtx, args: { from: number; to: number }) {
     const jobs = (await ctx.db
       .query("jobs")
       .withIndex("by_scheduled_start", (q) => q.gte("scheduledStart", args.from).lte("scheduledStart", args.to))
@@ -909,8 +913,7 @@ export const getOverview = query({
       pendingReviewCount,
       totalCleaningJobs: rows.length,
     };
-  },
-});
+}
 
 export const listJobs = query({
   args: {

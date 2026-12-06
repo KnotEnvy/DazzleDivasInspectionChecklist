@@ -223,6 +223,9 @@ describe("getRouteModeCopy", () => {
   it("matches admin sub-routes before the generic admin copy", () => {
     expect(getRouteModeCopy("/admin/inbox").area).toBe("Work Orders");
     expect(getRouteModeCopy("/admin/properties").area).toBe("Properties");
+    expect(getRouteModeCopy("/admin/copilot").area).toBe("Copilot");
+    expect(getRouteModeCopy("/admin/copilot").modes["edition-2"].name).toBe("Copilot Studio");
+    expect(getRouteModeCopy("/admin/copilot").modes["edition-1"].name).toBe("Guided Copilot");
     expect(getRouteModeCopy("/admin").area).toBe("Admin");
   });
 

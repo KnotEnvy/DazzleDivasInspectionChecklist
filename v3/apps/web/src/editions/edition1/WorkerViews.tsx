@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import {
   ArrowRight,
   CalendarDays,
+  Check,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
@@ -16,6 +17,7 @@ import {
   Navigation,
   OctagonAlert,
   Play,
+  Search,
   Sparkles,
   StickyNote,
   Timer,
@@ -106,7 +108,7 @@ function B2BCountdownBadge({ job, now }: { job: WorkerScheduleJob; now: number }
           : "inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-extrabold text-amber-800 ring-1 ring-amber-200"
       }
     >
-      <Timer aria-hidden className="h-3.5 w-3.5" />
+      <Timer aria-hidden className="h-3.5 w-3.5 shrink-0" />
       B2B · {formatCountdown(remaining)}
     </span>
   );
@@ -163,7 +165,7 @@ function LaunchChecklistButton({
   return (
     <div className="space-y-2">
       <button
-        className={`press-tactile focus-ring group relative flex min-h-[60px] w-full items-center justify-center gap-3 overflow-hidden rounded-2xl px-5 text-lg font-extrabold text-white transition disabled:cursor-not-allowed disabled:bg-none disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none ${
+        className={`press-tactile focus-ring group relative flex min-h-[60px] w-full items-center justify-center gap-2.5 overflow-hidden rounded-2xl px-4 py-2 text-center text-base font-extrabold leading-tight text-white min-[400px]:text-lg sm:gap-3 sm:px-5 transition disabled:cursor-not-allowed disabled:bg-none disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none ${
           resuming
             ? "bg-[linear-gradient(135deg,#0891b2_0%,#06b6d4_55%,#ec4899_130%)] shadow-[0_10px_28px_-10px_rgba(8,145,178,0.65)]"
             : "bg-[linear-gradient(135deg,#ec4899_0%,#db2777_45%,#be185d_100%)] shadow-glow-brand"
@@ -177,14 +179,14 @@ function LaunchChecklistButton({
           className="pointer-events-none absolute inset-y-0 -left-1/3 w-1/3 skew-x-[-18deg] bg-white/25 opacity-0 transition duration-700 group-hover:left-full group-hover:opacity-100"
         />
         {starting ? (
-          <LoaderCircle aria-hidden className="h-6 w-6 motion-safe:animate-spin" />
+          <LoaderCircle aria-hidden className="h-6 w-6 shrink-0 motion-safe:animate-spin" />
         ) : resuming ? (
-          <ClipboardCheck aria-hidden className="h-6 w-6" />
+          <ClipboardCheck aria-hidden className="h-6 w-6 shrink-0" />
         ) : (
-          <Play aria-hidden className="h-6 w-6 fill-current" />
+          <Play aria-hidden className="h-6 w-6 shrink-0 fill-current" />
         )}
-        <span>{starting ? "Opening your checklist…" : label}</span>
-        {!starting && launchable ? <ArrowRight aria-hidden className="h-5 w-5" /> : null}
+        <span className="min-w-0 break-words">{starting ? "Opening your checklist…" : label}</span>
+        {!starting && launchable ? <ArrowRight aria-hidden className="h-5 w-5 shrink-0" /> : null}
       </button>
       {!launchable && !queued ? (
         <p className="text-center text-xs font-semibold text-slate-500">{ctaBlockedReason(job)}</p>
@@ -234,17 +236,17 @@ function AccessCard({ detail }: { detail: WorkerJobDetail | null | undefined }) 
           </span>
         </span>
         {revealed ? (
-          <EyeOff aria-hidden className="h-5 w-5 text-amber-700" />
+          <EyeOff aria-hidden className="h-5 w-5 shrink-0 text-amber-700" />
         ) : (
-          <Eye aria-hidden className="h-5 w-5 text-amber-700" />
+          <Eye aria-hidden className="h-5 w-5 shrink-0 text-amber-700" />
         )}
       </button>
       {revealed ? (
         <div className="animate-fade-in border-t border-amber-200 px-4 py-3 text-sm text-amber-950">
           {entryMethod ? (
-            <p className="font-display text-lg font-extrabold tracking-wide">{entryMethod}</p>
+            <p className="break-words font-display text-lg font-extrabold tracking-wide">{entryMethod}</p>
           ) : null}
-          {access ? <p className="mt-1 whitespace-pre-line font-medium">{access}</p> : null}
+          {access ? <p className="mt-1 whitespace-pre-line break-words font-medium">{access}</p> : null}
         </div>
       ) : null}
     </div>
@@ -283,7 +285,7 @@ function FocusHeroCard({
 
   return (
     <article
-      className={`animate-scale-in relative overflow-hidden rounded-[28px] bg-white p-4 shadow-lift ring-1 sm:p-5 ${
+      className={`animate-scale-in relative min-w-0 overflow-hidden rounded-[28px] bg-white p-3.5 shadow-lift ring-1 sm:p-5 ${
         job.status === "BLOCKED" ? "ring-rose-300" : live ? "ring-cyan-300" : "ring-brand-200"
       }`}
     >
@@ -299,21 +301,23 @@ function FocusHeroCard({
         <StatusPill status={job.status} />
         <span className="pill-badge accent">{formatWorkerJobType(job)}</span>
         <B2BCountdownBadge job={job} now={now} />
-        {stepper ? <span className="ml-auto">{stepper}</span> : null}
+        {stepper ? <span className="ml-auto shrink-0">{stepper}</span> : null}
       </div>
 
       <div className="relative mt-3">
-        <h2 className="font-display text-[1.65rem] font-extrabold leading-tight text-slate-900 sm:text-3xl">
+        <h2 className="break-words font-display text-[1.5rem] font-extrabold leading-tight text-slate-900 min-[400px]:text-[1.65rem] sm:text-3xl">
           {job.propertyName}
         </h2>
-        <p className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-slate-600">
-          <Clock3 aria-hidden className="h-4 w-4 text-brand-500" />
-          {formatWorkerDayLabel(job.scheduledStart)} · {formatWorkerTimeRange(job)}
+        <p className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm font-semibold text-slate-600">
+          <Clock3 aria-hidden className="h-4 w-4 shrink-0 text-brand-500" />
+          <span>
+            {formatWorkerDayLabel(job.scheduledStart)} · {formatWorkerTimeRange(job)}
+          </span>
           {rooms ? <span className="text-slate-400">· {rooms}</span> : null}
         </p>
         <p className="mt-0.5 flex items-start gap-1.5 text-sm text-slate-500">
           <MapPin aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
-          <span className="min-w-0">{job.propertyAddress}</span>
+          <span className="min-w-0 break-words">{job.propertyAddress}</span>
         </p>
         {(job.assigneeNames?.length ?? 0) > 1 ? (
           <p className="mt-1 text-xs font-bold text-brand-700">Crew: {formatCrewLabel(job)}</p>
@@ -354,7 +358,7 @@ function FocusHeroCard({
               Job notes
             </p>
             {notes.map((note, idx) => (
-              <p key={idx} className="mt-1 whitespace-pre-line text-sm font-medium text-slate-700">
+              <p key={idx} className="mt-1 whitespace-pre-line break-words text-sm font-medium text-slate-700">
                 {note}
               </p>
             ))}
@@ -375,11 +379,13 @@ function FocusHeroCard({
             type="button"
           >
             {ctrl.updatingStatus === "IN_PROGRESS" ? (
-              <LoaderCircle aria-hidden className="h-4 w-4 motion-safe:animate-spin" />
+              <LoaderCircle aria-hidden className="h-4 w-4 shrink-0 motion-safe:animate-spin" />
+            ) : job.status === "IN_PROGRESS" ? (
+              <Check aria-hidden className="h-4 w-4 shrink-0" strokeWidth={3} />
             ) : (
-              <Home aria-hidden className="h-4 w-4" />
+              <Home aria-hidden className="h-4 w-4 shrink-0" />
             )}
-            {job.status === "IN_PROGRESS" ? "On site ✓" : "I'm on site"}
+            {job.status === "IN_PROGRESS" ? "On site" : "I'm on site"}
           </button>
           <button
             className={`press-tactile focus-ring flex min-h-[48px] items-center justify-center gap-2 rounded-2xl px-3 text-sm font-extrabold transition ${
@@ -394,7 +400,7 @@ function FocusHeroCard({
             {ctrl.updatingStatus === "BLOCKED" ? (
               <LoaderCircle aria-hidden className="h-4 w-4 motion-safe:animate-spin" />
             ) : (
-              <OctagonAlert aria-hidden className="h-4 w-4" />
+              <OctagonAlert aria-hidden className="h-4 w-4 shrink-0" />
             )}
             {job.status === "BLOCKED" ? "Blocked" : "I'm blocked"}
           </button>
@@ -425,7 +431,7 @@ function OnDeckCard({
 }) {
   return (
     <div
-      className={`flex items-center gap-3 rounded-2xl bg-white p-2.5 pl-3 ring-1 transition ${
+      className={`flex min-w-0 items-center gap-2.5 rounded-2xl bg-white p-2.5 pl-3 ring-1 transition sm:gap-3 ${
         active ? "ring-2 ring-brand-400 shadow-glow-brand" : "ring-slate-200 shadow-soft"
       } ${job.status === "COMPLETED" ? "opacity-70" : ""}`}
     >
@@ -471,18 +477,18 @@ function ActiveResumeStrip({ ctrl }: { ctrl: WorkerController }) {
   return (
     <section aria-label="Checklists in progress" className="space-y-2">
       <div className="flex items-center justify-between px-1">
-        <h3 className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-cyan-700">
+        <h3 className="min-w-0 text-[11px] font-extrabold uppercase tracking-[0.18em] text-cyan-700">
           Pick up where you left off
         </h3>
-        <Link className="inline-flex items-center gap-1 text-xs font-bold text-brand-700 hover:underline" to="/checklists/active">
+        <Link className="inline-flex min-h-[44px] shrink-0 items-center gap-1 text-xs font-bold text-brand-700 hover:underline" to="/checklists/active">
           All active <ArrowRight className="h-3.5 w-3.5" aria-hidden />
         </Link>
       </div>
-      <div className="scrollbar-none -mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1">
+      <div className="scrollbar-none -mx-1 flex snap-x gap-2 overflow-x-auto overscroll-x-contain px-1 pb-1">
         {active.map((item) => (
           <Link
             key={item._id}
-            className="press-tactile focus-ring flex min-h-[64px] min-w-[220px] snap-start items-center gap-3 rounded-2xl bg-[linear-gradient(135deg,#ecfeff_0%,#ffffff_70%)] p-3 ring-1 ring-cyan-200"
+            className="press-tactile focus-ring flex min-h-[64px] w-[min(17rem,82%)] shrink-0 snap-start items-center gap-3 rounded-2xl bg-[linear-gradient(135deg,#ecfeff_0%,#ffffff_70%)] p-3 ring-1 ring-cyan-200"
             to={`/checklists/${item._id}`}
           >
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-500 text-white">
@@ -494,7 +500,7 @@ function ActiveResumeStrip({ ctrl }: { ctrl: WorkerController }) {
                 Resume {String(item.type).toLowerCase()}
               </span>
             </span>
-            <ArrowRight aria-hidden className="h-4 w-4 text-cyan-700" />
+            <ArrowRight aria-hidden className="h-4 w-4 shrink-0 text-cyan-700" />
           </Link>
         ))}
       </div>
@@ -502,14 +508,41 @@ function ActiveResumeStrip({ ctrl }: { ctrl: WorkerController }) {
   );
 }
 
+const PROPERTY_PREVIEW_COUNT = 5;
+const PROPERTY_FILTER_THRESHOLD = 8;
+
+/**
+ * Production inspectors can carry 40–139 properties. Show a short preview, with
+ * "Show all" plus a quick filter for long lists, so the dashboard stays thumb-sized.
+ */
 function InspectorProperties({ ctrl }: { ctrl: WorkerController }) {
-  if (!ctrl.isInspector) return null;
+  const [expanded, setExpanded] = useState(false);
+  const [query, setQuery] = useState("");
   const list = ctrl.assignedProperties;
+  const normalizedQuery = query.trim().toLowerCase();
+  const filtered = useMemo(() => {
+    if (!list || !normalizedQuery) return list ?? [];
+    return list.filter((item) =>
+      `${item.property?.name ?? ""} ${item.property?.address ?? ""}`.toLowerCase().includes(normalizedQuery)
+    );
+  }, [list, normalizedQuery]);
+
+  if (!ctrl.isInspector) return null;
+
+  const total = list?.length ?? 0;
+  const showFilter = total > PROPERTY_FILTER_THRESHOLD;
+  const filtering = normalizedQuery.length > 0;
+  const visible = expanded || filtering ? filtered : filtered.slice(0, PROPERTY_PREVIEW_COUNT);
+  const canToggle = !filtering && total > PROPERTY_PREVIEW_COUNT;
+
   return (
-    <section className="rounded-3xl bg-white p-4 shadow-soft ring-1 ring-slate-200">
-      <h3 className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-slate-500">
-        Your inspection properties
-      </h3>
+    <section aria-labelledby="e1-inspector-properties" className="min-w-0 rounded-3xl bg-white p-3.5 shadow-soft ring-1 ring-slate-200 sm:p-4">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="min-w-0 text-[11px] font-extrabold uppercase tracking-[0.18em] text-slate-500" id="e1-inspector-properties">
+          Your inspection properties
+        </h3>
+        {total > 0 ? <span className="pill-badge neutral shrink-0 tabular-nums">{total}</span> : null}
+      </div>
       {list === undefined ? (
         <div className="mt-3 space-y-2">
           <div className="skeleton h-12 rounded-xl" />
@@ -518,37 +551,72 @@ function InspectorProperties({ ctrl }: { ctrl: WorkerController }) {
       ) : list.length === 0 ? (
         <p className="mt-2 text-sm text-slate-500">No properties assigned to you yet.</p>
       ) : (
-        <ul className="mt-2 divide-y divide-slate-100">
-          {list.map((item) => {
-            const href = buildDirectionsHref(item.property?.address);
-            return (
-              <li key={item._id} className="flex min-h-[52px] items-center gap-3 py-2">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-50 text-accent-600">
-                  <Home aria-hidden className="h-4 w-4" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-bold text-slate-900">
-                    {item.property?.name ?? "Property"}
-                  </span>
-                  {item.property?.address ? (
-                    <span className="block truncate text-xs text-slate-500">{item.property.address}</span>
-                  ) : null}
-                </span>
-                {href ? (
-                  <a
-                    aria-label={`Directions to ${item.property?.name ?? "property"}`}
-                    className="press-tactile focus-ring flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-700"
-                    href={href}
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    <Navigation aria-hidden className="h-4 w-4" />
-                  </a>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+        <>
+          {showFilter ? (
+            <div className="relative mt-3">
+              <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                aria-label="Filter your properties"
+                className="input pl-9"
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={`Filter ${total} properties`}
+                type="search"
+                value={query}
+              />
+            </div>
+          ) : null}
+          {visible.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-500" role="status">No properties match "{query.trim()}".</p>
+          ) : (
+            <ul className="mt-2 divide-y divide-slate-100">
+              {visible.map((item) => {
+                const href = buildDirectionsHref(item.property?.address);
+                return (
+                  <li key={item._id} className="flex min-h-[52px] min-w-0 items-center gap-3 py-2">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-50 text-accent-600">
+                      <Home aria-hidden className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-bold text-slate-900">
+                        {item.property?.name ?? "Property"}
+                      </span>
+                      {item.property?.address ? (
+                        <span className="block truncate text-xs text-slate-500">{item.property.address}</span>
+                      ) : null}
+                    </span>
+                    {href ? (
+                      <a
+                        aria-label={`Directions to ${item.property?.name ?? "property"}`}
+                        className="press-tactile focus-ring flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700"
+                        href={href}
+                        rel="noreferrer"
+                        target="_blank"
+                      >
+                        <Navigation aria-hidden className="h-4 w-4" />
+                      </a>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {filtering && visible.length > 0 ? (
+            <p className="mt-1 text-xs font-semibold text-slate-500" role="status">
+              {visible.length} of {total} properties
+            </p>
+          ) : null}
+          {canToggle ? (
+            <button
+              aria-expanded={expanded}
+              className="press-tactile focus-ring mt-2 flex min-h-[48px] w-full items-center justify-center gap-1.5 rounded-2xl bg-slate-50 px-4 text-sm font-extrabold text-brand-800 ring-1 ring-slate-200 hover:bg-brand-50"
+              onClick={() => setExpanded((value) => !value)}
+              type="button"
+            >
+              {expanded ? "Show fewer" : `Show all ${total} properties`}
+              <ChevronRight aria-hidden className={`h-4 w-4 shrink-0 transition-transform ${expanded ? "-rotate-90" : "rotate-90"}`} />
+            </button>
+          ) : null}
+        </>
       )}
     </section>
   );
@@ -594,7 +662,7 @@ export function Edition1WorkerDashboard() {
   );
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5 pb-4">
+    <div className="mx-auto min-w-0 max-w-2xl space-y-4 pb-4 sm:space-y-5">
       {/* Greeting header */}
       <header className="flex items-center gap-3">
         <DazzleButterfly
@@ -608,7 +676,7 @@ export function Edition1WorkerDashboard() {
           <p className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-brand-700">
             {new Date().toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}
           </p>
-          <h1 className="truncate font-display text-2xl font-extrabold text-slate-900">
+          <h1 className="break-words font-display text-xl font-extrabold leading-tight text-slate-900 sm:text-2xl">
             {greeting}
             {firstName ? `, ${firstName}` : ""}!
           </h1>
@@ -781,19 +849,19 @@ export function Edition1WorkerSchedule() {
     ) : null;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4 pb-4">
+    <div className="mx-auto min-w-0 max-w-2xl space-y-4 pb-4">
       <header className="flex items-center gap-3">
         <DazzleButterfly celebrateKey={ctrl.celebration?.seq} interactive mood="guiding" size="sm" />
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-brand-700">My schedule</p>
-          <h1 className="font-display text-2xl font-extrabold text-slate-900">Your week, one card at a time</h1>
+          <h1 className="font-display text-xl font-extrabold leading-tight text-slate-900 sm:text-2xl">Your week, one card at a time</h1>
         </div>
       </header>
 
       {/* 7-day thumb pill bar */}
       <div
         aria-label="Choose a day"
-        className="scrollbar-none -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1"
+        className="scrollbar-none -mx-1 flex snap-x gap-1.5 overflow-x-auto overscroll-x-contain px-1 pb-1"
         role="group"
       >
         {ctrl.weekDays.map((day, index) => {
@@ -804,7 +872,7 @@ export function Edition1WorkerSchedule() {
             <button
               key={day.toISOString()}
               aria-pressed={selected}
-              className={`press-tactile focus-ring flex min-h-[68px] min-w-[56px] flex-1 flex-col items-center justify-center rounded-2xl px-2 transition ${
+              className={`press-tactile focus-ring flex min-h-[68px] min-w-[52px] flex-1 snap-start flex-col items-center justify-center rounded-2xl px-1.5 transition sm:px-2 ${
                 selected
                   ? "bg-[linear-gradient(160deg,#ec4899_0%,#be185d_100%)] text-white shadow-glow-brand"
                   : "bg-white text-slate-700 shadow-soft ring-1 ring-slate-200"
@@ -933,10 +1001,10 @@ export function Edition1ActiveChecklists() {
   const list = ctrl.activeInspections;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4 pb-4">
+    <div className="mx-auto min-w-0 max-w-2xl space-y-4 pb-4">
       <header className="flex items-center gap-3">
         <DazzleButterfly interactive mood="guiding" size="sm" />
-        <div>
+        <div className="min-w-0">
           <p className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-cyan-700">In progress</p>
           <h1 className="font-display text-2xl font-extrabold text-slate-900">Active checklists</h1>
         </div>
@@ -971,7 +1039,7 @@ export function Edition1ActiveChecklists() {
                   completed ? "ring-emerald-200" : "ring-cyan-200"
                 } ${index === 1 ? "animate-delay-1" : index === 2 ? "animate-delay-2" : index >= 3 ? "animate-delay-3" : ""}`}
               >
-                <div className="flex items-start gap-3 p-4">
+                <div className="flex items-start gap-3 p-3.5 sm:p-4">
                   <span
                     className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white ${
                       completed ? "bg-emerald-500" : "bg-[linear-gradient(135deg,#06b6d4,#0891b2)]"
@@ -993,7 +1061,7 @@ export function Edition1ActiveChecklists() {
                   </div>
                 </div>
                 <Link
-                  className={`press-tactile focus-ring flex min-h-[56px] items-center justify-center gap-2 text-base font-extrabold text-white ${
+                  className={`press-tactile focus-ring flex min-h-[56px] items-center justify-center gap-2 px-4 text-center text-base font-extrabold text-white ${
                     completed
                       ? "bg-emerald-600"
                       : "bg-[linear-gradient(135deg,#ec4899_0%,#be185d_100%)]"

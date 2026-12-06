@@ -2,13 +2,16 @@
   Cache-Control: no-cache
 
 /manifest.webmanifest
-  Cache-Control: no-cache
+  Cache-Control: public, max-age=0, must-revalidate
 
 /sw.js
-  Cache-Control: no-cache
+  Cache-Control: public, max-age=0, must-revalidate
+
+/registerSW.js
+  Cache-Control: public, max-age=0, must-revalidate
 
 /workbox-*.js
-  Cache-Control: no-cache
+  Cache-Control: public, max-age=0, must-revalidate
 
 /assets/*
-  Cache-Control: public, max-age=31556952, immutable
+  Cache-Control: public, max-age=31536000, immutable

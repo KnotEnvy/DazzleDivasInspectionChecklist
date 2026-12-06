@@ -25,8 +25,12 @@ test('V3 index resolves only the synthetic entry and same-origin assets, not the
   const html = await entry.text();
   assert.doesNotMatch(html, /main\.tsx|convex\.cloud|serviceWorker|https?:/i);
   const assets = Array.from(html.matchAll(/(?:src|href)="([^"]+)"/g), match => match[1]);
-  assert.deepEqual(assets.sort(), ['/icon-192.svg', '/stage/ui.css', '/stage/ui.mjs']);
-  for (const path of assets) assert.equal((await read(path)).status, 200, path);
+  assert.deepEqual(assets.sort(), ['/apple-touch-icon.png', '/favicon-32x32.png', '/icon-192.svg', '/stage/ui.css', '/stage/ui.mjs']);
+  for (const path of assets) {
+    const response = await read(path);
+    assert.equal(response.status, 200, path);
+    if (path.endsWith('.png')) assert.equal(response.headers.get('content-type'), 'image/png', path);
+  }
   for (const path of ['/src/main.tsx', '/sw.js', '/.env.local', '/api/jobs/dispatch']) assert.equal((await read(path)).status, 404);
 });
 

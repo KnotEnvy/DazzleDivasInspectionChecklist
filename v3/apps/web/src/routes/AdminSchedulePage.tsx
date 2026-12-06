@@ -12,8 +12,10 @@ import {
   CalendarDays,
   CalendarRange,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   CircleCheck,
   ClipboardCheck,
   ClipboardList,
@@ -30,6 +32,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   StickyNote,
   Timer,
@@ -237,6 +240,11 @@ function sameLocalDate(timestamp: number, date: Date) {
 }
 
 /** Parses a `?on=YYYY-MM-DD` deep-link day as a local calendar day; null when absent or malformed. */
+/** Stable DOM anchor for a day section so the mobile 7-day jump bar can scroll to it. */
+function dayAnchorId(day: Date) {
+  return `dispatch-day-${day.getFullYear()}-${day.getMonth() + 1}-${day.getDate()}`;
+}
+
 function parseDeepLinkDay(value: string | null) {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return null;
@@ -499,6 +507,9 @@ export function AdminSchedulePage() {
   const [victoriaQueueOnly, setVictoriaQueueOnly] = useState(false);
   const [b2bOnly, setB2bOnly] = useState(false);
   const [showCancelled, setShowCancelled] = useState(false);
+  // Phones (< md): the 4 filter selects + cancelled archive live in a collapsible drawer
+  // so the dispatch runway stays above the fold.
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [assigneeId, setAssigneeId] = useState<Id<"users"> | "">("");
   const [additionalAssigneeIds, setAdditionalAssigneeIds] = useState<Id<"users">[]>([]);
   const [scheduledStartInput, setScheduledStartInput] = useState("");
@@ -1272,6 +1283,14 @@ export function AdminSchedulePage() {
     victoriaQueueOnly,
     b2bOnly,
   ].filter(Boolean).length;
+  // Badge for the mobile "Filters" drawer toggle: only the controls tucked inside it.
+  const drawerFilterCount = [
+    assigneeFilter !== "ALL",
+    propertyFilter !== "ALL",
+    statusFilter !== "ALL",
+    jobTypeFilter !== "ALL",
+    showCancelled,
+  ].filter(Boolean).length;
   const boardTitle =
     viewMode === "month"
       ? "Month Board"
@@ -1328,7 +1347,8 @@ export function AdminSchedulePage() {
       return (
         <div
           key={day.toISOString()}
-          className="flex min-h-[44px] items-center justify-between rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 px-4 py-2"
+          className="flex min-h-[44px] min-w-0 scroll-mt-4 items-center justify-between rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 px-3 py-2 sm:px-4"
+          id={dayAnchorId(day)}
         >
           <DayLabel day={day} muted />
           <p className="text-xs font-semibold text-slate-400">No jobs</p>
@@ -1339,16 +1359,17 @@ export function AdminSchedulePage() {
     return (
       <div
         key={day.toISOString()}
-        className={`overflow-hidden rounded-2xl border ${
+        className={`min-w-0 scroll-mt-4 overflow-hidden rounded-2xl border ${
           isToday
             ? "border-brand-300 bg-brand-50/30 shadow-[0_8px_24px_-16px_rgba(190,24,93,0.45)]"
             : options.muted
               ? "border-slate-200 bg-slate-50/60"
               : "border-slate-200 bg-white"
         }`}
+        id={dayAnchorId(day)}
       >
         <div
-          className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 ${
+          className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-4 ${
             isToday ? "bg-brand-100/60" : "bg-slate-50"
           }`}
         >
@@ -1366,7 +1387,7 @@ export function AdminSchedulePage() {
             {openCount > 0 && <span className="pill-badge warn">{openCount} need crew</span>}
           </div>
         </div>
-        <div className="space-y-2 p-2.5">
+        <div className="min-w-0 space-y-2 p-2 sm:p-2.5">
           {dayJobs.length === 0 ? (
             <p className="py-3 text-center text-xs font-medium text-slate-400">
               Nothing scheduled today
@@ -1384,8 +1405,8 @@ export function AdminSchedulePage() {
           )}
         </div>
         {crewNames.length > 0 && (
-          <div className="flex items-center gap-2 border-t border-slate-100 px-4 py-2">
-            <Users aria-hidden className="h-3.5 w-3.5 text-slate-400" />
+          <div className="flex min-w-0 items-center gap-2 overflow-hidden border-t border-slate-100 px-3 py-2 sm:px-4">
+            <Users aria-hidden className="h-3.5 w-3.5 shrink-0 text-slate-400" />
             <CrewAvatars max={8} names={crewNames} />
           </div>
         )}
@@ -1570,6 +1591,55 @@ export function AdminSchedulePage() {
     );
   }
 
+  /** Phones/tablets: compact 7-day jump bar above the stacked week sections. */
+  function renderWeekDateJumpBar() {
+    return (
+      <nav
+        aria-label="Jump to day"
+        className="-mx-1 grid grid-cols-7 gap-1 px-1 lg:hidden"
+      >
+        {visibleDays.map((day, index) => {
+          const isToday = sameLocalDate(Date.now(), day);
+          const count = (jobsByDay[index] ?? []).length;
+          return (
+            <button
+              key={day.toISOString()}
+              aria-label={`Jump to ${day.toLocaleDateString(undefined, {
+                weekday: "long",
+                month: "short",
+                day: "numeric",
+              })}, ${count} job${count === 1 ? "" : "s"}`}
+              className={`flex min-h-[48px] min-w-0 flex-col items-center justify-center rounded-xl border px-0.5 py-1 transition ${
+                isToday
+                  ? "border-brand-400 bg-brand-50 text-brand-800"
+                  : count > 0
+                    ? "border-slate-200 bg-white text-slate-800 hover:border-brand-300"
+                    : "border-slate-100 bg-slate-50/70 text-slate-400"
+              }`}
+              onClick={() => {
+                const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+                document
+                  .getElementById(dayAnchorId(day))
+                  ?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+              }}
+              type="button"
+            >
+              <span className="text-[9px] font-extrabold uppercase tracking-wider">
+                {day.toLocaleDateString(undefined, { weekday: "narrow" })}
+              </span>
+              <span className="text-sm font-extrabold leading-tight tabular-nums">{day.getDate()}</span>
+              <span
+                className={`mt-0.5 h-1.5 w-1.5 rounded-full ${
+                  count > 0 ? (isToday ? "bg-brand-500" : "bg-slate-400") : "bg-transparent"
+                }`}
+              />
+            </button>
+          );
+        })}
+      </nav>
+    );
+  }
+
   function renderBoard() {
     if (jobsLoading) {
       return (
@@ -1605,7 +1675,8 @@ export function AdminSchedulePage() {
     }
     if (viewMode === "week") {
       const stack = (
-        <div className="space-y-2.5">
+        <div className="min-w-0 space-y-2.5">
+          {renderWeekDateJumpBar()}
           {visibleDays.map((day, index) => renderDayStackCard(day, jobsByDay[index] ?? []))}
         </div>
       );
@@ -1613,8 +1684,8 @@ export function AdminSchedulePage() {
         stack
       ) : (
         <>
-          <div className="md:hidden">{stack}</div>
-          <div className="hidden md:block">{renderWeekRunway()}</div>
+          <div className="lg:hidden">{stack}</div>
+          <div className="hidden lg:block">{renderWeekRunway()}</div>
         </>
       );
     }
@@ -1639,7 +1710,7 @@ export function AdminSchedulePage() {
         description="Move to another day or switch to Week to see the full runway."
       />
     ) : (
-      <div className={isFocusDeck ? "space-y-2" : "grid gap-2 lg:grid-cols-2"}>
+      <div className={isFocusDeck ? "space-y-2" : "grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-2"}>
         {dayJobs.map((job) => (
           <JobTile
             key={job._id}
@@ -1711,7 +1782,7 @@ export function AdminSchedulePage() {
           <div className="flex gap-2">
             <select
               aria-label={`Assign crew for ${job.propertyName}`}
-              className="input min-w-0 flex-1"
+              className="input min-w-0 max-w-full flex-1 truncate"
               onChange={(event) =>
                 setQuickAssigneeByJobId((current) => ({
                   ...current,
@@ -1793,13 +1864,13 @@ export function AdminSchedulePage() {
           </button>
         </div>
 
-        <div className={`mt-4 grid gap-4 ${isFocusDeck ? "" : "lg:grid-cols-2"}`}>
+        <div className={`mt-4 grid min-w-0 grid-cols-1 gap-4 ${isFocusDeck ? "" : "lg:grid-cols-2"}`}>
           <FormGroup icon={MapPin} title="Where & what">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="text-sm font-semibold text-slate-700">
                 Property
                 <select
-                  className="input mt-1"
+                  className="input mt-1 w-full min-w-0 max-w-full truncate"
                   value={createForm.propertyId}
                   onChange={(event) =>
                     updateCreateForm((current) => ({
@@ -1819,7 +1890,7 @@ export function AdminSchedulePage() {
               <label className="text-sm font-semibold text-slate-700">
                 Job type
                 <select
-                  className="input mt-1"
+                  className="input mt-1 w-full min-w-0 max-w-full truncate"
                   value={createForm.jobType}
                   onChange={(event) =>
                     updateCreateForm((current) => {
@@ -1850,7 +1921,7 @@ export function AdminSchedulePage() {
           </FormGroup>
 
           <FormGroup icon={CalendarClock} title="When">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="text-sm font-semibold text-slate-700">
                 Start
                 <input
@@ -1886,7 +1957,7 @@ export function AdminSchedulePage() {
                 No eligible {requiredRoleForJobType(createForm.jobType) === "INSPECTOR" ? "inspectors" : "cleaners"} are active.
               </p>
             ) : (
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
                 {eligibleCreateAssignees.map((user) => {
                   const checked = createForm.assigneeIds.includes(user._id);
                   return (
@@ -1927,11 +1998,11 @@ export function AdminSchedulePage() {
                   }
                 />
               )}
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-3">
                 <label className="text-sm font-semibold text-slate-700">
                   Priority
                   <select
-                    className="input mt-1"
+                    className="input mt-1 w-full min-w-0 max-w-full truncate"
                     value={createForm.priority}
                     onChange={(event) =>
                       updateCreateForm((current) => ({
@@ -1949,7 +2020,7 @@ export function AdminSchedulePage() {
                 <label className="text-sm font-semibold text-slate-700">
                   Intake source
                   <select
-                    className="input mt-1"
+                    className="input mt-1 w-full min-w-0 max-w-full truncate"
                     value={createForm.intakeSource}
                     onChange={(event) =>
                       updateCreateForm((current) => ({
@@ -2047,7 +2118,7 @@ export function AdminSchedulePage() {
               <Clock3 aria-hidden className="h-4 w-4 shrink-0 text-slate-400" />
               {formatJobWindow(job)}
             </p>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block text-sm font-semibold text-slate-700">
                 Start
                 <input
@@ -2091,7 +2162,7 @@ export function AdminSchedulePage() {
             <label className="block text-sm font-semibold text-slate-700">
               Lead (primary assignee)
               <select
-                className="input mt-1"
+                className="input mt-1 w-full min-w-0 max-w-full truncate"
                 disabled={controlsLocked}
                 value={assigneeId}
                 onChange={(event) => {
@@ -2115,7 +2186,7 @@ export function AdminSchedulePage() {
               <p className="text-xs text-slate-500">
                 Teammates join the job; the lead stays in charge of the checklist.
               </p>
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
                 {eligibleAssignees
                   .filter((user) => user._id !== assigneeId)
                   .map((user) => {
@@ -2177,7 +2248,7 @@ export function AdminSchedulePage() {
                 </span>
               </p>
             )}
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
               <InfoTile label="Priority" value={<PriorityPill priority={job.priority ?? "MEDIUM"} />} />
               <InfoTile
                 label="Intake"
@@ -2228,7 +2299,7 @@ export function AdminSchedulePage() {
             <label className="block text-sm font-semibold text-slate-700">
               Status
               <select
-                className="input mt-1"
+                className="input mt-1 w-full min-w-0 max-w-full truncate"
                 disabled={controlsLocked || job.status === "COMPLETED"}
                 value={statusInput}
                 onChange={(event) => {
@@ -2409,7 +2480,7 @@ export function AdminSchedulePage() {
 
   function renderInspectorFooter(job: DispatchDetail) {
     return (
-      <div className="space-y-2 border-t border-slate-100 bg-white/95 pt-3 backdrop-blur xl:sticky xl:bottom-0 xl:-mx-4 xl:-mb-4 xl:px-4 xl:pb-4">
+      <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] z-30 -mx-4 min-w-0 space-y-2 rounded-b-3xl border-t border-slate-100 bg-white/95 px-4 pt-3 pb-3 shadow-[0_-12px_24px_-22px_rgba(15,23,42,0.55)] backdrop-blur md:bottom-3 xl:bottom-0 xl:-mb-4 xl:pb-4">
         {confirmAction === "cancelStatus" ? (
           <div className="animate-slide-up space-y-2">
             <p className="flex items-center gap-1.5 text-sm font-semibold text-rose-800">
@@ -2448,10 +2519,10 @@ export function AdminSchedulePage() {
                 Unsaved dispatch changes
               </p>
             )}
-            <div className="flex gap-2">
+            <div className="flex min-w-0 gap-2">
               {job.status !== "CANCELLED" && job.status !== "COMPLETED" && !controlsLocked && (
                 <button
-                  className="field-button ghost inline-flex min-h-[48px] items-center justify-center gap-1.5 px-4 text-rose-700"
+                  className="field-button ghost inline-flex min-h-[48px] shrink-0 items-center justify-center gap-1.5 px-3 text-rose-700 sm:px-4"
                   disabled={savingAction === "status"}
                   onClick={() => {
                     setStatusInput("CANCELLED");
@@ -2464,7 +2535,7 @@ export function AdminSchedulePage() {
                 </button>
               )}
               <button
-                className="field-button primary inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 px-4"
+                className="field-button primary inline-flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-2 px-4"
                 disabled={controlsLocked || savingAction === "saveAll" || !hasDispatchChanges}
                 onClick={() => {
                   if (statusInput === "CANCELLED" && statusInput !== job.status) {
@@ -2491,7 +2562,7 @@ export function AdminSchedulePage() {
     const activeStep = INSPECTOR_STEPS[stepIndex]!;
 
     return (
-      <div className="space-y-3">
+      <div className="min-w-0 space-y-3">
         {job.status === "CANCELLED" && (
           <div className="rounded-2xl border border-rose-300 bg-rose-50 p-3 text-rose-900">
             <div className="flex items-start gap-2">
@@ -2527,10 +2598,10 @@ export function AdminSchedulePage() {
         )}
 
         {/* Job identity card */}
-        <div className="rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-50 to-white p-3.5">
-          <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-50 to-white p-3 sm:p-3.5">
+          <div className="flex min-w-0 items-start justify-between gap-2">
             <div className="min-w-0">
-              <p className="flex flex-wrap items-center gap-1.5 font-display text-base font-bold text-slate-900">
+              <p className="flex min-w-0 flex-wrap items-center gap-1.5 break-words font-display text-base font-bold text-slate-900">
                 {job.property?.name ?? "Unknown property"}
                 {job.isBackToBack && <B2BBadge />}
                 {victoriaHeld && <VictoriaBadge label="Held by Victoria" />}
@@ -2565,7 +2636,7 @@ export function AdminSchedulePage() {
           <div className="space-y-3">
             <div
               aria-label="Job inspector steps"
-              className="-mx-1 flex snap-x gap-1.5 overflow-x-auto px-1 pb-1"
+              className="grid min-w-0 grid-cols-5 gap-1 sm:-mx-1 sm:flex sm:snap-x sm:gap-1.5 sm:overflow-x-auto sm:px-1 sm:pb-1 scrollbar-none"
               role="tablist"
             >
               {INSPECTOR_STEPS.map((step, index) => {
@@ -2575,8 +2646,9 @@ export function AdminSchedulePage() {
                   <button
                     key={step.key}
                     aria-controls={`inspector-panel-${step.key}`}
+                    aria-label={`Step ${index + 1}: ${step.title}`}
                     aria-selected={active}
-                    className={`inline-flex min-h-[44px] shrink-0 snap-start items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition ${
+                    className={`inline-flex min-h-[48px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10px] font-bold transition sm:min-h-[44px] sm:shrink-0 sm:snap-start sm:flex-row sm:gap-1.5 sm:px-3 sm:text-xs ${
                       active
                         ? "bg-brand-700 text-white shadow-sm"
                         : "border border-slate-200 bg-white text-slate-600 hover:border-brand-300 hover:text-brand-800"
@@ -2593,15 +2665,16 @@ export function AdminSchedulePage() {
                     >
                       {index + 1}
                     </span>
-                    <Icon aria-hidden className="h-3.5 w-3.5" />
-                    {step.title}
+                    <Icon aria-hidden className="hidden h-3.5 w-3.5 sm:inline" />
+                    <span className="max-w-full truncate sm:hidden">{step.title.split(" ")[0]}</span>
+                    <span className="hidden sm:inline">{step.title}</span>
                   </button>
                 );
               })}
             </div>
             <section
               aria-labelledby={`inspector-tab-${activeStep.key}`}
-              className="rounded-2xl border border-slate-200 bg-white p-3.5"
+              className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-3.5"
               id={`inspector-panel-${activeStep.key}`}
               role="tabpanel"
             >
@@ -2619,13 +2692,13 @@ export function AdminSchedulePage() {
                 Back
               </button>
               <button
-                className="field-button secondary inline-flex min-h-[48px] flex-1 items-center justify-center gap-1.5 px-3"
+                className="field-button secondary inline-flex min-h-[48px] min-w-0 flex-1 items-center justify-center gap-1.5 px-3"
                 disabled={stepIndex === INSPECTOR_STEPS.length - 1}
                 onClick={() => setInspectorStep(Math.min(INSPECTOR_STEPS.length - 1, stepIndex + 1))}
                 type="button"
               >
-                {INSPECTOR_STEPS[stepIndex + 1]?.title ?? "Done"}
-                <ChevronRight aria-hidden className="h-4 w-4" />
+                <span className="truncate">{INSPECTOR_STEPS[stepIndex + 1]?.title ?? "Done"}</span>
+                <ChevronRight aria-hidden className="h-4 w-4 shrink-0" />
               </button>
             </div>
           </div>
@@ -2635,7 +2708,7 @@ export function AdminSchedulePage() {
               <section
                 key={step.key}
                 aria-label={step.title}
-                className="rounded-2xl border border-slate-200 bg-white p-3.5"
+                className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 sm:p-3.5"
               >
                 <InspectorHeading icon={step.icon} title={step.title} />
                 {renderInspectorSection(step.key, job)}
@@ -2712,8 +2785,8 @@ export function AdminSchedulePage() {
   ];
 
   const commandHeader = (
-    <section className="relative overflow-hidden rounded-3xl border border-brand-200/70 bg-[linear-gradient(135deg,rgba(253,242,248,0.95)_0%,rgba(255,255,255,0.98)_48%,rgba(236,254,255,0.9)_100%)] p-4 shadow-[0_18px_44px_-30px_rgba(190,24,93,0.55)] sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+    <section className="relative min-w-0 overflow-hidden rounded-3xl border border-brand-200/70 bg-[linear-gradient(135deg,rgba(253,242,248,0.95)_0%,rgba(255,255,255,0.98)_48%,rgba(236,254,255,0.9)_100%)] p-3.5 shadow-[0_18px_44px_-30px_rgba(190,24,93,0.55)] sm:p-5">
+      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3 sm:gap-4">
         <div className="flex min-w-0 items-center gap-3">
           <DazzleButterfly
             celebrateKey={summary.total}
@@ -2726,7 +2799,7 @@ export function AdminSchedulePage() {
             <p className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-brand-700">
               Dispatch · {isFocusDeck ? "Guided List" : "Dispatch Cockpit"}
             </p>
-            <h1 className="font-display text-2xl font-extrabold tracking-tight text-slate-900 sm:text-[1.7rem]">
+            <h1 className="font-display text-xl font-extrabold tracking-tight text-slate-900 sm:text-[1.7rem]">
               {windowLabel}
             </h1>
             <p className="mt-0.5 text-sm font-medium text-slate-600">
@@ -2738,18 +2811,21 @@ export function AdminSchedulePage() {
             </p>
           </div>
         </div>
-        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+        <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <Link
-            className="field-button secondary inline-flex flex-1 items-center justify-center gap-2 px-4 sm:flex-none"
+            className="field-button secondary inline-flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 sm:flex-none sm:px-4"
             to="/admin/inbox"
           >
-            <Inbox aria-hidden className="h-4 w-4" />
-            Work Order Inbox
+            <Inbox aria-hidden className="h-4 w-4 shrink-0" />
+            <span className="truncate">
+              <span className="sm:hidden">Inbox</span>
+              <span className="hidden sm:inline">Work Order Inbox</span>
+            </span>
           </Link>
           <button
             aria-controls="schedule-job-panel"
             aria-expanded={showCreateForm}
-            className="field-button primary inline-flex flex-1 items-center justify-center gap-2 px-4 sm:flex-none"
+            className="field-button primary inline-flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 sm:flex-none sm:px-4"
             onClick={openCreatePanel}
             type="button"
           >
@@ -2760,7 +2836,7 @@ export function AdminSchedulePage() {
       </div>
 
       {/* KPI chips */}
-      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="-mx-1 mt-3 flex min-w-0 snap-x gap-2 overflow-x-auto px-1 pb-1 scrollbar-none sm:mx-0 sm:mt-4 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-5">
         {kpis.map((kpi) => (
           <KpiChip
             key={kpi.key}
@@ -2776,8 +2852,8 @@ export function AdminSchedulePage() {
       </div>
 
       {/* Window nav + view mode */}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-brand-100/80 pt-3">
-        <div className="inline-flex items-center rounded-2xl border border-slate-200 bg-white p-1 shadow-2xs">
+      <div className="mt-3 flex min-w-0 flex-col gap-2 border-t border-brand-100/80 pt-3 sm:mt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center rounded-2xl border border-slate-200 bg-white p-1 shadow-2xs sm:inline-flex sm:w-auto">
           <button
             aria-label="Previous window"
             className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-600 transition hover:bg-brand-50 hover:text-brand-700"
@@ -2804,7 +2880,7 @@ export function AdminSchedulePage() {
         </div>
         <div
           aria-label="Calendar view"
-          className="inline-flex rounded-2xl border border-slate-200 bg-slate-100/80 p-1"
+          className="grid w-full min-w-0 grid-cols-4 gap-0.5 rounded-2xl border border-slate-200 bg-slate-100/80 p-1 sm:inline-flex sm:w-auto sm:gap-0"
           role="radiogroup"
         >
           {VIEW_MODES.map((mode) => {
@@ -2814,7 +2890,7 @@ export function AdminSchedulePage() {
               <button
                 key={mode.id}
                 aria-checked={active}
-                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-sm font-bold transition sm:px-4 ${
+                className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 rounded-xl px-2 text-xs font-bold whitespace-nowrap transition sm:gap-1.5 sm:px-4 sm:text-sm ${
                   active
                     ? "bg-white text-brand-800 shadow-sm ring-1 ring-brand-200"
                     : "text-slate-600 hover:text-brand-700"
@@ -2823,7 +2899,7 @@ export function AdminSchedulePage() {
                 role="radio"
                 type="button"
               >
-                <Icon aria-hidden className="h-4 w-4" />
+                <Icon aria-hidden className="hidden h-4 w-4 shrink-0 min-[380px]:inline" />
                 {mode.label}
               </button>
             );
@@ -2831,13 +2907,71 @@ export function AdminSchedulePage() {
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-        <label className="text-xs font-bold uppercase tracking-wide text-slate-500">
+      {/* Filters: collapsible drawer on phones, always inline from md up */}
+      <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2 md:hidden">
+        <button
+          aria-controls="dispatch-filter-drawer"
+          aria-expanded={showMobileFilters}
+          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold transition ${
+            showMobileFilters || drawerFilterCount > 0
+              ? "border-brand-300 bg-brand-50 text-brand-800"
+              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+          }`}
+          onClick={() => setShowMobileFilters((current) => !current)}
+          type="button"
+        >
+          <SlidersHorizontal aria-hidden className="h-3.5 w-3.5" />
+          Filters
+          {drawerFilterCount > 0 && (
+            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-600 px-1.5 text-[10px] font-extrabold tabular-nums text-white">
+              {drawerFilterCount}
+            </span>
+          )}
+          {showMobileFilters ? (
+            <ChevronUp aria-hidden className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronDown aria-hidden className="h-3.5 w-3.5" />
+          )}
+        </button>
+        <button
+          aria-pressed={victoriaQueueOnly}
+          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-bold transition ${
+            victoriaQueueOnly
+              ? "border-amber-400 bg-gradient-to-r from-amber-100 to-brand-100 text-amber-950 ring-2 ring-amber-300/60"
+              : "border-amber-200 bg-amber-50/80 text-amber-900 hover:bg-amber-100"
+          }`}
+          onClick={toggleVictoriaQueue}
+          type="button"
+        >
+          <Sparkles aria-hidden className="h-3.5 w-3.5 text-amber-600" />
+          Victoria ({victoriaQueueCount})
+        </button>
+        <button
+          aria-pressed={b2bOnly}
+          className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-3 text-xs font-bold transition ${
+            b2bOnly
+              ? "border-rose-400 bg-rose-50 text-rose-800 ring-2 ring-rose-200"
+              : "border-rose-200 bg-white text-rose-700 hover:bg-rose-50"
+          }`}
+          onClick={() => setB2bOnly((current) => !current)}
+          type="button"
+        >
+          <Flame aria-hidden className="h-3.5 w-3.5" />
+          B2B
+        </button>
+      </div>
+      <div
+        className={`mt-3 min-w-0 rounded-2xl border border-slate-200 bg-white/80 p-2.5 md:block md:rounded-none md:border-0 md:bg-transparent md:p-0 ${
+          showMobileFilters ? "block" : "hidden"
+        }`}
+        id="dispatch-filter-drawer"
+      >
+      <div className="grid min-w-0 grid-cols-1 gap-2 min-[400px]:grid-cols-2 xl:grid-cols-4">
+        <label className="min-w-0 text-xs font-bold uppercase tracking-wide text-slate-500">
           <span className="sr-only sm:not-sr-only">Staff</span>
           <select
             aria-label="Filter by staff"
-            className="input mt-1 text-sm normal-case tracking-normal text-slate-800"
+            className="input mt-1 w-full min-w-0 max-w-full truncate text-sm normal-case tracking-normal text-slate-800"
             value={assigneeFilter}
             onChange={(event) => {
               const next = event.target.value as "ALL" | "UNASSIGNED" | Id<"users">;
@@ -2856,11 +2990,11 @@ export function AdminSchedulePage() {
             ))}
           </select>
         </label>
-        <label className="text-xs font-bold uppercase tracking-wide text-slate-500">
+        <label className="min-w-0 text-xs font-bold uppercase tracking-wide text-slate-500">
           <span className="sr-only sm:not-sr-only">Property</span>
           <select
             aria-label="Filter by property"
-            className="input mt-1 text-sm normal-case tracking-normal text-slate-800"
+            className="input mt-1 w-full min-w-0 max-w-full truncate text-sm normal-case tracking-normal text-slate-800"
             value={propertyFilter}
             onChange={(event) => setPropertyFilter(event.target.value as "ALL" | Id<"properties">)}
           >
@@ -2872,11 +3006,11 @@ export function AdminSchedulePage() {
             ))}
           </select>
         </label>
-        <label className="text-xs font-bold uppercase tracking-wide text-slate-500">
+        <label className="min-w-0 text-xs font-bold uppercase tracking-wide text-slate-500">
           <span className="sr-only sm:not-sr-only">Status</span>
           <select
             aria-label="Filter by status"
-            className="input mt-1 text-sm normal-case tracking-normal text-slate-800"
+            className="input mt-1 w-full min-w-0 max-w-full truncate text-sm normal-case tracking-normal text-slate-800"
             value={statusFilter}
             onChange={(event) => setStatusFilter(event.target.value as "ALL" | JobStatus)}
           >
@@ -2887,11 +3021,11 @@ export function AdminSchedulePage() {
             ))}
           </select>
         </label>
-        <label className="text-xs font-bold uppercase tracking-wide text-slate-500">
+        <label className="min-w-0 text-xs font-bold uppercase tracking-wide text-slate-500">
           <span className="sr-only sm:not-sr-only">Job type</span>
           <select
             aria-label="Filter by job type"
-            className="input mt-1 text-sm normal-case tracking-normal text-slate-800"
+            className="input mt-1 w-full min-w-0 max-w-full truncate text-sm normal-case tracking-normal text-slate-800"
             value={jobTypeFilter}
             onChange={(event) => setJobTypeFilter(event.target.value as JobType | "ALL")}
           >
@@ -2903,10 +3037,24 @@ export function AdminSchedulePage() {
           </select>
         </label>
       </div>
-      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+      <button
+        aria-pressed={showCancelled}
+        className={`mt-2 inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-full border px-3.5 text-xs font-bold transition md:hidden ${
+          showCancelled
+            ? "border-rose-300 bg-rose-50 text-rose-800"
+            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+        }`}
+        onClick={toggleShowCancelled}
+        type="button"
+      >
+        <Archive aria-hidden className="h-3.5 w-3.5" />
+        Show cancelled archive
+      </button>
+      </div>
+      <div className="mt-2.5 flex min-w-0 flex-wrap items-center gap-2">
         <button
           aria-pressed={victoriaQueueOnly}
-          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold transition ${
+          className={`hidden min-h-[40px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold transition md:inline-flex ${
             victoriaQueueOnly
               ? "border-amber-400 bg-gradient-to-r from-amber-100 to-brand-100 text-amber-950 ring-2 ring-amber-300/60"
               : "border-amber-200 bg-amber-50/80 text-amber-900 hover:bg-amber-100"
@@ -2919,7 +3067,7 @@ export function AdminSchedulePage() {
         </button>
         <button
           aria-pressed={showCancelled}
-          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold transition ${
+          className={`hidden min-h-[40px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold transition md:inline-flex ${
             showCancelled
               ? "border-rose-300 bg-rose-50 text-rose-800"
               : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
@@ -2962,7 +3110,7 @@ export function AdminSchedulePage() {
   const unassignedSection = (
     <section
       aria-labelledby="needs-crew-heading"
-      className="rounded-3xl border border-amber-200/80 bg-gradient-to-br from-amber-50/60 via-white to-white p-4"
+      className="min-w-0 rounded-3xl border border-amber-200/80 bg-gradient-to-br from-amber-50/60 via-white to-white p-3.5 sm:p-4"
     >
       <div className="mb-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
@@ -2983,11 +3131,11 @@ export function AdminSchedulePage() {
   );
 
   const boardSection = (
-    <section className="rounded-3xl border border-slate-200 bg-white p-4 shadow-2xs">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div>
+    <section className="min-w-0 rounded-3xl border border-slate-200 bg-white p-3 shadow-2xs sm:p-4">
+      <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
           <h2 className="font-display text-lg font-bold text-slate-900">{boardTitle}</h2>
-          <p className="text-sm text-slate-600">
+          <p className="hidden text-sm text-slate-600 sm:block">
             {showCancelled
               ? "Showing the cancelled archive alongside active jobs."
               : "Manual and recurring plan jobs appear together here."}
@@ -3002,7 +3150,7 @@ export function AdminSchedulePage() {
   const inspector = (
     <aside
       aria-labelledby="dispatch-drawer-heading"
-      className={`scroll-mt-4 rounded-3xl border border-brand-200/70 bg-white p-4 shadow-[0_18px_44px_-30px_rgba(15,23,42,0.45)] xl:sticky xl:top-4 xl:self-start ${
+      className={`min-w-0 scroll-mt-4 rounded-3xl border border-brand-200/70 bg-white p-4 shadow-[0_18px_44px_-30px_rgba(15,23,42,0.45)] xl:sticky xl:top-4 xl:self-start ${
         isFocusDeck ? "" : "xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto"
       }`}
       id="dispatch-drawer"
@@ -3052,15 +3200,15 @@ export function AdminSchedulePage() {
       {commandHeader}
       {renderCreatePanel()}
       {isFocusDeck ? (
-        <section className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(380px,440px)]">
-          <div className="space-y-4">
+        <section className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,27.5rem)]">
+          <div className="min-w-0 space-y-4">
             {unassignedSection}
             {boardSection}
           </div>
           {inspector}
         </section>
       ) : (
-        <section className="grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(360px,1fr)]">
+        <section className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-4">
             {unassignedSection}
             {boardSection}
@@ -3142,13 +3290,13 @@ function KpiChip({
   return (
     <button
       aria-pressed={active}
-      className={`press-tactile flex min-h-[56px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-left shadow-2xs transition hover:shadow-sm ${
+      className={`press-tactile flex min-h-[52px] w-[8.75rem] min-w-0 shrink-0 snap-start items-center gap-2 rounded-2xl border px-2.5 py-1.5 text-left shadow-2xs transition hover:shadow-sm sm:min-h-[56px] sm:w-auto sm:gap-2.5 sm:px-3 sm:py-2 ${
         active ? palette.active : palette.idle
       }`}
       onClick={onClick}
       type="button"
     >
-      <span className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${palette.icon}`}>
+      <span className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl sm:h-9 sm:w-9 ${palette.icon}`}>
         <Icon aria-hidden className="h-4 w-4" />
       </span>
       <span className="min-w-0">
@@ -3570,18 +3718,56 @@ function JobTile({
     );
   }
 
+  const jobTypeLabel = `${formatJobTypeLabel(job.jobType, job.isBackToBack)}${
+    job.priority && job.priority !== "MEDIUM" ? ` · ${formatStatusWord(job.priority)}` : ""
+  }`;
+
   return (
     <button
       aria-pressed={selected}
-      className={`${base} flex min-h-[64px] items-center gap-3 rounded-2xl px-3.5 py-3`}
+      className={`${base} block min-h-[64px] min-w-0 rounded-2xl px-3 py-2.5 lg:flex lg:items-center lg:gap-3 lg:px-3.5 lg:py-3`}
       onClick={() => onSelect(job._id)}
       type="button"
     >
-      <div className="w-16 shrink-0">
+      {/* < lg: time + status / full-width property / type + B2B + crew */}
+      <div className="min-w-0 lg:hidden">
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <p className="min-w-0 truncate text-sm font-extrabold tabular-nums text-slate-900">
+            {formatTime(job.scheduledStart)}
+            <span className="ml-1 text-[11px] font-semibold text-slate-400">
+              – {formatTime(job.scheduledEnd)}
+            </span>
+          </p>
+          <span className="shrink-0">
+            <StatusPill compact status={job.status} />
+          </span>
+        </div>
+        <p
+          className={`mt-1 break-words text-[15px] font-bold leading-snug text-slate-900 ${
+            isCancelled ? "line-through text-slate-500" : ""
+          }`}
+        >
+          {job.propertyName}
+        </p>
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          {job.isBackToBack && <B2BBadge compact />}
+          <span className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
+            {jobTypeLabel}
+          </span>
+          {isVictoriaHeld && <VictoriaBadge compact />}
+          {needsCrew ? (
+            <span className="text-[11px] font-bold text-amber-700">Needs crew</span>
+          ) : (
+            <CrewAvatars max={3} names={names} size="xs" />
+          )}
+        </div>
+      </div>
+
+      <div className="hidden w-16 shrink-0 lg:block">
         <p className="text-sm font-extrabold tabular-nums text-slate-900">{formatTime(job.scheduledStart)}</p>
         <p className="text-[11px] font-semibold tabular-nums text-slate-400">{formatTime(job.scheduledEnd)}</p>
       </div>
-      <div className="min-w-0 flex-1">
+      <div className="hidden min-w-0 flex-1 lg:block">
         <p className={`flex min-w-0 items-center gap-1.5 text-sm ${nameClass}`}>
           {job.isBackToBack && <B2BBadge compact />}
           <span className="truncate">{job.propertyName}</span>
@@ -3589,13 +3775,14 @@ function JobTile({
         </p>
         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
-            {formatJobTypeLabel(job.jobType, job.isBackToBack)}
-            {job.priority && job.priority !== "MEDIUM" ? ` · ${formatStatusWord(job.priority)}` : ""}
+            {jobTypeLabel}
           </span>
           <CrewAvatars max={3} names={names} showNames size="xs" />
         </div>
       </div>
-      <StatusPill compact status={job.status} />
+      <span className="hidden shrink-0 lg:inline-flex">
+        <StatusPill compact status={job.status} />
+      </span>
     </button>
   );
 }

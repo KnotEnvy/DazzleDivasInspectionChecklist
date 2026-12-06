@@ -20,6 +20,7 @@ import {
   Shield,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   WalletCards,
   Wifi,
   WifiOff,
@@ -41,7 +42,7 @@ const statusPill =
   "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-bold shadow-[0_1px_2px_rgba(15,23,42,0.05)] transition-colors";
 
 // Routes that live in the admin "More" menu on phones, so the More tab can show it holds the current page.
-const ADMIN_MORE_PATHS = ["/admin", "/admin/inbox", "/admin/templates", "/checklists/new", "/history", "/invoices", "/finance"];
+const ADMIN_MORE_PATHS = ["/admin", "/admin/inbox", "/admin/copilot", "/admin/templates", "/checklists/new", "/history", "/invoices", "/finance"];
 const WORKER_MORE_PATHS = ["/history"];
 
 const ROLE_LABEL: Record<string, string> = {
@@ -248,6 +249,7 @@ export function AppShell() {
         { to: "/invoices", label: "Invoices", icon: ReceiptText },
         { to: "/schedule", label: "Dispatch", icon: SlidersHorizontal },
         { to: "/admin/inbox", label: "Inbox", icon: Inbox, badge: pendingInboxCount },
+        { to: "/admin/copilot", label: "Copilot", icon: Sparkles },
         { to: "/admin", label: "Admin", icon: Shield, end: true },
         { to: "/admin/properties", label: "Properties", icon: Building2 },
         { to: "/admin/templates", label: "Templates", icon: ClipboardPenLine },
@@ -278,6 +280,7 @@ export function AppShell() {
   const moreNav: NavItem[] = isAdmin
     ? [
         { to: "/admin/inbox", label: "Inbox", icon: Inbox, badge: pendingInboxCount },
+        { to: "/admin/copilot", label: "Copilot", icon: Sparkles },
         { to: "/checklists/new", label: "New Checklist", icon: ClipboardList },
         { to: "/history", label: "History", icon: Clock3 },
         { to: "/admin", label: "Admin", icon: Shield, end: true },
@@ -299,7 +302,7 @@ export function AppShell() {
   );
 
   return (
-    <div className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-3 pb-[calc(6.75rem+env(safe-area-inset-bottom))] pt-3 sm:px-4 md:px-6 md:pb-8 md:pt-5 lg:px-8">
+    <div className="mx-auto flex min-h-screen w-full min-w-0 max-w-6xl flex-col px-3 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-4 md:px-6 md:pb-8 md:pt-5 lg:px-8">
       <a
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-[70] focus:rounded-xl focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-brand-800 focus:shadow-lg"
         href="#main-content"
@@ -393,7 +396,12 @@ export function AppShell() {
         <EditionSwitcher isAdmin={isAdmin} />
       </div>
 
-      <main className="glass-panel flex-1 p-4 outline-none sm:p-5 lg:p-6" id="main-content" tabIndex={-1}>
+      {/*
+        Phones: no outer panel. Every route already renders its own cards, so a padded
+        glass-panel here cost ~56px of width on a 375px screen and drew card-in-card borders.
+        Tablet and up keep the framed workspace.
+      */}
+      <main className="app-main min-w-0 max-w-full flex-1 outline-none md:p-5 lg:p-6" id="main-content" tabIndex={-1}>
         <Outlet />
       </main>
 

@@ -563,7 +563,7 @@ export function FinancePage() {
     <div className="animate-fade-in space-y-5">
       {/* ── Executive Finance Header ── */}
       <section
-        className={`relative overflow-hidden rounded-3xl border p-5 shadow-sm sm:p-6 ${
+        className={`relative overflow-hidden rounded-3xl border p-4 shadow-sm sm:p-6 ${
           isSpatialBento
             ? "border-cyan-200/80 bg-[linear-gradient(135deg,#ffffff_0%,#fdf2f8_45%,#ecfeff_100%)]"
             : "border-brand-200/80 bg-gradient-to-br from-white via-brand-50/45 to-cyan-50/45"
@@ -578,16 +578,17 @@ export function FinancePage() {
           className="pointer-events-none absolute -bottom-16 left-1/3 h-40 w-40 rounded-full bg-cyan-200/25 blur-2xl"
         />
 
-        <div className="relative flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
-          <div className="flex items-start gap-3.5 sm:gap-4">
+        <div className="relative flex flex-col gap-4 sm:gap-5 xl:flex-row xl:items-start xl:justify-between">
+          <div className="flex min-w-0 flex-wrap items-start gap-3 sm:gap-4">
             <DazzleButterfly
+              className="shrink-0"
               interactive
               mood={overview && overview.pendingReviewCount === 0 ? "flutter" : "idle"}
               size="md"
               whisper={butterflyWhisper}
             />
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-0 flex-[1_1_16rem]">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <span className="pill-badge">
                   <Sparkles className="h-3 w-3" />
                   Admin Finance Cockpit
@@ -596,7 +597,7 @@ export function FinancePage() {
                   {isSpatialBento ? "Spatial Bento" : "Focus Deck"}
                 </span>
               </div>
-              <h1 className="mt-2 font-display text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
+              <h1 className="mt-2 font-display text-xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
                 Payroll, Revenue &amp; Job Economics
               </h1>
               <p className="mt-1 max-w-2xl text-sm text-slate-600">
@@ -604,45 +605,47 @@ export function FinancePage() {
                 statements, and manage property revenue rates.
               </p>
 
-              <div className="mt-3 flex flex-wrap items-center gap-2">
+              <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                 <Link
-                  className="field-button primary inline-flex items-center gap-2 px-4 text-sm"
+                  className="field-button primary inline-flex w-full items-center justify-center gap-2 px-4 text-sm sm:w-auto"
                   to="/invoices"
                 >
-                  <ReceiptText className="h-4 w-4" />
+                  <ReceiptText className="h-4 w-4 shrink-0" />
                   Invoices &amp; Receivables
-                  <ArrowRight className="h-4 w-4" />
+                  <ArrowRight className="h-4 w-4 shrink-0" />
                 </Link>
-                <Link
-                  className="field-button secondary inline-flex items-center gap-2 px-4 text-sm"
-                  to="/history"
-                >
-                  <History className="h-4 w-4" />
-                  History Review
-                </Link>
-                <button
-                  aria-pressed={hideAmounts}
-                  className="field-button secondary inline-flex items-center gap-2 px-3.5 text-sm"
-                  onClick={() => setHideAmounts((current) => !current)}
-                  type="button"
-                >
-                  {hideAmounts ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-                  {hideAmounts ? "Show Amounts" : "Privacy Mode"}
-                </button>
+                <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+                  <Link
+                    className="field-button secondary inline-flex items-center justify-center gap-1.5 px-3 text-xs sm:gap-2 sm:px-4 sm:text-sm"
+                    to="/history"
+                  >
+                    <History className="h-4 w-4 shrink-0" />
+                    <span className="truncate">History Review</span>
+                  </Link>
+                  <button
+                    aria-pressed={hideAmounts}
+                    className="field-button secondary inline-flex items-center justify-center gap-1.5 px-3 text-xs sm:gap-2 sm:px-3.5 sm:text-sm"
+                    onClick={() => setHideAmounts((current) => !current)}
+                    type="button"
+                  >
+                    {hideAmounts ? <Eye className="h-4 w-4 shrink-0" /> : <EyeOff className="h-4 w-4 shrink-0" />}
+                    <span className="truncate">{hideAmounts ? "Show Amounts" : "Privacy Mode"}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
 
           {/* Date-window navigator */}
-          <div className="w-full rounded-2xl border border-white/90 bg-white/85 p-3.5 shadow-2xs xl:w-auto xl:min-w-[330px]">
-            <div className="flex items-center justify-between gap-2">
+          <div className="w-full min-w-0 rounded-2xl border border-white/90 bg-white/85 p-3 shadow-2xs sm:p-3.5 xl:w-auto xl:min-w-[330px]">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
                 <CalendarRange className="h-3.5 w-3.5 text-brand-600" />
                 Date Window
               </span>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="grid grid-cols-3 gap-1.5 sm:flex sm:flex-wrap">
                 <button
-                  className={`min-h-[44px] rounded-full border px-3 text-xs font-bold transition ${
+                  className={`min-h-[44px] min-w-0 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap transition sm:px-3 sm:text-xs ${
                     activePreset === "window"
                       ? "border-brand-600 bg-brand-600 text-white"
                       : "border-border bg-white text-slate-600 hover:border-brand-300 hover:text-brand-700"
@@ -656,7 +659,7 @@ export function FinancePage() {
                   -14d / +30d
                 </button>
                 <button
-                  className={`min-h-[44px] rounded-full border px-3 text-xs font-bold transition ${
+                  className={`min-h-[44px] min-w-0 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap transition sm:px-3 sm:text-xs ${
                     activePreset === "month"
                       ? "border-brand-600 bg-brand-600 text-white"
                       : "border-border bg-white text-slate-600 hover:border-brand-300 hover:text-brand-700"
@@ -670,7 +673,7 @@ export function FinancePage() {
                   This Month
                 </button>
                 <button
-                  className={`min-h-[44px] rounded-full border px-3 text-xs font-bold transition ${
+                  className={`min-h-[44px] min-w-0 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap transition sm:px-3 sm:text-xs ${
                     activePreset === "last30"
                       ? "border-brand-600 bg-brand-600 text-white"
                       : "border-border bg-white text-slate-600 hover:border-brand-300 hover:text-brand-700"
@@ -685,20 +688,20 @@ export function FinancePage() {
                 </button>
               </div>
             </div>
-            <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
-              <label className="text-xs font-semibold text-slate-600">
+            <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="min-w-0 text-xs font-semibold text-slate-600">
                 From
                 <input
-                  className="input mt-1 bg-white text-sm"
+                  className="input mt-1 min-w-0 max-w-full bg-white text-sm"
                   onChange={(event) => setRangeFrom(event.target.value)}
                   type="date"
                   value={rangeFrom}
                 />
               </label>
-              <label className="text-xs font-semibold text-slate-600">
+              <label className="min-w-0 text-xs font-semibold text-slate-600">
                 To
                 <input
-                  className="input mt-1 bg-white text-sm"
+                  className="input mt-1 min-w-0 max-w-full bg-white text-sm"
                   onChange={(event) => setRangeTo(event.target.value)}
                   type="date"
                   value={rangeTo}
@@ -710,38 +713,39 @@ export function FinancePage() {
       </section>
 
       {/* ── Crisp 5-Tile KPI Bento ── */}
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 xl:grid-cols-5">
         <MetricCard
           detail={`${overview?.pendingReviewCount ?? 0} completed awaiting review`}
-          icon={<Clock3 className="h-5 w-5" />}
+          icon={<Clock3 className="h-4 w-4 sm:h-5 sm:w-5" />}
           label="Pending Review"
           tone="amber"
           value={formatCurrency(overview?.pendingReviewRevenue, hideAmounts)}
         />
         <MetricCard
           detail={`Gross margin ${formatCurrency(overview?.grossMargin, hideAmounts)}`}
-          icon={<Wallet className="h-5 w-5" />}
+          icon={<Wallet className="h-4 w-4 sm:h-5 sm:w-5" />}
           label="Realized Revenue"
           tone="emerald"
           value={formatCurrency(overview?.realizedRevenue, hideAmounts)}
         />
         <MetricCard
           detail="Approved for payroll — not a payout record"
-          icon={<Calculator className="h-5 w-5" />}
+          icon={<Calculator className="h-4 w-4 sm:h-5 sm:w-5" />}
           label="Approved Payroll"
           tone="cyan"
           value={formatCurrency(overview?.approvedPayroll, hideAmounts)}
         />
         <MetricCard
           detail={`Upcoming ${formatCurrency(overview?.upcomingForecastRevenue, hideAmounts)}`}
-          icon={<TrendingUp className="h-5 w-5" />}
+          icon={<TrendingUp className="h-4 w-4 sm:h-5 sm:w-5" />}
           label="Forecast"
           tone="brand"
           value={formatCurrency(overview?.forecastRevenue, hideAmounts)}
         />
         <MetricCard
+          className="col-span-2 sm:col-span-1"
           detail={`${invoiceSummary?.openCount ?? 0} open · ${invoiceSummary?.overdueCount ?? 0} overdue`}
-          icon={<ReceiptText className="h-5 w-5" />}
+          icon={<ReceiptText className="h-4 w-4 sm:h-5 sm:w-5" />}
           label="Open Receivables"
           tone="slate"
           value={formatCurrency(invoiceSummary?.outstandingAmount, hideAmounts)}
@@ -752,13 +756,15 @@ export function FinancePage() {
       <section className="rounded-2xl border border-border bg-white/95 p-2 shadow-2xs">
         <div
           aria-label="Finance workspace sections"
-          className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4"
+          className="grid grid-cols-2 gap-1.5 lg:grid-cols-4"
           role="tablist"
         >
           {(
             [
               {
                 id: "jobs" as const,
+                mobileLabel: "Approvals",
+                tabletLabel: "Jobs to Approve",
                 label: "Jobs to Approve",
                 badge: pendingReviewJobs.length,
                 badgeTone: pendingReviewJobs.length > 0 ? "amber" : "neutral",
@@ -766,6 +772,8 @@ export function FinancePage() {
               },
               {
                 id: "payroll" as const,
+                mobileLabel: "Payroll",
+                tabletLabel: "Worker Payroll",
                 label: "Worker Payroll & Statements",
                 badge: payroll?.length,
                 badgeTone: "neutral",
@@ -773,6 +781,8 @@ export function FinancePage() {
               },
               {
                 id: "revenue" as const,
+                mobileLabel: "Revenue",
+                tabletLabel: "Property Revenue",
                 label: "Revenue by Property & Client",
                 badge: revenue?.length,
                 badgeTone: "neutral",
@@ -780,6 +790,8 @@ export function FinancePage() {
               },
               {
                 id: "configs" as const,
+                mobileLabel: "Rate Configs",
+                tabletLabel: "Rate Configs",
                 label: "Property Rate Configs",
                 badge: unconfiguredPropertyCount > 0 ? unconfiguredPropertyCount : undefined,
                 badgeTone: unconfiguredPropertyCount > 0 ? "rose" : "neutral",
@@ -791,8 +803,9 @@ export function FinancePage() {
             return (
               <button
                 key={tab.id}
+                aria-label={tab.label}
                 aria-selected={active}
-                className={`flex min-h-[46px] items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left text-sm font-bold transition ${
+                className={`flex min-h-[46px] min-w-0 items-center justify-between gap-1.5 rounded-xl px-2.5 py-2 text-left text-xs font-bold leading-tight transition sm:gap-2 sm:px-3.5 sm:py-2.5 sm:text-sm ${
                   active
                     ? "bg-brand-700 text-white shadow-sm"
                     : "bg-slate-50/70 text-slate-700 hover:bg-brand-50 hover:text-brand-800"
@@ -801,13 +814,15 @@ export function FinancePage() {
                 role="tab"
                 type="button"
               >
-                <span className="inline-flex min-w-0 items-center gap-2">
+                <span className="inline-flex min-w-0 items-center gap-1.5 sm:gap-2">
                   <span className="shrink-0">{tab.icon}</span>
-                  <span className="truncate">{tab.label}</span>
+                  <span className="sm:hidden">{tab.mobileLabel}</span>
+                  <span className="hidden sm:inline xl:hidden">{tab.tabletLabel}</span>
+                  <span className="hidden xl:inline">{tab.label}</span>
                 </span>
                 {tab.badge !== undefined ? (
                   <span
-                    className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-extrabold tabular-nums ${
+                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-extrabold tabular-nums sm:px-2 sm:text-xs ${
                       active
                         ? "bg-white/20 text-white"
                         : tab.badgeTone === "amber"
@@ -833,12 +848,12 @@ export function FinancePage() {
         >
           {/* Main Jobs Approval Stream */}
           <div
-            className={`rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5 ${
+            className={`min-w-0 rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5 ${
               isSpatialBento ? "xl:col-span-8" : ""
             }`}
           >
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
+            <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between">
+              <div className="min-w-0">
                 <h2 className="font-display text-lg font-extrabold text-slate-900">
                   Job Financial Review Queue
                 </h2>
@@ -847,7 +862,7 @@ export function FinancePage() {
                   before approval.
                 </p>
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="-mx-1 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap px-1 pb-1 scrollbar-none sm:flex-wrap sm:overflow-visible sm:pb-0">
                 {(
                   [
                     ["PENDING_REVIEW", "Pending Review", pendingReviewJobs.length],
@@ -858,7 +873,7 @@ export function FinancePage() {
                 ).map(([filterKey, label, count]) => (
                   <button
                     key={filterKey}
-                    className={`min-h-[44px] rounded-full border px-3.5 text-xs font-bold transition ${
+                    className={`min-h-[44px] shrink-0 rounded-full border px-3.5 text-xs font-bold transition ${
                       jobFilter === filterKey
                         ? "border-brand-700 bg-brand-700 text-white shadow-2xs"
                         : "border-border bg-slate-50 text-slate-700 hover:border-brand-300 hover:text-brand-700"
@@ -902,24 +917,24 @@ export function FinancePage() {
                       key={job.jobId}
                       className="rounded-2xl border border-border bg-slate-50/70 p-4 transition hover:border-brand-200 hover:bg-white"
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0 space-y-1">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+                        <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-bold text-slate-900">{job.propertyName}</p>
+                            <p className="break-words font-bold text-slate-900">{job.propertyName}</p>
                             <span
-                              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusTone(
+                              className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusTone(
                                 job.financeStatus
                               )}`}
                             >
                               {statusLabel(job.financeStatus)}
                             </span>
                             {job.hasSavedDraft && job.financeStatus !== "APPROVED" ? (
-                              <span className="rounded-full border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[11px] font-bold text-cyan-800">
+                              <span className="shrink-0 rounded-full border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[11px] font-bold text-cyan-800">
                                 Draft Saved
                               </span>
                             ) : null}
                           </div>
-                          <p className="text-sm text-slate-600">
+                          <p className="break-words text-sm text-slate-600">
                             {formatWorkerLabel(job)} &middot;{" "}
                             {new Date(job.scheduledStart).toLocaleString(undefined, {
                               month: "short",
@@ -936,30 +951,30 @@ export function FinancePage() {
                               </span>
                             ) : null}
                             {job.clientLabel ? (
-                              <span className="rounded-full bg-slate-200/70 px-2.5 py-0.5 font-semibold text-slate-700">
+                              <span className="break-words rounded-full bg-slate-200/70 px-2.5 py-0.5 font-semibold text-slate-700">
                                 Client: {job.clientLabel}
                               </span>
                             ) : null}
                           </div>
                         </div>
 
-                        <div className="flex flex-col items-end gap-2">
-                          <div className="grid grid-cols-3 gap-2 text-right text-xs">
-                            <div className="rounded-xl border border-border bg-white px-2.5 py-1.5">
-                              <span className="block font-semibold text-slate-500">Revenue</span>
-                              <span className="font-extrabold tabular-nums text-slate-900">
+                        <div className="flex w-full min-w-0 flex-col items-stretch gap-2 sm:w-auto sm:items-end">
+                          <div className="grid w-full grid-cols-3 gap-1.5 text-center text-xs sm:w-auto sm:gap-2 sm:text-right">
+                            <div className="min-w-0 rounded-xl border border-border bg-white px-2 py-1.5 sm:px-2.5">
+                              <span className="block text-[11px] font-semibold text-slate-500">Revenue</span>
+                              <span className="block break-words font-extrabold tabular-nums text-slate-900">
                                 {formatCurrency(job.revenueAmount, hideAmounts)}
                               </span>
                             </div>
-                            <div className="rounded-xl border border-border bg-white px-2.5 py-1.5">
-                              <span className="block font-semibold text-slate-500">Payroll</span>
-                              <span className="font-extrabold tabular-nums text-slate-900">
+                            <div className="min-w-0 rounded-xl border border-border bg-white px-2 py-1.5 sm:px-2.5">
+                              <span className="block text-[11px] font-semibold text-slate-500">Payroll</span>
+                              <span className="block break-words font-extrabold tabular-nums text-slate-900">
                                 {formatCurrency(job.payrollAmount, hideAmounts)}
                               </span>
                             </div>
-                            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5">
-                              <span className="block font-semibold text-emerald-700">Gross</span>
-                              <span className="font-extrabold tabular-nums text-emerald-900">
+                            <div className="min-w-0 rounded-xl border border-emerald-200 bg-emerald-50/70 px-2 py-1.5 sm:px-2.5">
+                              <span className="block text-[11px] font-semibold text-emerald-700">Gross</span>
+                              <span className="block break-words font-extrabold tabular-nums text-emerald-900">
                                 {formatCurrency(job.grossMargin, hideAmounts)}
                               </span>
                             </div>
@@ -967,13 +982,13 @@ export function FinancePage() {
 
                           {job.inspectionId ? (
                             <Link
-                              className="field-button primary inline-flex items-center gap-1.5 px-3.5 text-xs"
+                              className="field-button primary inline-flex w-full items-center justify-center gap-1.5 px-3.5 text-xs sm:w-auto"
                               to={`/checklists/${job.inspectionId}`}
                             >
                               {job.financeStatus === "PENDING_REVIEW"
                                 ? "Review & Approve"
                                 : "Open Job Review"}
-                              <ArrowRight className="h-3.5 w-3.5" />
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0" />
                             </Link>
                           ) : null}
                         </div>
@@ -1000,9 +1015,13 @@ export function FinancePage() {
 
           {/* Executive Health & Action Queue Dock */}
           <aside
-            className={`space-y-4 ${isSpatialBento ? "xl:col-span-4" : "grid gap-4 md:grid-cols-2"}`}
+            className={
+              isSpatialBento
+                ? "min-w-0 space-y-4 xl:col-span-4"
+                : "grid min-w-0 gap-4 md:grid-cols-2"
+            }
           >
-            <div className="rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
+            <div className="min-w-0 rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
               <h3 className="font-display text-base font-extrabold text-slate-900">
                 Window Economics
               </h3>
@@ -1026,7 +1045,7 @@ export function FinancePage() {
               </div>
             </div>
 
-            <div className="rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
+            <div className="min-w-0 rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
               <h3 className="font-display text-base font-extrabold text-slate-900">
                 Receivables &amp; Config Pulse
               </h3>
@@ -1085,12 +1104,12 @@ export function FinancePage() {
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex rounded-2xl border border-border bg-slate-100 p-1">
+            <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+              <div className="grid w-full grid-cols-3 rounded-2xl border border-border bg-slate-100 p-1 sm:flex sm:w-auto">
                 {(["WEEK", "MONTH", "YEAR"] as const).map((period) => (
                   <button
                     key={period}
-                    className={`min-h-[44px] rounded-xl px-3.5 text-xs font-bold transition ${
+                    className={`min-h-[44px] min-w-0 rounded-xl px-2.5 text-xs font-bold transition sm:px-3.5 ${
                       payrollPeriod === period
                         ? "bg-white text-brand-700 shadow-xs"
                         : "text-slate-600 hover:text-slate-900"
@@ -1111,21 +1130,21 @@ export function FinancePage() {
                   </button>
                 ))}
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex w-full items-center justify-between gap-1.5 sm:w-auto">
                 <button
                   aria-label={`Previous payroll ${payrollPeriod.toLowerCase()}`}
-                  className="field-button secondary inline-flex items-center justify-center px-3"
+                  className="field-button secondary inline-flex shrink-0 items-center justify-center px-3"
                   onClick={() => movePayrollPeriod(-1)}
                   type="button"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
-                <span className="min-w-40 text-center text-sm font-bold text-slate-800">
+                <span className="min-w-0 flex-1 text-center text-sm font-bold text-slate-800 sm:min-w-40 sm:flex-none">
                   {payrollPeriodLabel}
                 </span>
                 <button
                   aria-label={`Next payroll ${payrollPeriod.toLowerCase()}`}
-                  className="field-button secondary inline-flex items-center justify-center px-3"
+                  className="field-button secondary inline-flex shrink-0 items-center justify-center px-3"
                   disabled={payrollPeriodEnd > Date.now()}
                   onClick={() => movePayrollPeriod(1)}
                   type="button"
@@ -1168,16 +1187,16 @@ export function FinancePage() {
                       key={worker.assigneeId}
                       className="rounded-2xl border border-border bg-slate-50/75 p-4 transition hover:border-brand-200"
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="flex items-center gap-3">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+                        <div className="flex min-w-0 items-center gap-3">
                           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-600 to-cyan-600 text-sm font-extrabold text-white shadow-xs">
                             {firstName(worker.assigneeName).slice(0, 2).toUpperCase()}
                           </div>
-                          <div>
-                            <p className="text-base font-extrabold text-slate-900">
+                          <div className="min-w-0">
+                            <p className="break-words text-base font-extrabold text-slate-900">
                               {firstName(worker.assigneeName)}
                             </p>
-                            <p className="text-sm tabular-nums text-slate-600">
+                            <p className="break-words text-sm tabular-nums text-slate-600">
                               Approved for payroll{" "}
                               <span className="font-bold text-slate-900">
                                 {formatCurrency(worker.totalPayroll, hideAmounts)}
@@ -1188,20 +1207,20 @@ export function FinancePage() {
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-end gap-2">
+                        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:justify-end">
                           <Link
                             aria-label={`Print ${payrollPeriod.toLowerCase()} pay stub for ${worker.assigneeName}`}
-                            className="field-button secondary inline-flex items-center gap-2 px-3.5 text-xs"
+                            className="field-button secondary inline-flex items-center justify-center gap-1.5 px-3 text-xs sm:gap-2 sm:px-3.5"
                             rel="noreferrer"
                             target="_blank"
                             to={payStubUrl}
                           >
-                            <Printer className="h-4 w-4" />
-                            Pay Stub / PDF
+                            <Printer className="h-4 w-4 shrink-0" />
+                            <span className="truncate">Pay Stub / PDF</span>
                           </Link>
                           <button
                             aria-expanded={!isCollapsed}
-                            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-3.5 text-xs font-bold text-brand-800 transition hover:bg-brand-100"
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-brand-200 bg-brand-50 px-3 text-xs font-bold text-brand-800 transition hover:bg-brand-100 sm:gap-2 sm:px-3.5"
                             onClick={() =>
                               setCollapsedPayees((current) => ({
                                 ...current,
@@ -1210,11 +1229,13 @@ export function FinancePage() {
                             }
                             type="button"
                           >
-                            {worker.jobs.length} approved job{worker.jobs.length === 1 ? "" : "s"}
+                            <span className="truncate">
+                              {worker.jobs.length} job{worker.jobs.length === 1 ? "" : "s"}
+                            </span>
                             {isCollapsed ? (
-                              <ChevronDown className="h-4 w-4" />
+                              <ChevronDown className="h-4 w-4 shrink-0" />
                             ) : (
-                              <ChevronUp className="h-4 w-4" />
+                              <ChevronUp className="h-4 w-4 shrink-0" />
                             )}
                           </button>
                         </div>
@@ -1276,9 +1297,9 @@ export function FinancePage() {
                               key={job.jobId}
                               className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-white px-3.5 py-2.5 text-sm"
                             >
-                              <div className="space-y-0.5">
+                              <div className="min-w-0 flex-1 space-y-0.5">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <p className="font-bold text-slate-900">{job.propertyName}</p>
+                                  <p className="break-words font-bold text-slate-900">{job.propertyName}</p>
                                   <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-brand-700">
                                     {job.jobType === "INSPECTION" ? "Inspection" : "Cleaning"}
                                   </span>
@@ -1328,10 +1349,10 @@ export function FinancePage() {
       {activeTab === "revenue" ? (
         <section className="space-y-4">
           {!isSpatialBento ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-white p-3 shadow-2xs">
-              <div className="flex gap-1.5">
+            <div className="flex flex-col gap-2.5 rounded-2xl border border-border bg-white p-3 shadow-2xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+              <div className="grid w-full grid-cols-2 gap-1.5 sm:flex sm:w-auto">
                 <button
-                  className={`min-h-[44px] rounded-xl px-4 text-sm font-bold transition ${
+                  className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold transition sm:px-4 sm:text-sm ${
                     revenueSubView === "properties"
                       ? "bg-brand-700 text-white shadow-2xs"
                       : "bg-slate-50 text-slate-600 hover:bg-brand-50 hover:text-brand-700"
@@ -1339,11 +1360,11 @@ export function FinancePage() {
                   onClick={() => setRevenueSubView("properties")}
                   type="button"
                 >
-                  <Building2 className="mr-2 inline-block h-4 w-4" />
-                  By Property ({revenue?.length ?? 0})
+                  <Building2 className="h-4 w-4 shrink-0" />
+                  <span className="truncate">By Property ({revenue?.length ?? 0})</span>
                 </button>
                 <button
-                  className={`min-h-[44px] rounded-xl px-4 text-sm font-bold transition ${
+                  className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold transition sm:px-4 sm:text-sm ${
                     revenueSubView === "clients"
                       ? "bg-brand-700 text-white shadow-2xs"
                       : "bg-slate-50 text-slate-600 hover:bg-brand-50 hover:text-brand-700"
@@ -1351,8 +1372,8 @@ export function FinancePage() {
                   onClick={() => setRevenueSubView("clients")}
                   type="button"
                 >
-                  <Users className="mr-2 inline-block h-4 w-4" />
-                  By Client ({clientSummaries.length})
+                  <Users className="h-4 w-4 shrink-0" />
+                  <span className="truncate">By Client ({clientSummaries.length})</span>
                 </button>
               </div>
               <p className="text-xs font-medium text-slate-500">
@@ -1363,7 +1384,7 @@ export function FinancePage() {
 
           <div className={isSpatialBento ? "grid gap-4 xl:grid-cols-2" : ""}>
             {isSpatialBento || revenueSubView === "properties" ? (
-              <div className="rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
+              <div className="min-w-0 rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
                 <div className="mb-4">
                   <h2 className="font-display text-lg font-extrabold text-slate-900">
                     Revenue by Property
@@ -1391,8 +1412,8 @@ export function FinancePage() {
                         className="rounded-2xl border border-border bg-slate-50/75 p-4"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="font-bold text-slate-900">{row.propertyName}</p>
+                          <div className="min-w-0 flex-1">
+                            <p className="break-words font-bold text-slate-900">{row.propertyName}</p>
                             <p className="text-xs font-medium text-slate-500">
                               {row.jobCount} cleaning job{row.jobCount === 1 ? "" : "s"} in range
                             </p>
@@ -1427,7 +1448,7 @@ export function FinancePage() {
             ) : null}
 
             {isSpatialBento || revenueSubView === "clients" ? (
-              <div className="rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
+              <div className="min-w-0 rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
                 <div className="mb-4">
                   <h2 className="font-display text-lg font-extrabold text-slate-900">
                     Revenue &amp; Jobs by Client
@@ -1455,8 +1476,8 @@ export function FinancePage() {
                         className="rounded-2xl border border-border bg-slate-50/75 p-4"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div>
-                            <p className="font-bold text-slate-900">{client.clientLabel}</p>
+                          <div className="min-w-0 flex-1">
+                            <p className="break-words font-bold text-slate-900">{client.clientLabel}</p>
                             <p className="text-xs font-medium text-slate-500">
                               {client.jobs.length} cleaning job{client.jobs.length === 1 ? "" : "s"}{" "}
                               in range
@@ -1495,8 +1516,8 @@ export function FinancePage() {
                                 key={job.jobId}
                                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs"
                               >
-                                <div>
-                                  <p className="font-bold text-slate-900">{job.propertyName}</p>
+                                <div className="min-w-0 flex-1">
+                                  <p className="break-words font-bold text-slate-900">{job.propertyName}</p>
                                   <p className="text-slate-500">
                                     {formatWorkerLabel(job)} &middot;{" "}
                                     {new Date(job.scheduledStart).toLocaleDateString()} &middot;{" "}
@@ -1528,8 +1549,8 @@ export function FinancePage() {
       {/* ═══════════════════════ TAB 4: PROPERTY RATE CONFIGS ═══════════════════════ */}
       {activeTab === "configs" ? (
         <section className="rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
+          <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between lg:gap-4">
+            <div className="min-w-0">
               <h2 className="font-display text-lg font-extrabold text-slate-900">
                 Property Rate Configs
               </h2>
@@ -1538,8 +1559,8 @@ export function FinancePage() {
                 cleaner payroll snapshots calculate automatically.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex flex-wrap gap-1.5">
+            <div className="flex w-full flex-col gap-2.5 lg:w-auto lg:flex-row lg:flex-wrap lg:items-center">
+              <div className="-mx-1 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap px-1 pb-1 scrollbar-none sm:flex-wrap sm:overflow-visible sm:pb-0">
                 {(
                   [
                     ["ALL", "All", properties?.length ?? 0],
@@ -1553,7 +1574,7 @@ export function FinancePage() {
                 ).map(([key, label, count]) => (
                   <button
                     key={key}
-                    className={`min-h-[44px] rounded-full border px-3 text-xs font-bold transition ${
+                    className={`min-h-[44px] shrink-0 rounded-full border px-3 text-xs font-bold transition ${
                       configFilter === key
                         ? "border-brand-700 bg-brand-700 text-white"
                         : "border-border bg-slate-50 text-slate-600 hover:border-brand-300 hover:text-brand-700"
@@ -1565,11 +1586,11 @@ export function FinancePage() {
                   </button>
                 ))}
               </div>
-              <label className="relative min-w-[220px]">
+              <label className="relative w-full min-w-0 lg:w-64">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   aria-label="Search properties for rate configuration"
-                  className="input pl-9 text-sm"
+                  className="input min-w-0 max-w-full pl-9 text-sm"
                   onChange={(event) => setConfigSearch(event.target.value)}
                   placeholder="Search property or client..."
                   type="search"
@@ -1603,28 +1624,28 @@ export function FinancePage() {
                   return (
                     <div
                       key={property._id}
-                      className={`rounded-2xl border p-4 transition ${
+                      className={`min-w-0 rounded-2xl border p-4 transition ${
                         existing
                           ? "border-border bg-slate-50/70"
                           : "border-amber-200 bg-amber-50/40"
                       }`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-bold text-slate-900">{property.name}</p>
+                            <p className="break-words font-bold text-slate-900">{property.name}</p>
                             {existing ? (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
                                 <CheckCircle2 className="h-3 w-3" />
                                 Configured
                               </span>
                             ) : (
-                              <span className="rounded-full border border-amber-200 bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                              <span className="shrink-0 rounded-full border border-amber-200 bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
                                 Needs Rate Config
                               </span>
                             )}
                           </div>
-                          <p className="mt-0.5 truncate text-xs text-slate-500">
+                          <p className="mt-0.5 break-words text-xs text-slate-500">
                             {property.clientLabel ? `${property.clientLabel} · ` : ""}
                             {property.address}
                             {property.bedrooms !== undefined || property.bathrooms !== undefined
@@ -1634,11 +1655,11 @@ export function FinancePage() {
                         </div>
                       </div>
 
-                      <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
-                        <label className="text-xs font-bold text-slate-700">
+                      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <label className="min-w-0 text-xs font-bold text-slate-700">
                           Cleaning Revenue / Job ($)
                           <input
-                            className="input mt-1 bg-white text-sm"
+                            className="input mt-1 min-w-0 max-w-full bg-white text-sm"
                             min="0.01"
                             onChange={(event) =>
                               updatePropertyDraft(property, {
@@ -1651,10 +1672,10 @@ export function FinancePage() {
                             value={draft.cleaningRevenuePerJob}
                           />
                         </label>
-                        <label className="text-xs font-bold text-slate-700">
+                        <label className="min-w-0 text-xs font-bold text-slate-700">
                           Room Combo Units
                           <input
-                            className="input mt-1 bg-white text-sm"
+                            className="input mt-1 min-w-0 max-w-full bg-white text-sm"
                             min="0.5"
                             onChange={(event) =>
                               updatePropertyDraft(property, {
@@ -1670,10 +1691,10 @@ export function FinancePage() {
                       </div>
 
                       <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:items-end">
-                        <label className="flex-1 text-xs font-bold text-slate-700">
+                        <label className="min-w-0 flex-1 text-xs font-bold text-slate-700">
                           Rate Notes (optional)
                           <input
-                            className="input mt-1 bg-white text-sm"
+                            className="input mt-1 min-w-0 max-w-full bg-white text-sm"
                             onChange={(event) =>
                               updatePropertyDraft(property, { notes: event.target.value })
                             }
@@ -1683,14 +1704,14 @@ export function FinancePage() {
                           />
                         </label>
                         <button
-                          className={`field-button inline-flex items-center justify-center gap-1.5 px-4 text-xs ${
+                          className={`field-button inline-flex w-full items-center justify-center gap-1.5 px-4 text-xs sm:w-auto sm:shrink-0 ${
                             isDirty || !existing ? "primary" : "secondary"
                           }`}
                           disabled={isSaving}
                           onClick={() => void handleSavePropertyConfig(property)}
                           type="button"
                         >
-                          <Save className="h-4 w-4" />
+                          <Save className="h-4 w-4 shrink-0" />
                           {isSaving ? "Saving..." : existing ? "Save Rate" : "Set Rate"}
                         </button>
                       </div>
@@ -1707,12 +1728,14 @@ export function FinancePage() {
 }
 
 function MetricCard({
+  className,
   detail,
   icon,
   label,
   tone = "brand",
   value,
 }: {
+  className?: string;
   detail?: string;
   icon: ReactNode;
   label: string;
@@ -1744,43 +1767,43 @@ function MetricCard({
 
   return (
     <div
-      className={`rounded-2xl border p-4 shadow-2xs transition hover:shadow-sm ${toneStyles.card}`}
+      className={`min-w-0 rounded-2xl border p-3.5 shadow-2xs transition hover:shadow-sm sm:p-4 ${toneStyles.card} ${className ?? ""}`}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+        <span className="min-w-0 text-[10px] font-extrabold uppercase leading-tight tracking-wider text-slate-500 sm:text-[11px]">
           {label}
         </span>
-        <div className={`inline-flex rounded-xl p-2 ${toneStyles.badge}`}>{icon}</div>
+        <div className={`inline-flex shrink-0 rounded-xl p-1.5 sm:p-2 ${toneStyles.badge}`}>{icon}</div>
       </div>
-      <p className="mt-2.5 text-2xl font-extrabold tabular-nums text-slate-900">{value}</p>
-      {detail ? <p className="mt-1 text-xs leading-snug text-slate-500">{detail}</p> : null}
+      <p className="mt-2 break-words text-xl font-extrabold tabular-nums text-slate-900 sm:mt-2.5 sm:text-2xl">{value}</p>
+      {detail ? <p className="mt-1 break-words text-[11px] leading-snug text-slate-500 sm:text-xs">{detail}</p> : null}
     </div>
   );
 }
 
 function OverviewStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-2xl border border-border bg-slate-50/80 p-3">
-      <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{label}</p>
-      <p className="mt-1 text-lg font-extrabold tabular-nums text-slate-900">{value}</p>
+    <div className="min-w-0 rounded-2xl border border-border bg-slate-50/80 p-3">
+      <p className="text-[11px] font-bold uppercase leading-tight tracking-wider text-slate-500">{label}</p>
+      <p className="mt-1 break-words text-base font-extrabold tabular-nums text-slate-900 sm:text-lg">{value}</p>
     </div>
   );
 }
 
 function QueueRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between rounded-xl border border-border bg-slate-50/80 px-3 py-2.5">
-      <span className="font-medium text-slate-700">{label}</span>
-      <span className="font-extrabold tabular-nums text-slate-900">{value}</span>
+    <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-slate-50/80 px-3 py-2.5">
+      <span className="min-w-0 break-words font-medium text-slate-700">{label}</span>
+      <span className="shrink-0 font-extrabold tabular-nums text-slate-900">{value}</span>
     </div>
   );
 }
 
 function RevenueCell({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-xl border border-border bg-white px-3 py-2 text-sm">
+    <div className="min-w-0 rounded-xl border border-border bg-white px-2.5 py-2 text-sm sm:px-3">
       <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</p>
-      <p className="mt-0.5 font-extrabold tabular-nums text-slate-900">{value}</p>
+      <p className="mt-0.5 break-words font-extrabold tabular-nums text-slate-900">{value}</p>
     </div>
   );
 }
@@ -1796,13 +1819,13 @@ function PayrollMetric({
 }) {
   return (
     <div
-      className={`rounded-xl border px-3 py-2 text-center ${
+      className={`min-w-0 rounded-xl border px-2.5 py-2 text-center sm:px-3 ${
         accent ? "border-emerald-200 bg-emerald-50/70" : "border-border bg-white"
       }`}
     >
-      <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</dt>
+      <dt className="text-[10px] font-bold uppercase leading-tight tracking-wide text-slate-500">{label}</dt>
       <dd
-        className={`mt-1 text-sm font-extrabold tabular-nums ${
+        className={`mt-1 break-words text-sm font-extrabold tabular-nums ${
           accent ? "text-emerald-700" : "text-slate-900"
         }`}
       >

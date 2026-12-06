@@ -164,6 +164,15 @@ export function getRouteModeCopy(pathname: string, isAdmin = false): RouteModeCo
       },
     };
   }
+  if (path.startsWith("/admin/copilot")) {
+    return {
+      area: "Copilot",
+      modes: {
+        "edition-2": { name: "Copilot Studio", detail: "Threads beside a live chat studio and action cards" },
+        "edition-1": { name: "Guided Copilot", detail: "One conversation stream with tap-to-approve actions" },
+      },
+    };
+  }
   if (path.startsWith("/admin/properties")) {
     return {
       area: "Properties",

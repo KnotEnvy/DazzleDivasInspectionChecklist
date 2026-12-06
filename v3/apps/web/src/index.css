@@ -145,19 +145,33 @@ body::before {
     linear-gradient(180deg, #fdf2f8 0%, #f8fafc 38%, #f8fafc 100%);
 }
 
-h1,
-h2,
-h3,
-h4 {
-  font-family: var(--font-display);
-  letter-spacing: -0.02em;
+/* Layered so `tracking-*` (uppercase overline headings) and `font-*` utilities win. */
+@layer base {
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
 }
 
-button,
-input,
-select,
-textarea {
-  font: inherit;
+/*
+ * NOTE: no unlayered `button, input, select, textarea { font: inherit }` reset here.
+ * Tailwind's preflight already ships that reset inside `@layer base`. An unlayered
+ * copy beats EVERY layered rule (all `text-*` / `font-*` utilities and `.dock-item`
+ * etc.), which silently rendered every `text-xs font-bold` button as 16px regular.
+ *
+ * iOS Safari zooms the whole viewport ~1.15x whenever a focused field renders
+ * below 16px. Phones only. Deliberately UNLAYERED so it beats `text-sm`/`text-xs`
+ * utilities on form fields.
+ */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
 }
 
 /*
@@ -168,6 +182,31 @@ textarea {
   a {
     color: inherit;
     text-decoration: none;
+  }
+
+  /*
+   * Mobile-first guardrails. `clip` (never `hidden`) so the page cannot be
+   * dragged sideways on iOS Safari while `position: sticky` keeps working.
+   */
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+
+  /*
+   * Many layouts write `grid gap-4 lg:grid-cols-2` with no base column count.
+   * Without this, phones get an implicit `auto` (min-content) track that grows
+   * past 100vw whenever a child holds a scroll strip or a long <select>.
+   * `:where()` keeps specificity at zero, so every `grid-cols-*` utility
+   * (in @layer utilities) still overrides it cleanly.
+   */
+  :where(.grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :where(.grid > *) {
+    min-width: 0;
   }
 }
 
@@ -191,6 +230,23 @@ textarea {
     0 1px 0 rgba(255, 255, 255, 0.9) inset,
     0 1px 2px rgba(15, 23, 42, 0.03),
     0 10px 30px -18px rgba(131, 24, 67, 0.16);
+}
+
+/*
+ * The app's <main>. Transparent and borderless on phones (routes bring their own
+ * cards, so no card-in-card); the framed glass workspace returns from `md` up.
+ * A plain class can't take Tailwind's `md:` variant, hence the media query here.
+ */
+@media (min-width: 48rem) {
+  .app-main {
+    background: color-mix(in srgb, var(--color-panel) 90%, transparent);
+    border: 1px solid var(--surface-border);
+    border-radius: 16px;
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.9) inset,
+      0 1px 2px rgba(15, 23, 42, 0.03),
+      0 10px 30px -18px rgba(131, 24, 67, 0.16);
+  }
 }
 
 /* Layered so Tailwind utilities (position, display, spacing) can always override these helpers. */
@@ -295,12 +351,17 @@ button.surface-card:hover,
   color: transparent;
 }
 
+/* Horizontal strips (room pills, day chips) scroll by touch with no visible bar. */
 .scrollbar-none {
   scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
 }
 
 .scrollbar-none::-webkit-scrollbar {
   display: none;
+  width: 0;
+  height: 0;
 }
 
 /* ─────────────────────────────  Pills & badges  ───────────────────────────── */
@@ -567,6 +628,9 @@ button.surface-card:hover,
 @layer components {
 .input {
   width: 100%;
+  /* A <select> with a 90-character option must never widen its container on WebKit. */
+  min-width: 0;
+  max-width: 100%;
   border-radius: 12px;
   border: 1px solid var(--color-border);
   background: #fff;
@@ -691,6 +755,14 @@ input[type="checkbox"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Small Android (360px) / iPhone SE: give 5 labels ("Dashboard", "Properties") the last ~2px they need. */
+@media (max-width: 380px) {
+  .dock-item {
+    padding-inline: 0;
+    letter-spacing: -0.01em;
+  }
 }
 
 .dock-item .dock-icon {

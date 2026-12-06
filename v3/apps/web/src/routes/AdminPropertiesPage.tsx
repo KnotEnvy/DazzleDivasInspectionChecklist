@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import type { Id } from "convex/_generated/dataModel";
 import { api } from "convex/_generated/api";
@@ -6,12 +6,14 @@ import toast from "react-hot-toast";
 import {
   Archive,
   ArchiveRestore,
+  ArrowLeft,
   Bath,
   BedDouble,
   BriefcaseBusiness,
   Building2,
   CalendarClock,
   Check,
+  ChevronDown,
   Clock,
   Copy,
   DollarSign,
@@ -216,6 +218,30 @@ function sortPropertiesByName<T extends { name: string }>(properties: T[]) {
   );
 }
 
+/** Mobile directory window size: keeps the phone DOM light even with 200+ properties. */
+const MOBILE_DIRECTORY_PAGE_SIZE = 25;
+
+/** True at Tailwind's `xl` breakpoint and above (side-by-side directory + studio). */
+function useIsXlViewport() {
+  const query = "(min-width: 80rem)";
+  const [matches, setMatches] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(query).matches
+      : true
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(query);
+    const onChange = () => setMatches(media.matches);
+    onChange();
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  return matches;
+}
+
 function formatWeekdayList(days?: number[]) {
   if (!days || days.length === 0) return "";
   return days
@@ -237,6 +263,13 @@ export function AdminPropertiesPage() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [celebrateKey, setCelebrateKey] = useState(0);
   const [whisperText, setWhisperText] = useState<string | null>(null);
+  // Mobile/tablet (< xl) master-detail drill-down: directory list OR property studio.
+  const [mobilePane, setMobilePane] = useState<"list" | "detail">("list");
+  const [mobileDirectoryLimit, setMobileDirectoryLimit] = useState(MOBILE_DIRECTORY_PAGE_SIZE);
+  const [detailScrollNonce, setDetailScrollNonce] = useState(0);
+  const detailPaneRef = useRef<HTMLElement | null>(null);
+  const directoryPaneRef = useRef<HTMLElement | null>(null);
+  const isXlViewport = useIsXlViewport();
 
   const allProperties = useQuery(api.properties.listAdmin, {
     includeArchived: true,
@@ -286,6 +319,52 @@ export function AdminPropertiesPage() {
 
     return sortPropertiesByName(searched);
   }, [allProperties, statusFilter, trimmedSearchTerm]);
+
+  // Reset the mobile directory window whenever search or status filter changes.
+  useEffect(() => {
+    setMobileDirectoryLimit(MOBILE_DIRECTORY_PAGE_SIZE);
+  }, [statusFilter, trimmedSearchTerm]);
+
+  const visibleDirectoryProperties = useMemo(() => {
+    if (!activeList) return [];
+    if (isXlViewport) return activeList;
+    const windowed = activeList.slice(0, mobileDirectoryLimit);
+    // Keep the selected property visible in the directory even if it sits past the window.
+    if (
+      selectedPropertyId &&
+      !windowed.some((property) => property._id === selectedPropertyId)
+    ) {
+      const selected = activeList.find((property) => property._id === selectedPropertyId);
+      if (selected) return [...windowed, selected];
+    }
+    return windowed;
+  }, [activeList, isXlViewport, mobileDirectoryLimit, selectedPropertyId]);
+
+  const hiddenDirectoryCount = Math.max(
+    0,
+    (activeList?.length ?? 0) - visibleDirectoryProperties.length
+  );
+
+  useEffect(() => {
+    if (detailScrollNonce === 0 || isXlViewport) return;
+    const frame = window.requestAnimationFrame(() => {
+      detailPaneRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [detailScrollNonce, isXlViewport]);
+
+  function openPropertyDetail(propertyId: Id<"properties">) {
+    setSelectedPropertyId(propertyId);
+    setMobilePane("detail");
+    setDetailScrollNonce((value) => value + 1);
+  }
+
+  function returnToDirectory() {
+    setMobilePane("list");
+    window.requestAnimationFrame(() => {
+      directoryPaneRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
 
   const createProperty = useMutation(api.properties.create);
   const updateProperty = useMutation(api.properties.update);
@@ -659,7 +738,7 @@ export function AdminPropertiesPage() {
       });
       setStatusFilter("ACTIVE");
       setShowCreateStudio(false);
-      setSelectedPropertyId(propertyId);
+      openPropertyDetail(propertyId);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to create property");
     } finally {
@@ -946,15 +1025,15 @@ export function AdminPropertiesPage() {
     : "rounded-[28px] border border-brand-200/80 bg-linear-to-br from-white via-brand-50/35 to-fuchsia-50/40 p-4 shadow-sm sm:p-6";
 
   const cardSurfaceClass = isSpatialBento
-    ? "rounded-[24px] border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5"
-    : "rounded-[26px] border border-brand-100 bg-white p-4 shadow-sm sm:p-5";
+    ? "min-w-0 rounded-[24px] border border-slate-200/90 bg-white p-3.5 shadow-sm sm:p-5"
+    : "min-w-0 rounded-[26px] border border-brand-100 bg-white p-3.5 shadow-sm sm:p-5";
 
   return (
     <div className="animate-fade-in space-y-5">
       {/* ── Luminous Property Command Header ── */}
       <header className={headerCardClass}>
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 sm:gap-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-3.5">
             <DazzleButterfly
               celebrateKey={celebrateKey}
               interactive
@@ -963,7 +1042,7 @@ export function AdminPropertiesPage() {
               size="md"
               whisper={whisperText}
             />
-            <div>
+            <div className="min-w-0 flex-[1_1_14rem]">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="pill-badge">
                   {isSpatialBento ? "Spatial Bento · Vault" : "Focus Deck · Vault"}
@@ -972,19 +1051,19 @@ export function AdminPropertiesPage() {
                   Admin Property Registry
                 </span>
               </div>
-              <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-slate-950 sm:text-3xl">
+              <h1 className="mt-1 text-xl font-extrabold tracking-tight text-slate-950 sm:text-3xl">
                 Properties Vault &amp; Access Studio
               </h1>
-              <p className="mt-0.5 text-sm text-slate-600">
+              <p className="mt-0.5 hidden text-sm text-slate-600 sm:block">
                 Manage access codes, crew assignments, recurring service plans, and custom room
                 overrides from one command surface.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-2.5">
             <button
-              className={`field-button inline-flex min-h-[44px] items-center gap-2 px-4 ${
+              className={`field-button inline-flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 sm:px-4 ${
                 showCreateStudio ? "secondary" : "primary"
               }`}
               onClick={() => setShowCreateStudio((prev) => !prev)}
@@ -993,93 +1072,102 @@ export function AdminPropertiesPage() {
               {showCreateStudio ? (
                 <>
                   <X aria-hidden className="h-4 w-4" />
-                  Close New Property
+                  <span className="truncate">Close New</span>
                 </>
               ) : (
                 <>
                   <Plus aria-hidden className="h-4 w-4" />
-                  New Property
+                  <span className="truncate">New Property</span>
                 </>
               )}
             </button>
             <button
-              className="field-button secondary inline-flex min-h-[44px] items-center gap-2 px-4"
+              className="field-button secondary inline-flex min-h-[44px] min-w-0 items-center justify-center gap-2 px-3 sm:px-4"
               disabled={isGenerating}
               onClick={() => void handleGenerate14Days()}
               type="button"
             >
-              <CalendarClock aria-hidden className="h-4 w-4 text-brand-700" />
-              {isGenerating ? "Generating..." : "Generate 14-Day Jobs"}
+              <CalendarClock aria-hidden className="h-4 w-4 shrink-0 text-brand-700" />
+              <span className="truncate">
+                {isGenerating ? (
+                  "Generating..."
+                ) : (
+                  <>
+                    <span className="sm:hidden">14-Day Jobs</span>
+                    <span className="hidden sm:inline">Generate 14-Day Jobs</span>
+                  </>
+                )}
+              </span>
             </button>
           </div>
         </div>
 
         {/* ── KPI Strip ── */}
-        <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
-          <div className="rounded-2xl border border-slate-200/80 bg-white/95 p-3 shadow-2xs">
+        <div className="mt-4 grid min-w-0 grid-cols-2 gap-2 sm:mt-5 sm:grid-cols-3 sm:gap-2.5 lg:grid-cols-5">
+          <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white/95 px-2.5 py-2 shadow-2xs sm:p-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              <span className="truncate text-[10px] font-extrabold uppercase tracking-wider text-slate-500 sm:text-[11px]">
                 Active Properties
               </span>
-              <Building2 aria-hidden className="h-4 w-4 text-brand-600" />
+              <Building2 aria-hidden className="h-4 w-4 shrink-0 text-brand-600" />
             </div>
-            <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-slate-950">
+            <p className="mt-0.5 font-display text-xl font-extrabold tabular-nums text-slate-950 sm:mt-1 sm:text-2xl">
               {allProperties === undefined ? "—" : kpiStats.activeCount}
             </p>
           </div>
 
-          <div className="rounded-2xl border border-slate-200/80 bg-white/95 p-3 shadow-2xs">
+          <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white/95 px-2.5 py-2 shadow-2xs sm:p-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              <span className="truncate text-[10px] font-extrabold uppercase tracking-wider text-slate-500 sm:text-[11px]">
                 Residential
               </span>
               <Home aria-hidden className="h-4 w-4 text-emerald-600" />
             </div>
-            <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-slate-950">
+            <p className="mt-0.5 font-display text-xl font-extrabold tabular-nums text-slate-950 sm:mt-1 sm:text-2xl">
               {allProperties === undefined ? "—" : kpiStats.residentialCount}
             </p>
           </div>
 
-          <div className="rounded-2xl border border-slate-200/80 bg-white/95 p-3 shadow-2xs">
+          <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white/95 px-2.5 py-2 shadow-2xs sm:p-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              <span className="truncate text-[10px] font-extrabold uppercase tracking-wider text-slate-500 sm:text-[11px]">
                 Commercial
               </span>
               <BriefcaseBusiness aria-hidden className="h-4 w-4 text-cyan-700" />
             </div>
-            <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-slate-950">
+            <p className="mt-0.5 font-display text-xl font-extrabold tabular-nums text-slate-950 sm:mt-1 sm:text-2xl">
               {allProperties === undefined ? "—" : kpiStats.commercialCount}
             </p>
           </div>
 
-          <div className="rounded-2xl border border-slate-200/80 bg-white/95 p-3 shadow-2xs">
+          <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white/95 px-2.5 py-2 shadow-2xs sm:p-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              <span className="truncate text-[10px] font-extrabold uppercase tracking-wider text-slate-500 sm:text-[11px]">
                 Assigned Plans
               </span>
               <CalendarClock aria-hidden className="h-4 w-4 text-fuchsia-600" />
             </div>
-            <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-slate-950">
+            <p className="mt-0.5 font-display text-xl font-extrabold tabular-nums text-slate-950 sm:mt-1 sm:text-2xl">
               {allProperties === undefined ? "—" : kpiStats.assignedPlansCount}
             </p>
           </div>
 
-          <div className="col-span-2 rounded-2xl border border-slate-200/80 bg-white/95 p-3 shadow-2xs sm:col-span-1">
+          <div className="col-span-2 min-w-0 rounded-2xl border border-slate-200/80 bg-white/95 px-2.5 py-2 shadow-2xs sm:col-span-1 sm:p-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              <span className="truncate text-[10px] font-extrabold uppercase tracking-wider text-slate-500 sm:text-[11px]">
                 Archived
               </span>
               <Archive aria-hidden className="h-4 w-4 text-slate-500" />
             </div>
-            <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-slate-950">
+            <p className="mt-0.5 font-display text-xl font-extrabold tabular-nums text-slate-950 sm:mt-1 sm:text-2xl">
               {allProperties === undefined ? "—" : kpiStats.archivedCount}
             </p>
           </div>
         </div>
 
         {/* ── Search & Quick Filter Bar ── */}
-        <div className="mt-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="relative flex-1">
+        <div className="mt-4 flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative min-w-0 flex-1">
             <Search
               aria-hidden
               className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400"
@@ -1087,7 +1175,11 @@ export function AdminPropertiesPage() {
             <input
               aria-label="Search properties by name, address, or client"
               className="input min-h-[44px] pr-10 pl-10"
-              onChange={(event) => setSearchTerm(event.target.value)}
+              onChange={(event) => {
+                setSearchTerm(event.target.value);
+                // Searching on a phone always lands back on the directory results.
+                setMobilePane("list");
+              }}
               placeholder="Search by property name, address, or client label..."
               value={searchTerm}
             />
@@ -1095,7 +1187,10 @@ export function AdminPropertiesPage() {
               <button
                 aria-label="Clear search"
                 className="icon-button absolute top-1/2 right-2 h-8 w-8 -translate-y-1/2"
-                onClick={() => setSearchTerm("")}
+                onClick={() => {
+                  setSearchTerm("");
+                  setMobilePane("list");
+                }}
                 type="button"
               >
                 <X aria-hidden className="h-4 w-4" />
@@ -1103,7 +1198,11 @@ export function AdminPropertiesPage() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200 bg-white/90 p-1">
+          <div
+            aria-label="Property status filter"
+            className="grid w-full min-w-0 grid-cols-3 gap-1 rounded-2xl border border-slate-200 bg-white/90 p-1 sm:inline-flex sm:w-auto sm:items-center sm:gap-1.5"
+            role="group"
+          >
             {(
               [
                 { id: "ACTIVE" as PropertyStatusFilter, label: "Active", count: kpiStats.activeCount },
@@ -1120,17 +1219,20 @@ export function AdminPropertiesPage() {
                 <button
                   key={pill.id}
                   aria-pressed={active}
-                  className={`focus-ring min-h-[40px] rounded-xl px-3.5 text-xs font-extrabold transition ${
+                  className={`focus-ring inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl px-2.5 text-xs font-extrabold transition sm:px-3.5 ${
                     active
                       ? "bg-brand-600 text-white shadow-xs"
                       : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                   }`}
-                  onClick={() => setStatusFilter(pill.id)}
+                  onClick={() => {
+                    setStatusFilter(pill.id);
+                    setMobilePane("list");
+                  }}
                   type="button"
                 >
-                  {pill.label}{" "}
+                  {pill.label}
                   <span
-                    className={`ml-1 rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
                       active ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
                     }`}
                   >
@@ -1145,7 +1247,7 @@ export function AdminPropertiesPage() {
 
       {/* ── Toggleable + New Property Creation Studio ── */}
       {showCreateStudio && (
-        <section className="animate-slide-up rounded-[26px] border border-brand-200 bg-white p-5 shadow-md">
+        <section className="animate-slide-up min-w-0 rounded-[26px] border border-brand-200 bg-white p-4 shadow-md sm:p-5">
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
             <div className="flex items-center gap-3">
               <span className="grid size-10 place-items-center rounded-xl bg-brand-100 text-brand-700">
@@ -1170,8 +1272,11 @@ export function AdminPropertiesPage() {
             </button>
           </div>
 
-          <form className="grid gap-5 lg:grid-cols-2" onSubmit={handleCreateProperty}>
-            <div className="space-y-3">
+          <form
+            className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
+            onSubmit={handleCreateProperty}
+          >
+            <div className="min-w-0 space-y-3">
               <label className="block text-sm font-semibold text-slate-700">
                 Name
                 <input
@@ -1207,7 +1312,7 @@ export function AdminPropertiesPage() {
                   value={createForm.clientLabel}
                 />
               </label>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                 <label className="block text-sm font-semibold text-slate-700">
                   Property Type
                   <select
@@ -1239,7 +1344,7 @@ export function AdminPropertiesPage() {
                   />
                 </label>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                 <label className="block text-sm font-semibold text-slate-700">
                   Bedrooms
                   <input
@@ -1269,7 +1374,7 @@ export function AdminPropertiesPage() {
               </div>
             </div>
 
-            <div className="space-y-3">
+            <div className="min-w-0 space-y-3">
               <label className="block text-sm font-semibold text-slate-700">
                 Entry Method
                 <input
@@ -1312,7 +1417,7 @@ export function AdminPropertiesPage() {
                 <p className="mt-0.5 text-xs text-slate-600">
                   Save revenue rate and room combo units on creation.
                 </p>
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <div className="mt-3 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                   <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
                     Revenue per job
                     <input
@@ -1393,8 +1498,8 @@ export function AdminPropertiesPage() {
 
       {/* ── Main Explorer + Tabbed Workbench ── */}
       {activeList === undefined ? (
-        <div className="grid gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">
-          <div className="space-y-3">
+        <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-3">
             <div className="skeleton h-28 rounded-2xl" />
             <div className="skeleton h-28 rounded-2xl" />
             <div className="skeleton h-28 rounded-2xl" />
@@ -1440,26 +1545,33 @@ export function AdminPropertiesPage() {
         />
       ) : (
         <div
-          className={`grid gap-4 ${
+          className={`grid min-w-0 grid-cols-1 gap-4 xl:items-start ${
             isSpatialBento
-              ? "xl:grid-cols-[370px_minmax(0,1fr)]"
-              : "lg:grid-cols-[340px_minmax(0,1fr)]"
+              ? "xl:grid-cols-[minmax(0,23rem)_minmax(0,1fr)]"
+              : "xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]"
           }`}
         >
-          {/* ── Left Property Directory Rail ── */}
-          <aside className={cardSurfaceClass} aria-label="Property directory">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div>
+          {/* ── Left Property Directory Rail (mobile: "list" pane) ── */}
+          <aside
+            aria-label="Property directory"
+            className={`${cardSurfaceClass} min-w-0 scroll-mt-4 xl:sticky xl:top-4 xl:block ${
+              mobilePane === "list" ? "block" : "hidden"
+            }`}
+            ref={directoryPaneRef}
+          >
+            <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
+              <div className="min-w-0">
                 <h2 className="text-base font-extrabold text-slate-950">Property Directory</h2>
                 <p className="text-xs text-slate-500">
                   {activeList.length} propert{activeList.length === 1 ? "y" : "ies"} shown
+                  <span className="xl:hidden"> · tap one to open its studio</span>
                 </p>
               </div>
-              <span className="pill-badge neutral tabular-nums">{activeList.length}</span>
+              <span className="pill-badge neutral shrink-0 tabular-nums">{activeList.length}</span>
             </div>
 
-            <div className="max-h-[26rem] space-y-2.5 overflow-y-auto pr-1 lg:max-h-[48rem]">
-              {activeList.map((property) => {
+            <div className="min-w-0 space-y-2.5 xl:max-h-[calc(100vh-14rem)] xl:overflow-y-auto xl:overscroll-contain xl:pr-1">
+              {visibleDirectoryProperties.map((property) => {
                 const selected = property._id === selectedPropertyId;
                 const crewCount =
                   property.assignmentSummary.cleaners + property.assignmentSummary.inspectors;
@@ -1468,17 +1580,17 @@ export function AdminPropertiesPage() {
                     key={property._id}
                     aria-label={`Select property: ${property.name}`}
                     aria-pressed={selected}
-                    className={`focus-ring press-tactile min-h-[44px] w-full rounded-2xl border p-3.5 text-left transition ${
+                    className={`focus-ring press-tactile min-h-[44px] w-full min-w-0 rounded-2xl border p-3 text-left transition sm:p-3.5 ${
                       selected
                         ? isSpatialBento
                           ? "border-cyan-500 bg-linear-to-br from-white to-cyan-50/75 ring-2 ring-cyan-200/80 shadow-xs"
                           : "border-brand-500 bg-linear-to-br from-white to-brand-50/75 ring-2 ring-brand-200/80 shadow-xs"
                         : "border-slate-200 bg-white hover:border-brand-300 hover:bg-slate-50/60"
                     }`}
-                    onClick={() => setSelectedPropertyId(property._id)}
+                    onClick={() => openPropertyDetail(property._id)}
                     type="button"
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-extrabold text-slate-950">
                           {property.name}
@@ -1499,9 +1611,9 @@ export function AdminPropertiesPage() {
                       </span>
                     </div>
 
-                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    <div className="mt-2.5 flex min-w-0 flex-wrap items-center gap-1.5">
                       {property.clientLabel ? (
-                        <span className="pill-badge">{property.clientLabel}</span>
+                        <span className="pill-badge max-w-full truncate">{property.clientLabel}</span>
                       ) : null}
 
                       <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-bold text-slate-700">
@@ -1519,12 +1631,14 @@ export function AdminPropertiesPage() {
                             : "border border-slate-200 bg-slate-50 text-slate-500"
                         }`}
                       >
-                        <KeyRound aria-hidden className="h-3 w-3" />
-                        {property.entryMethod ? property.entryMethod : "No entry set"}
+                        <KeyRound aria-hidden className="h-3 w-3 shrink-0" />
+                        <span className="max-w-[12rem] truncate">
+                          {property.entryMethod ? property.entryMethod : "No entry set"}
+                        </span>
                       </span>
                     </div>
 
-                    <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[11px] font-bold text-slate-600">
+                    <div className="mt-2.5 flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-slate-100 pt-2 text-[11px] font-bold text-slate-600">
                       <span className="inline-flex items-center gap-1">
                         <Users aria-hidden className="h-3.5 w-3.5 text-slate-400" />
                         {crewCount} crew ({property.assignmentSummary.cleaners}C /{" "}
@@ -1540,10 +1654,41 @@ export function AdminPropertiesPage() {
                 );
               })}
             </div>
+
+            {hiddenDirectoryCount > 0 && (
+              <button
+                className="field-button secondary mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-2 px-4 xl:hidden"
+                onClick={() =>
+                  setMobileDirectoryLimit((current) => current + MOBILE_DIRECTORY_PAGE_SIZE)
+                }
+                type="button"
+              >
+                <ChevronDown aria-hidden className="h-4 w-4" />
+                Show more properties ({hiddenDirectoryCount} remaining)
+              </button>
+            )}
           </aside>
 
-          {/* ── Right Tabbed Property Workbench ── */}
-          <section className="min-w-0 space-y-4">
+          {/* ── Right Tabbed Property Workbench (mobile: "detail" pane) ── */}
+          <section
+            aria-label="Property studio"
+            className={`min-w-0 scroll-mt-4 space-y-4 xl:block ${
+              mobilePane === "detail" ? "block" : "hidden"
+            }`}
+            ref={detailPaneRef}
+          >
+            {/* Mobile/tablet back to the searchable directory */}
+            <div className="sticky top-2 z-20 xl:hidden">
+              <button
+                className="field-button secondary inline-flex min-h-[44px] w-full items-center justify-center gap-2 px-4 shadow-sm backdrop-blur"
+                onClick={returnToDirectory}
+                type="button"
+              >
+                <ArrowLeft aria-hidden className="h-4 w-4" />
+                All Properties ({activeList.length})
+              </button>
+            </div>
+
             {!selectedProperty ? (
               <div className={cardSurfaceClass}>
                 <p className="text-sm text-slate-500">
@@ -1554,10 +1699,10 @@ export function AdminPropertiesPage() {
               <>
                 {/* Selected Property Hero Strip + Tabs */}
                 <div className={cardSurfaceClass}>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-xl font-extrabold text-slate-950">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <h2 className="min-w-0 break-words text-lg font-extrabold text-slate-950 sm:text-xl">
                           {selectedProperty.name}
                         </h2>
                         <span
@@ -1579,10 +1724,10 @@ export function AdminPropertiesPage() {
                           {selectedProperty.isArchived ? "Archived" : "Active"}
                         </span>
                       </div>
-                      <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-600">
-                        <span className="inline-flex items-center gap-1">
-                          <MapPin aria-hidden className="h-4 w-4 text-slate-400" />
-                          {selectedProperty.address}
+                      <p className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-sm text-slate-600">
+                        <span className="inline-flex min-w-0 items-center gap-1">
+                          <MapPin aria-hidden className="h-4 w-4 shrink-0 text-slate-400" />
+                          <span className="min-w-0 break-words">{selectedProperty.address}</span>
                         </span>
                         {selectedProperty.clientLabel ? (
                           <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700">
@@ -1643,31 +1788,35 @@ export function AdminPropertiesPage() {
                   {/* Workbench Section Tabs */}
                   <nav
                     aria-label="Property workbench sections"
-                    className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4"
+                    className="mt-4 grid min-w-0 grid-cols-2 gap-2 border-t border-slate-100 pt-4 sm:flex sm:flex-wrap"
                   >
                     {(
                       [
                         {
                           id: "DETAILS" as WorkbenchTab,
                           label: "Details & Access Vault",
+                          shortLabel: "Details",
                           icon: <KeyRound aria-hidden className="h-4 w-4" />,
                           badge: null,
                         },
                         {
                           id: "CREW" as WorkbenchTab,
                           label: "Crew Assignments",
+                          shortLabel: "Crew",
                           icon: <Users aria-hidden className="h-4 w-4" />,
                           badge: activeAssignments.length,
                         },
                         {
                           id: "PLANS" as WorkbenchTab,
                           label: "Service Plans & Schedule",
+                          shortLabel: "Plans",
                           icon: <CalendarClock aria-hidden className="h-4 w-4" />,
                           badge: selectedProperty.scheduleSummary.activePlans,
                         },
                         {
                           id: "OVERRIDES" as WorkbenchTab,
                           label: "Checklist Overrides",
+                          shortLabel: "Overrides",
                           icon: <Layers aria-hidden className="h-4 w-4" />,
                           badge: null,
                         },
@@ -1678,7 +1827,8 @@ export function AdminPropertiesPage() {
                         <button
                           key={tab.id}
                           aria-pressed={active}
-                          className={`focus-ring press-tactile inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-3.5 text-sm font-bold transition ${
+                          aria-label={tab.label}
+                          className={`focus-ring press-tactile inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold whitespace-nowrap transition sm:justify-start sm:gap-2 sm:px-3.5 sm:text-sm ${
                             active
                               ? isSpatialBento
                                 ? "border-cyan-600 bg-cyan-700 text-white shadow-xs"
@@ -1689,7 +1839,8 @@ export function AdminPropertiesPage() {
                           type="button"
                         >
                           {tab.icon}
-                          <span>{tab.label}</span>
+                          <span className="truncate sm:hidden">{tab.shortLabel}</span>
+                          <span className="hidden sm:inline">{tab.label}</span>
                           {tab.badge !== null && (
                             <span
                               className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold tabular-nums ${
@@ -1709,7 +1860,7 @@ export function AdminPropertiesPage() {
 
                 {/* ── TAB 1: Details & Access Vault ── */}
                 {workbenchTab === "DETAILS" && (
-                  <div className="grid gap-4 xl:grid-cols-2">
+                  <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                     {/* Access Vault Panel */}
                     <section className={cardSurfaceClass}>
                       <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
@@ -1841,7 +1992,7 @@ export function AdminPropertiesPage() {
                         </div>
 
                         <div className="space-y-3">
-                          <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                             <label className="block text-sm font-semibold text-slate-700">
                               Name
                               <input
@@ -1878,7 +2029,7 @@ export function AdminPropertiesPage() {
                             </label>
                           </div>
 
-                          <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                             <label className="block text-sm font-semibold text-slate-700">
                               Bedrooms
                               <input
@@ -1927,7 +2078,7 @@ export function AdminPropertiesPage() {
                             />
                           </label>
 
-                          <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                             <label className="block text-sm font-semibold text-slate-700">
                               Client / Account
                               <input
@@ -1987,7 +2138,7 @@ export function AdminPropertiesPage() {
                           </div>
                         </div>
 
-                        <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                           <label className="block text-sm font-semibold text-slate-700">
                             Cleaning revenue per job
                             <input
@@ -2076,7 +2227,7 @@ export function AdminPropertiesPage() {
                       </span>
                     </div>
 
-                    <div className="grid gap-4 lg:grid-cols-2">
+                    <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                       <AssignmentRoleSection
                         assignments={cleanerAssignments}
                         availableUsers={availableCleaners}
@@ -2114,7 +2265,7 @@ export function AdminPropertiesPage() {
 
                 {/* ── TAB 3: Service Plans & Schedule ── */}
                 {workbenchTab === "PLANS" && (
-                  <div className="grid gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+                  <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
                     <section className={cardSurfaceClass}>
                       <div className="mb-4 flex items-center gap-2.5">
                         <span className="grid size-10 place-items-center rounded-xl border border-brand-200 bg-brand-50 text-brand-700">
@@ -2137,7 +2288,7 @@ export function AdminPropertiesPage() {
                         <h4 className="text-sm font-extrabold text-slate-900">
                           Add New Service Plan
                         </h4>
-                        <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                           <label className="block text-sm font-semibold text-slate-700">
                             Plan Type
                             <select
@@ -2213,7 +2364,7 @@ export function AdminPropertiesPage() {
                           </div>
                         )}
 
-                        <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                           <label className="block text-sm font-semibold text-slate-700">
                             Window Start
                             <input
@@ -2242,7 +2393,7 @@ export function AdminPropertiesPage() {
                           </label>
                         </div>
 
-                        <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                           <label className="block text-sm font-semibold text-slate-700">
                             Duration (min)
                             <input
@@ -2566,7 +2717,7 @@ function AssignmentRoleSection(props: {
 
   return (
     <div
-      className={`rounded-2xl border p-4 ${
+      className={`min-w-0 rounded-2xl border p-3 sm:p-4 ${
         isBrand
           ? "border-brand-200/80 bg-brand-50/25"
           : "border-cyan-200/80 bg-cyan-50/25"
@@ -2614,9 +2765,9 @@ function AssignmentRoleSection(props: {
         </div>
       )}
 
-      <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+      <div className="mt-3 grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
         <select
-          className="input min-h-[44px]"
+          className="input min-h-[44px] w-full min-w-0 max-w-full truncate"
           disabled={disabled || loading || availableUsers.length === 0}
           onChange={(event) => setSelectedUserId(event.target.value)}
           value={selectedUserId}

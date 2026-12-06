@@ -3,7 +3,6 @@ import { Flame, Heart, Shuffle, Sparkles, Star, Users } from "lucide-react";
 import { DazzleButterfly } from "@/components/DazzleButterfly";
 import {
   getDailyMessage,
-  getTimeGreeting,
   MESSAGE_COUNT,
   type MessageCategory,
   type MotivationMessage,
@@ -77,7 +76,6 @@ function nextUnseen(fromOffset: number, seen: Set<string>, base: number) {
 
 export function MotivationBanner({ userName }: MotivationBannerProps) {
   const base = useRef(Date.now()).current;
-  const greeting = useMemo(() => getTimeGreeting(), []);
   const [spark, setSpark] = useState<{ offset: number; message: MotivationMessage; count: number }>(() => ({
     offset: 0,
     message: getDailyMessage(),
@@ -97,13 +95,17 @@ export function MotivationBanner({ userName }: MotivationBannerProps) {
   const Icon = CATEGORY_ICON[message.category];
   const gradient = CATEGORY_GRADIENT[message.category];
   const iconColor = CATEGORY_ICON_COLOR[message.category];
-  const firstName = userName?.split(" ")[0];
-  const today = new Date(base).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  const firstName = userName?.trim().split(/\s+/)[0];
+  const today = useMemo(
+    () => new Date(base).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }),
+    [base]
+  );
+  const headingId = "spark-of-the-day-heading";
 
   return (
     <section
-      aria-label="Daily Spark"
-      className="motivation-banner relative overflow-hidden rounded-[22px] border border-brand-100 bg-white p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_18px_40px_-24px_rgba(190,24,93,0.35)] sm:p-6"
+      aria-label="Spark of the Day"
+      className="motivation-banner relative min-w-0 overflow-hidden rounded-[22px] border border-brand-100 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04),0_18px_40px_-24px_rgba(190,24,93,0.35)] sm:p-5"
     >
       {/* Category glow */}
       <div aria-hidden className="pointer-events-none absolute inset-0 transition-[background] duration-700" style={gradient} />
@@ -113,28 +115,33 @@ export function MotivationBanner({ userName }: MotivationBannerProps) {
 
       {/* Oversized ghost icon */}
       <div aria-hidden className="motivation-icon-float pointer-events-none absolute -bottom-6 -right-4">
-        <Icon className="h-32 w-32" style={{ color: iconColor, opacity: 0.06 }} strokeWidth={1} />
+        <Icon className="h-28 w-28 sm:h-32 sm:w-32" style={{ color: iconColor, opacity: 0.06 }} strokeWidth={1} />
       </div>
 
       {/* Butterfly accent */}
-      <div className="absolute right-3 top-3 z-10 sm:right-5 sm:top-4">
+      <div className="absolute right-2.5 top-2.5 z-10 sm:right-4 sm:top-3.5">
         <DazzleButterfly
           celebrateKey={count}
           className="flex-row-reverse"
           interactive
-          label="Daily Spark butterfly"
+          label="Spark of the Day butterfly"
           mood="idle"
           size="md"
         />
       </div>
 
-      <div className="relative">
-        {/* Eyebrow + category */}
-        <div className="flex flex-wrap items-center gap-2 pr-16 sm:pr-20">
-          <span className="motivation-icon-pulse flex h-8 w-8 items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-black/5">
+      <div className="relative min-w-0">
+        {/* Eyebrow heading + category */}
+        <div className="flex min-h-[44px] flex-wrap items-center gap-x-2 gap-y-1.5 pr-16 sm:pr-20">
+          <span className="motivation-icon-pulse flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-black/5">
             <Icon aria-hidden className="h-4 w-4" style={{ color: iconColor }} />
           </span>
-          <p className="text-[11px] font-extrabold uppercase tracking-[0.22em] text-brand-700">Daily Spark</p>
+          <h2
+            className="text-[12px] font-extrabold uppercase tracking-[0.2em] text-brand-700 sm:text-[13px]"
+            id={headingId}
+          >
+            Spark of the Day
+          </h2>
           <span
             className="pill-badge bg-white/80"
             style={{ color: iconColor, borderColor: `${iconColor}33` }}
@@ -143,19 +150,8 @@ export function MotivationBanner({ userName }: MotivationBannerProps) {
           </span>
         </div>
 
-        {/* Greeting */}
-        <h1 className="motivation-text-enter mt-3 pr-14 text-2xl font-bold text-slate-900 sm:text-[28px] sm:leading-tight">
-          {greeting}
-          {firstName ? (
-            <>
-              , <span className="text-brand-gradient">{firstName}</span>
-            </>
-          ) : null}
-          !
-        </h1>
-
-        {/* Message */}
-        <figure aria-live="polite" className="relative mt-3 pl-5" key={`spark-${count}`}>
+        {/* Message — the star of the card */}
+        <figure aria-live="polite" className="relative mt-2 pl-5 sm:mt-3" key={`spark-${count}`}>
           <span
             aria-hidden
             className="absolute -left-0.5 -top-2 font-display text-4xl font-bold leading-none text-brand-300"
@@ -163,7 +159,7 @@ export function MotivationBanner({ userName }: MotivationBannerProps) {
             &ldquo;
           </span>
           <blockquote
-            className={`font-display text-[15px] font-semibold leading-relaxed text-slate-700 sm:text-base ${
+            className={`break-words font-display text-[17px] font-bold leading-snug text-slate-800 sm:text-xl sm:leading-snug ${
               count === 0 ? "motivation-text-enter motivation-text-delay" : "animate-scale-in"
             }`}
           >
@@ -172,12 +168,14 @@ export function MotivationBanner({ userName }: MotivationBannerProps) {
         </figure>
 
         {/* Footer */}
-        <div className="mt-4 flex items-center justify-between gap-3 border-t border-brand-100/70 pt-3">
+        <div className="mt-3 flex items-center justify-between gap-3 border-t border-brand-100/70 pt-2.5 sm:mt-4 sm:pt-3">
           <p className="min-w-0 truncate text-xs font-semibold text-slate-500">
-            {count === 0 ? `Today's spark · ${today}` : `Bonus spark #${count}`}
+            {count === 0
+              ? `${firstName ? `For ${firstName}` : "For the team"} · ${today}`
+              : `Bonus spark #${count}${firstName ? ` for ${firstName}` : ""}`}
           </p>
           <button
-            className="group focus-ring press-tactile inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-brand-200 bg-white/90 px-3.5 text-xs font-bold text-brand-700 shadow-[0_1px_2px_rgba(15,23,42,0.05)] transition-colors hover:border-brand-300 hover:bg-brand-50"
+            className="group focus-ring press-tactile inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border border-brand-200 bg-white/90 px-4 text-xs font-extrabold text-brand-700 shadow-[0_1px_2px_rgba(15,23,42,0.05)] transition-colors hover:border-brand-300 hover:bg-brand-50"
             onClick={shuffle}
             type="button"
           >

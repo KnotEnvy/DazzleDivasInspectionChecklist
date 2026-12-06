@@ -1,9 +1,10 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import type { Id } from "convex/_generated/dataModel";
 import { api } from "convex/_generated/api";
 import toast from "react-hot-toast";
 import {
+  ArrowLeft,
   Bath,
   BedDouble,
   Camera,
@@ -139,6 +140,10 @@ export function AdminTemplatesPage() {
   const [creatingTaskType, setCreatingTaskType] = useState<ChecklistType | null>(null);
   const [celebrateKey, setCelebrateKey] = useState(0);
   const [whisperText, setWhisperText] = useState<string | null>(null);
+  // Phones/tablets (< lg) drill down: room blueprint list OR the focused room studio.
+  const [mobilePane, setMobilePane] = useState<"list" | "detail">("list");
+  const studioPaneRef = useRef<HTMLDivElement | null>(null);
+  const roomListPaneRef = useRef<HTMLElement | null>(null);
 
   const [roomForm, setRoomForm] = useState<RoomFormState>(defaultRoomForm);
   const [newRoomForm, setNewRoomForm] = useState<RoomFormState>({
@@ -279,6 +284,7 @@ export function AdminTemplatesPage() {
         sortOrder: String(sortOrder + 10),
       });
       setSelectedRoomId(roomId);
+      setMobilePane("detail");
       setShowAddRoom(false);
       toast.success("Room template created");
       celebrate("Blueprint room added!");
@@ -430,23 +436,50 @@ export function AdminTemplatesPage() {
     }
   }
 
+  function isBelowLg() {
+    return (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(max-width: 1023.98px)").matches
+    );
+  }
+
+  function scrollPaneIntoView(element: HTMLElement | null) {
+    if (!element || !isBelowLg()) return;
+    window.requestAnimationFrame(() => {
+      const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      element.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+    });
+  }
+
+  function openRoomStudio(roomId: Id<"rooms">) {
+    setSelectedRoomId(roomId);
+    setMobilePane("detail");
+    scrollPaneIntoView(studioPaneRef.current);
+  }
+
+  function returnToRoomList() {
+    setMobilePane("list");
+    scrollPaneIntoView(roomListPaneRef.current);
+  }
+
   const visibleChecklistTypes: ChecklistType[] =
     taskView === "ALL" ? ["CLEANING", "INSPECTION"] : [taskView];
 
   const headerClass = isSpatialBento
-    ? "rounded-[26px] border border-slate-200/90 bg-linear-to-br from-white via-white to-cyan-50/75 p-4 shadow-sm sm:p-6"
-    : "rounded-[28px] border border-brand-200/80 bg-linear-to-br from-white via-brand-50/35 to-fuchsia-50/40 p-4 shadow-sm sm:p-6";
+    ? "min-w-0 rounded-[26px] border border-slate-200/90 bg-linear-to-br from-white via-white to-cyan-50/75 p-4 shadow-sm sm:p-6"
+    : "min-w-0 rounded-[28px] border border-brand-200/80 bg-linear-to-br from-white via-brand-50/35 to-fuchsia-50/40 p-4 shadow-sm sm:p-6";
 
   const panelClass = isSpatialBento
-    ? "rounded-[24px] border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5"
-    : "rounded-[26px] border border-brand-100 bg-white p-4 shadow-sm sm:p-5";
+    ? "min-w-0 rounded-[24px] border border-slate-200/90 bg-white p-3.5 shadow-sm sm:p-5"
+    : "min-w-0 rounded-[26px] border border-brand-100 bg-white p-3.5 shadow-sm sm:p-5";
 
   return (
     <div className="animate-fade-in space-y-5">
       {/* ── Master Checklist Blueprint Studio Header ── */}
       <header className={headerClass}>
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 sm:gap-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-3.5">
             <DazzleButterfly
               celebrateKey={celebrateKey}
               interactive
@@ -455,7 +488,7 @@ export function AdminTemplatesPage() {
               size="md"
               whisper={whisperText}
             />
-            <div>
+            <div className="min-w-0 flex-[1_1_14rem]">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="pill-badge">
                   {isSpatialBento ? "Spatial Bento · Blueprints" : "Focus Deck · Blueprints"}
@@ -464,19 +497,19 @@ export function AdminTemplatesPage() {
                   Global Checklist Standards
                 </span>
               </div>
-              <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-slate-950 sm:text-3xl">
+              <h1 className="mt-1 text-xl font-extrabold tracking-tight text-slate-950 sm:text-3xl">
                 Master Checklist Blueprint Studio
               </h1>
-              <p className="mt-0.5 text-sm text-slate-600">
+              <p className="mt-0.5 hidden text-sm text-slate-600 sm:block">
                 Design the base room templates and photo requirements that power every cleaning
                 and inspection checklist.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
             <button
-              className={`field-button inline-flex min-h-[44px] items-center gap-2 px-4 ${
+              className={`field-button inline-flex min-h-[44px] w-full items-center justify-center gap-2 px-4 sm:w-auto ${
                 showAddRoom ? "secondary" : "primary"
               }`}
               onClick={() => setShowAddRoom((prev) => !prev)}
@@ -498,46 +531,46 @@ export function AdminTemplatesPage() {
         </div>
 
         {/* Live Counts KPI Strip */}
-        <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          <div className="rounded-2xl border border-slate-200/80 bg-white/95 p-3.5 shadow-2xs">
+        <div className="mt-4 grid min-w-0 grid-cols-3 gap-2 sm:mt-5 sm:gap-2.5">
+          <div className="min-w-0 rounded-2xl border border-slate-200/80 bg-white/95 px-2.5 py-2 shadow-2xs sm:p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              <span className="truncate text-[10px] font-extrabold uppercase tracking-wider sm:text-[11px] text-slate-500">
                 Active Rooms
               </span>
-              <LayoutTemplate aria-hidden className="h-4 w-4 text-emerald-600" />
+              <LayoutTemplate aria-hidden className="hidden h-4 w-4 shrink-0 text-emerald-600 sm:block" />
             </div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <p className="font-display text-2xl font-extrabold tabular-nums text-slate-950">
+            <div className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-2">
+              <p className="font-display text-xl sm:text-2xl font-extrabold tabular-nums text-slate-950">
                 {rooms === undefined ? "—" : blueprintStats.activeRooms}
               </p>
               {rooms !== undefined && (
-                <span className="text-xs font-semibold text-slate-500">
-                  of {blueprintStats.totalRooms} total
+                <span className="text-[11px] font-semibold text-slate-500 sm:text-xs">
+                  of {blueprintStats.totalRooms}<span className="hidden sm:inline"> total</span>
                 </span>
               )}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-brand-200/80 bg-white/95 p-3.5 shadow-2xs">
+          <div className="min-w-0 rounded-2xl border border-brand-200/80 bg-white/95 px-2.5 py-2 shadow-2xs sm:p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand-700">
+              <span className="truncate text-[10px] font-extrabold uppercase tracking-wider sm:text-[11px] text-brand-700">
                 Cleaning Tasks
               </span>
-              <Sparkles aria-hidden className="h-4 w-4 text-brand-600" />
+              <Sparkles aria-hidden className="hidden h-4 w-4 shrink-0 text-brand-600 sm:block" />
             </div>
-            <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-slate-950">
+            <p className="mt-1 font-display text-xl font-extrabold tabular-nums text-slate-950 sm:text-2xl">
               {rooms === undefined ? "—" : blueprintStats.cleaningTasks}
             </p>
           </div>
 
-          <div className="rounded-2xl border border-cyan-200/80 bg-white/95 p-3.5 shadow-2xs">
+          <div className="min-w-0 rounded-2xl border border-cyan-200/80 bg-white/95 px-2.5 py-2 shadow-2xs sm:p-3.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-cyan-800">
+              <span className="truncate text-[10px] font-extrabold uppercase tracking-wider sm:text-[11px] text-cyan-800">
                 Inspection Tasks
               </span>
-              <ClipboardCheck aria-hidden className="h-4 w-4 text-cyan-700" />
+              <ClipboardCheck aria-hidden className="hidden h-4 w-4 shrink-0 text-cyan-700 sm:block" />
             </div>
-            <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-slate-950">
+            <p className="mt-1 font-display text-xl font-extrabold tabular-nums text-slate-950 sm:text-2xl">
               {rooms === undefined ? "—" : blueprintStats.inspectionTasks}
             </p>
           </div>
@@ -546,7 +579,7 @@ export function AdminTemplatesPage() {
 
       {/* ── Collapsible + Add Room Template Card ── */}
       {showAddRoom && (
-        <section className="animate-slide-up rounded-[26px] border border-brand-200 bg-white p-5 shadow-md">
+        <section className="animate-slide-up min-w-0 rounded-[26px] border border-brand-200 bg-white p-4 shadow-md sm:p-5">
           <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
             <div className="flex items-center gap-2.5">
               <span className="grid size-10 place-items-center rounded-xl bg-brand-100 text-brand-700">
@@ -570,8 +603,11 @@ export function AdminTemplatesPage() {
             </button>
           </div>
 
-          <form className="grid gap-4 lg:grid-cols-2" onSubmit={handleCreateRoom}>
-            <div className="space-y-3">
+          <form
+            className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"
+            onSubmit={handleCreateRoom}
+          >
+            <div className="min-w-0 space-y-3">
               <label className="block text-sm font-semibold text-slate-700">
                 Room name
                 <input
@@ -584,7 +620,7 @@ export function AdminTemplatesPage() {
                   value={newRoomForm.name}
                 />
               </label>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                 <label className="block text-sm font-semibold text-slate-700">
                   Sort order
                   <input
@@ -599,7 +635,7 @@ export function AdminTemplatesPage() {
                 <label className="block text-sm font-semibold text-slate-700">
                   Generation mode
                   <select
-                    className="input mt-1"
+                    className="input mt-1 w-full min-w-0 max-w-full truncate"
                     onChange={(event) =>
                       setNewRoomForm((current) => ({
                         ...current,
@@ -625,7 +661,7 @@ export function AdminTemplatesPage() {
               </p>
             </div>
 
-            <div className="flex flex-col justify-between space-y-3">
+            <div className="flex min-w-0 flex-col justify-between space-y-3">
               <label className="block text-sm font-semibold text-slate-700">
                 Description
                 <textarea
@@ -662,8 +698,8 @@ export function AdminTemplatesPage() {
 
       {/* ── Main Blueprint Studio Body ── */}
       {rooms === undefined ? (
-        <section className="grid gap-4 xl:grid-cols-[350px_minmax(0,1fr)]">
-          <div className="space-y-3">
+        <section className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-3">
             <div className="skeleton h-24 rounded-2xl" />
             <div className="skeleton h-24 rounded-2xl" />
             <div className="skeleton h-24 rounded-2xl" />
@@ -700,25 +736,31 @@ export function AdminTemplatesPage() {
         />
       ) : (
         <section
-          className={`grid gap-4 ${
+          className={`grid min-w-0 grid-cols-1 gap-4 lg:items-start ${
             isSpatialBento
-              ? "xl:grid-cols-[360px_minmax(0,1fr)]"
-              : "lg:grid-cols-[330px_minmax(0,1fr)]"
+              ? "lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)] xl:grid-cols-[minmax(0,22.5rem)_minmax(0,1fr)]"
+              : "lg:grid-cols-[minmax(0,20.5rem)_minmax(0,1fr)]"
           }`}
         >
-          {/* ── Visual Room Blueprint Grid / Rail ── */}
-          <aside className={panelClass} aria-label="Room blueprints">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div>
+          {/* ── Visual Room Blueprint Grid / Rail (mobile: "list" pane) ── */}
+          <aside
+            aria-label="Room blueprints"
+            className={`${panelClass} scroll-mt-4 lg:sticky lg:top-4 lg:block ${
+              mobilePane === "list" ? "block" : "hidden"
+            }`}
+            ref={roomListPaneRef}
+          >
+            <div className="mb-3 flex min-w-0 items-center justify-between gap-2">
+              <div className="min-w-0">
                 <h2 className="text-base font-extrabold text-slate-950">Room Blueprints</h2>
                 <p className="text-xs text-slate-500">
                   Select a room to customize its cleaning &amp; inspection checklist.
                 </p>
               </div>
-              <span className="pill-badge neutral tabular-nums">{rooms.length}</span>
+              <span className="pill-badge neutral shrink-0 tabular-nums">{rooms.length}</span>
             </div>
 
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
+            <div className="grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2 lg:max-h-[calc(100vh-12rem)] lg:grid-cols-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
               {rooms.map((room) => {
                 const selected = selectedRoomId === room._id;
                 const mode = room.generationMode ?? "SINGLE";
@@ -734,17 +776,17 @@ export function AdminTemplatesPage() {
                     key={room._id}
                     aria-label={`Select room template: ${room.name}`}
                     aria-pressed={selected}
-                    className={`focus-ring press-tactile min-h-[44px] w-full rounded-2xl border p-3.5 text-left transition ${
+                    className={`focus-ring press-tactile min-h-[44px] w-full min-w-0 rounded-2xl border p-3 text-left transition sm:p-3.5 ${
                       selected
                         ? isSpatialBento
                           ? "border-cyan-500 bg-linear-to-br from-white to-cyan-50/75 ring-2 ring-cyan-200/80 shadow-xs"
                           : "border-brand-500 bg-linear-to-br from-white to-brand-50/75 ring-2 ring-brand-200/80 shadow-xs"
                         : "border-slate-200 bg-slate-50/60 hover:border-brand-300 hover:bg-white"
                     }`}
-                    onClick={() => setSelectedRoomId(room._id)}
+                    onClick={() => openRoomStudio(room._id)}
                     type="button"
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-start justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="inline-flex h-6 min-w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 px-1.5 text-[11px] font-extrabold tabular-nums text-white">
                           #{room.sortOrder}
@@ -782,8 +824,23 @@ export function AdminTemplatesPage() {
             </div>
           </aside>
 
-          {/* ── Focused Room Task Studio ── */}
-          <div className="min-w-0 space-y-4">
+          {/* ── Focused Room Task Studio (mobile: "detail" pane) ── */}
+          <div
+            className={`min-w-0 scroll-mt-4 space-y-4 lg:block ${
+              mobilePane === "detail" ? "block" : "hidden"
+            }`}
+            ref={studioPaneRef}
+          >
+            <div className="sticky top-2 z-20 lg:hidden">
+              <button
+                className="field-button secondary inline-flex min-h-[44px] w-full items-center justify-center gap-2 px-4 shadow-sm backdrop-blur"
+                onClick={returnToRoomList}
+                type="button"
+              >
+                <ArrowLeft aria-hidden className="h-4 w-4" />
+                All Room Templates ({rooms.length})
+              </button>
+            </div>
             {!selectedRoom ? (
               <div className={panelClass}>
                 <p className="text-sm text-slate-500">
@@ -794,10 +851,10 @@ export function AdminTemplatesPage() {
               <>
                 {/* Room Template Detail Card */}
                 <section className={panelClass}>
-                  <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-xl font-extrabold text-slate-950">
+                  <div className="mb-3 flex min-w-0 flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <h2 className="min-w-0 break-words text-lg font-extrabold text-slate-950 sm:text-xl">
                           {selectedRoom.name}
                         </h2>
                         <span className="pill-badge neutral">
@@ -817,7 +874,7 @@ export function AdminTemplatesPage() {
                     </div>
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,0.6fr)_minmax(0,1fr)]">
                     <label className="block text-sm font-semibold text-slate-700">
                       Room name
                       <input
@@ -842,7 +899,7 @@ export function AdminTemplatesPage() {
                     <label className="block text-sm font-semibold text-slate-700">
                       Generation mode
                       <select
-                        className="input mt-1"
+                        className="input mt-1 w-full min-w-0 max-w-full truncate"
                         onChange={(event) =>
                           setRoomForm((current) => ({
                             ...current,
@@ -879,7 +936,7 @@ export function AdminTemplatesPage() {
                     />
                   </label>
 
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                  <div className="mt-4 flex min-w-0 flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
                     <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-slate-700">
                       <input
                         checked={roomForm.isActive}
@@ -944,20 +1001,20 @@ export function AdminTemplatesPage() {
 
                 {/* Quick + Add Task Bar */}
                 <section className={panelClass}>
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <div>
+                  <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
                       <h3 className="text-base font-extrabold text-slate-950">Quick Add Task</h3>
                       <p className="text-xs text-slate-500">
                         Add cleaning or inspection steps to {selectedRoom.name}.
                       </p>
                     </div>
-                    <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1">
+                    <div className="grid w-full grid-cols-2 rounded-xl border border-slate-200 bg-slate-100 p-1 sm:inline-flex sm:w-auto">
                       {(["CLEANING", "INSPECTION"] as ChecklistType[]).map((type) => {
                         const active = newTaskForm.checklistType === type;
                         return (
                           <button
                             key={type}
-                            className={`min-h-[38px] rounded-lg px-3.5 text-xs font-extrabold uppercase tracking-wider transition ${
+                            className={`min-h-[40px] rounded-lg px-3.5 text-xs font-extrabold uppercase tracking-wider whitespace-nowrap transition ${
                               active
                                 ? type === "CLEANING"
                                   ? "bg-brand-600 text-white shadow-xs"
@@ -977,10 +1034,10 @@ export function AdminTemplatesPage() {
                   </div>
 
                   <form
-                    className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_110px_170px_auto]"
+                    className="grid min-w-0 grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)] gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,6.5rem)_minmax(0,10.5rem)_auto]"
                     onSubmit={handleCreateTask}
                   >
-                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                    <label className="col-span-2 block min-w-0 text-xs xl:col-span-1 font-bold uppercase tracking-wider text-slate-600">
                       Task description
                       <input
                         className="input mt-1 font-normal normal-case tracking-normal"
@@ -996,7 +1053,7 @@ export function AdminTemplatesPage() {
                       />
                     </label>
 
-                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                    <label className="block min-w-0 text-xs font-bold uppercase tracking-wider text-slate-600">
                       Sort
                       <input
                         className="input mt-1 font-normal normal-case tracking-normal"
@@ -1011,9 +1068,9 @@ export function AdminTemplatesPage() {
                       />
                     </label>
 
-                    <div className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                    <div className="block min-w-0 text-xs font-bold uppercase tracking-wider text-slate-600">
                       <span>Photos min</span>
-                      <div className="mt-1 flex items-center gap-1">
+                      <div className="mt-1 flex min-w-0 items-center gap-1">
                         <button
                           aria-label="Decrease required photos"
                           className="field-button secondary inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-2"
@@ -1029,7 +1086,7 @@ export function AdminTemplatesPage() {
                         </button>
                         <input
                           aria-label="Required photos minimum"
-                          className="input text-center font-bold tabular-nums"
+                          className="input min-w-0 flex-1 px-1 text-center font-bold tabular-nums"
                           min="0"
                           onChange={(event) =>
                             setNewTaskForm((current) => ({
@@ -1056,9 +1113,9 @@ export function AdminTemplatesPage() {
                       </div>
                     </div>
 
-                    <div className="flex items-end">
+                    <div className="col-span-2 flex items-end xl:col-span-1">
                       <button
-                        className="field-button primary inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 px-4 lg:w-auto"
+                        className="field-button primary inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 px-4 xl:w-auto"
                         disabled={creatingTaskType !== null}
                         type="submit"
                       >
@@ -1070,28 +1127,31 @@ export function AdminTemplatesPage() {
                 </section>
 
                 {/* Checklist View Switcher */}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                  <div className="grid w-full min-w-0 grid-cols-3 gap-0.5 rounded-xl border border-slate-200 bg-white p-1 shadow-2xs sm:inline-flex sm:w-auto">
                     {(
                       [
                         {
                           id: "CLEANING" as TaskViewFilter,
                           label: `Cleaning Checklist (${groupedTasks.CLEANING.length})`,
+                          shortLabel: `Cleaning (${groupedTasks.CLEANING.length})`,
                         },
                         {
                           id: "INSPECTION" as TaskViewFilter,
                           label: `Inspection Checklist (${groupedTasks.INSPECTION.length})`,
+                          shortLabel: `Inspect (${groupedTasks.INSPECTION.length})`,
                         },
                         {
                           id: "ALL" as TaskViewFilter,
                           label: "Side-by-Side",
+                          shortLabel: "Both",
                         },
                       ] as const
                     ).map((option) => (
                       <button
                         key={option.id}
                         aria-pressed={taskView === option.id}
-                        className={`focus-ring min-h-[40px] rounded-lg px-3.5 text-xs font-extrabold transition ${
+                        className={`focus-ring min-h-[44px] min-w-0 truncate rounded-lg px-1.5 text-xs font-extrabold whitespace-nowrap transition sm:px-3.5 ${
                           taskView === option.id
                             ? "bg-slate-900 text-white shadow-xs"
                             : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
@@ -1099,7 +1159,8 @@ export function AdminTemplatesPage() {
                         onClick={() => setTaskView(option.id)}
                         type="button"
                       >
-                        {option.label}
+                        <span className="sm:hidden">{option.shortLabel}</span>
+                        <span className="hidden sm:inline">{option.label}</span>
                       </button>
                     ))}
                   </div>
@@ -1107,8 +1168,8 @@ export function AdminTemplatesPage() {
 
                 {/* Task Studio Columns */}
                 <div
-                  className={`grid gap-4 ${
-                    taskView === "ALL" ? "xl:grid-cols-2" : "grid-cols-1"
+                  className={`grid min-w-0 grid-cols-1 gap-4 ${
+                    taskView === "ALL" ? "xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" : ""
                   }`}
                 >
                   {visibleChecklistTypes.map((type) => {
@@ -1118,7 +1179,7 @@ export function AdminTemplatesPage() {
                     return (
                       <section
                         key={type}
-                        className={`rounded-[24px] border p-4 shadow-sm sm:p-5 ${
+                        className={`min-w-0 rounded-[24px] border p-3 shadow-sm sm:p-5 ${
                           isCleaning
                             ? "border-brand-200 bg-linear-to-b from-brand-50/45 to-white"
                             : "border-cyan-200 bg-linear-to-b from-cyan-50/45 to-white"
@@ -1168,7 +1229,7 @@ export function AdminTemplatesPage() {
                               return (
                                 <div
                                   key={task._id}
-                                  className={`rounded-2xl border bg-white p-3.5 shadow-2xs transition ${
+                                  className={`min-w-0 rounded-2xl border bg-white p-3 shadow-2xs transition sm:p-3.5 ${
                                     isCleaning
                                       ? "border-brand-100 hover:border-brand-300"
                                       : "border-cyan-100 hover:border-cyan-300"
@@ -1219,7 +1280,7 @@ export function AdminTemplatesPage() {
                                     />
                                   </label>
 
-                                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                                  <div className="mt-3 grid min-w-0 grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)] gap-3">
                                     <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
                                       Sort order
                                       <input
@@ -1237,9 +1298,9 @@ export function AdminTemplatesPage() {
                                         value={draft?.sortOrder ?? ""}
                                       />
                                     </label>
-                                    <div className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                                    <div className="block min-w-0 text-xs font-bold uppercase tracking-wider text-slate-600">
                                       <span>Required photos</span>
-                                      <div className="mt-1 flex items-center gap-1">
+                                      <div className="mt-1 flex min-w-0 items-center gap-1">
                                         <button
                                           aria-label="Decrease required photos"
                                           className="field-button secondary inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-2"
@@ -1261,7 +1322,7 @@ export function AdminTemplatesPage() {
                                         </button>
                                         <input
                                           aria-label="Required photos"
-                                          className="input text-center font-bold tabular-nums"
+                                          className="input min-w-0 flex-1 px-1 text-center font-bold tabular-nums"
                                           min="0"
                                           onChange={(event) =>
                                             setTaskDrafts((current) => ({

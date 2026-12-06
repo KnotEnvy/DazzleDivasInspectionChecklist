@@ -613,31 +613,31 @@ export function CompletedInspectionReview({
   return (
     <div className="space-y-4">
       {/* ── Archive Summary & KPI Ribbon ── */}
-      <section className="overflow-hidden rounded-3xl border border-border bg-white shadow-2xs">
+      <section className="min-w-0 overflow-hidden rounded-3xl border border-border bg-white shadow-2xs">
         <div className="border-b border-border/80 bg-[linear-gradient(135deg,#ffffff_0%,#fdf2f8_55%,#ecfeff_100%)] p-4 sm:p-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0 space-y-1.5">
+            <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="pill-badge">{review.checklist_type}</span>
                 <span className="pill-badge success">Completed Archive</span>
               </div>
-              <h2 className="font-display text-2xl font-extrabold tracking-tight text-slate-900">
+              <h2 className="break-words font-display text-xl font-extrabold tracking-tight text-slate-900 sm:text-2xl">
                 {review.property_name}
               </h2>
               <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-sm text-slate-600">
                 {review.property_address ? (
-                  <span className="inline-flex items-center gap-1.5">
-                    <MapPin className="h-4 w-4 shrink-0 text-slate-400" />
-                    {review.property_address}
+                  <span className="flex min-w-0 items-start gap-1.5 break-words">
+                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                    <span className="min-w-0">{review.property_address}</span>
                   </span>
                 ) : null}
                 {review.assignee_name ? (
-                  <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 break-words">
                     <User className="h-4 w-4 shrink-0 text-slate-400" />
                     {review.assignee_name}
                   </span>
                 ) : null}
-                <span className="inline-flex items-center gap-1.5">
+                <span className="inline-flex min-w-0 items-center gap-1.5">
                   <CalendarCheck className="h-4 w-4 shrink-0 text-slate-400" />
                   Completed {formatDateTime(review.inspection_date)}
                 </span>
@@ -676,10 +676,10 @@ export function CompletedInspectionReview({
 
         {/* Batch iPhone / ZIP Photo Export Studio Bar */}
         <div className="p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-100 bg-brand-50/45 p-3.5">
-            <div className="min-w-0">
+          <div className="flex flex-col gap-3 rounded-2xl border border-brand-100 bg-brand-50/45 p-3.5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="min-w-0 flex-1">
               <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-brand-800">
-                <Smartphone className="h-3.5 w-3.5" />
+                <Smartphone className="h-3.5 w-3.5 shrink-0" />
                 iPhone &amp; ZIP Photo Export Studio
               </p>
               <p className="mt-0.5 text-xs text-slate-600">
@@ -688,25 +688,25 @@ export function CompletedInspectionReview({
                 into one archive.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center lg:shrink-0">
               <button
-                className="field-button primary inline-flex items-center gap-2 px-4 text-xs sm:text-sm"
+                className="field-button primary inline-flex w-full items-center justify-center gap-2 px-4 text-xs sm:w-auto sm:text-sm"
                 disabled={allPhotosWithUrl.length === 0 || exportBusy}
                 onClick={() => void handleDownloadMany(allPhotosWithUrl, review.property_name)}
                 type="button"
               >
-                <Download className="h-4 w-4" />
+                <Download className="h-4 w-4 shrink-0" />
                 {downloadingAll
                   ? "Saving iPhone Photos..."
                   : `Save All for iPhone (${allPhotosWithUrl.length})`}
               </button>
               <button
-                className="field-button secondary inline-flex items-center gap-2 px-4 text-xs sm:text-sm"
+                className="field-button secondary inline-flex w-full items-center justify-center gap-2 px-4 text-xs sm:w-auto sm:text-sm"
                 disabled={allPhotosWithUrl.length === 0 || exportBusy}
                 onClick={() => void handleDownloadZip(allPhotosWithUrl, review.property_name)}
                 type="button"
               >
-                <Archive className="h-4 w-4" />
+                <Archive className="h-4 w-4 shrink-0" />
                 {zipProgress
                   ? `Packing ZIP ${zipProgress.done}/${zipProgress.total}...`
                   : "Download ZIP"}
@@ -719,7 +719,7 @@ export function CompletedInspectionReview({
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-brand-700">
                 Checklist Notes
               </p>
-              <p className="mt-1 whitespace-pre-line text-sm text-slate-700">{review.notes}</p>
+              <p className="mt-1 whitespace-pre-line break-words text-sm text-slate-700">{review.notes}</p>
             </div>
           ) : null}
         </div>
@@ -727,12 +727,12 @@ export function CompletedInspectionReview({
 
       {/* ── Flagged Issues Audit Callouts ── */}
       {flaggedIssues.length > 0 ? (
-        <section className="rounded-3xl border border-rose-200 bg-rose-50/70 p-4 sm:p-5">
+        <section className="min-w-0 rounded-3xl border border-rose-200 bg-rose-50/70 p-4 sm:p-5">
           <div className="mb-3 flex items-center gap-2">
-            <div className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-rose-100 text-rose-700">
+            <div className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-700">
               <TriangleAlert className="h-4 w-4" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h3 className="font-display text-base font-extrabold text-rose-950">
                 {flaggedIssues.length} Flagged Issue{flaggedIssues.length === 1 ? "" : "s"} to
                 Follow Up
@@ -746,20 +746,20 @@ export function CompletedInspectionReview({
             {flaggedIssues.map((issue) => (
               <li
                 key={issue.key}
-                className="rounded-2xl border border-rose-200 bg-white p-3.5 shadow-2xs"
+                className="min-w-0 rounded-2xl border border-rose-200 bg-white p-3.5 shadow-2xs"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <p className="font-bold text-rose-950">{issue.description}</p>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <p className="min-w-0 flex-1 break-words font-bold text-rose-950">{issue.description}</p>
                   <button
-                    className="inline-flex min-h-[44px] shrink-0 items-center rounded-full bg-rose-100 px-3 text-xs font-bold text-rose-800 transition hover:bg-rose-200"
+                    className="inline-flex min-h-[44px] max-w-full shrink-0 items-center rounded-full bg-rose-100 px-3 text-xs font-bold text-rose-800 transition hover:bg-rose-200"
                     onClick={() => focusRoom(issue.roomId)}
                     type="button"
                   >
-                    {issue.roomName}
+                    <span className="truncate">{issue.roomName}</span>
                   </button>
                 </div>
                 {issue.notes ? (
-                  <p className="mt-1.5 rounded-xl bg-rose-50 px-2.5 py-1.5 text-sm text-rose-900">
+                  <p className="mt-1.5 break-words rounded-xl bg-rose-50 px-2.5 py-1.5 text-sm text-rose-900">
                     {issue.notes}
                   </p>
                 ) : null}
@@ -771,11 +771,11 @@ export function CompletedInspectionReview({
 
       {/* ── Room Evidence Gallery & Task Audit ── */}
       <section
-        className="scroll-mt-4 rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5"
+        className="min-w-0 scroll-mt-4 rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5"
         id="completed-review-gallery"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="min-w-0">
             <h3 className="font-display text-lg font-extrabold tracking-tight text-slate-900">
               Room Photos &amp; Task Audit
             </h3>
@@ -785,9 +785,9 @@ export function CompletedInspectionReview({
           </div>
 
           {isFiltered && filteredPhotosWithUrl.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
               <button
-                className="field-button secondary inline-flex items-center gap-1.5 px-3.5 text-xs"
+                className="field-button secondary inline-flex items-center justify-center gap-1.5 px-2.5 text-xs sm:px-3.5"
                 disabled={exportBusy}
                 onClick={() =>
                   void handleDownloadMany(
@@ -799,11 +799,11 @@ export function CompletedInspectionReview({
                 }
                 type="button"
               >
-                <Download className="h-3.5 w-3.5" />
-                Save {filteredPhotosWithUrl.length} Shown
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Save {filteredPhotosWithUrl.length} Shown</span>
               </button>
               <button
-                className="field-button secondary inline-flex items-center gap-1.5 px-3.5 text-xs"
+                className="field-button secondary inline-flex items-center justify-center gap-1.5 px-2.5 text-xs sm:px-3.5"
                 disabled={exportBusy}
                 onClick={() =>
                   void handleDownloadZip(
@@ -815,8 +815,8 @@ export function CompletedInspectionReview({
                 }
                 type="button"
               >
-                <Archive className="h-3.5 w-3.5" />
-                ZIP {filteredPhotosWithUrl.length} Shown
+                <Archive className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">ZIP {filteredPhotosWithUrl.length} Shown</span>
               </button>
             </div>
           ) : null}
@@ -825,7 +825,7 @@ export function CompletedInspectionReview({
         {/* Room filter / jump pills */}
         <div
           aria-label="Filter by room"
-          className="-mx-1 mt-3.5 flex gap-2 overflow-x-auto px-1 pb-1"
+          className="-mx-1 mt-3.5 flex gap-2 overflow-x-auto px-1 pb-1 scrollbar-none"
           role="tablist"
         >
           <RoomTab
@@ -848,13 +848,13 @@ export function CompletedInspectionReview({
         </div>
 
         {/* Kind filters */}
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          <Filter aria-hidden="true" className="mr-1 h-4 w-4 text-slate-400" />
+        <div className="-mx-1 mt-3 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap px-1 pb-1 scrollbar-none sm:flex-wrap sm:overflow-visible sm:pb-0">
+          <Filter aria-hidden="true" className="mr-1 h-4 w-4 shrink-0 text-slate-400" />
           {KIND_FILTERS.map((filter) => (
             <button
               key={filter.value}
               aria-pressed={kindFilter === filter.value}
-              className={`min-h-[44px] rounded-full px-3.5 text-xs font-bold transition disabled:opacity-40 ${
+              className={`min-h-[44px] shrink-0 rounded-full px-3.5 text-xs font-bold transition disabled:opacity-40 ${
                 kindFilter === filter.value
                   ? filter.value === "ISSUE"
                     ? "bg-rose-600 text-white shadow-2xs"
@@ -887,11 +887,11 @@ export function CompletedInspectionReview({
             return (
               <div
                 key={room.room_inspection_id}
-                className="rounded-2xl border border-border bg-slate-50/55 p-3.5 sm:p-4"
+                className="min-w-0 rounded-2xl border border-border bg-slate-50/55 p-3.5 sm:p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 pb-3">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <h4 className="truncate font-display text-base font-extrabold text-slate-900">
+                    <h4 className="min-w-0 break-words font-display text-base font-extrabold text-slate-900">
                       {room.room_name}
                     </h4>
                     {room.issue_count > 0 ? (
@@ -940,7 +940,7 @@ export function CompletedInspectionReview({
                 </div>
 
                 {room.notes ? (
-                  <p className="mt-3 rounded-xl border border-brand-100 bg-white px-3.5 py-2.5 text-sm text-slate-700">
+                  <p className="mt-3 break-words rounded-xl border border-brand-100 bg-white px-3.5 py-2.5 text-sm text-slate-700">
                     <span className="font-bold text-brand-700">Room note: </span>
                     {room.notes}
                   </p>
@@ -970,14 +970,14 @@ export function CompletedInspectionReview({
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <p
-                              className={`font-semibold ${
+                              className={`min-w-0 break-words font-semibold ${
                                 task.has_issue ? "text-rose-950" : "text-slate-800"
                               }`}
                             >
                               {task.description}
                             </p>
                             <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
                                 task.has_issue
                                   ? "bg-rose-100 text-rose-800"
                                   : task.completed
@@ -993,7 +993,7 @@ export function CompletedInspectionReview({
                             </span>
                           </div>
                           {task.issue_notes ? (
-                            <p className="mt-1 text-xs font-medium text-rose-900">
+                            <p className="mt-1 break-words text-xs font-medium text-rose-900">
                               {task.issue_notes}
                             </p>
                           ) : null}
@@ -1018,7 +1018,7 @@ export function CompletedInspectionReview({
                         <button
                           key={photo.photo_id}
                           aria-label={`View ${photo.export_file_name}`}
-                          className="group relative aspect-square overflow-hidden rounded-2xl bg-slate-200 shadow-2xs ring-1 ring-black/5 transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                          className="group relative aspect-square min-w-0 overflow-hidden rounded-2xl bg-slate-200 shadow-2xs ring-1 ring-black/5 transition hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
                           onClick={() => openPhoto(photo)}
                           type="button"
                         >
@@ -1100,12 +1100,12 @@ function StatTile({
             ? "border-cyan-200/80 bg-white text-cyan-700"
             : "border-border bg-white text-slate-600";
   return (
-    <div className={`rounded-2xl border p-3.5 shadow-2xs ${toneClass}`}>
-      <p className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider">
-        {icon}
-        {label}
+    <div className={`min-w-0 rounded-2xl border p-3 shadow-2xs sm:p-3.5 ${toneClass}`}>
+      <p className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase leading-tight tracking-wider sm:text-[11px]">
+        <span className="shrink-0">{icon}</span>
+        <span className="min-w-0 truncate">{label}</span>
       </p>
-      <p className="mt-1 text-xl font-black tabular-nums text-slate-900">{value}</p>
+      <p className="mt-1 break-words text-lg font-black tabular-nums text-slate-900 sm:text-xl">{value}</p>
     </div>
   );
 }
@@ -1209,14 +1209,14 @@ function PhotoLightbox({
     <div
       aria-label={`${photo.room_name} photo ${index + 1} of ${total}`}
       aria-modal="true"
-      className="animate-fade-in fixed inset-0 z-[60] flex flex-col bg-slate-950/95 text-white"
+      className="animate-fade-in fixed inset-0 z-[60] flex h-[100dvh] flex-col bg-slate-950/95 text-white"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
       role="dialog"
     >
-      <div className="flex items-center justify-between gap-3 px-4 py-3">
-        <div className="min-w-0">
+      <div className="flex items-center justify-between gap-3 pb-3 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-bold">
             {photo.room_name} &middot; {photoKindOf(photo)}
           </p>
@@ -1224,7 +1224,7 @@ function PhotoLightbox({
             {index + 1} of {total}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {photo.url ? (
             <button
               aria-label={zoomed ? "Reset photo zoom" : "Zoom in photo"}
@@ -1238,7 +1238,7 @@ function PhotoLightbox({
           ) : null}
           <button
             aria-label="Close photo viewer"
-            className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20"
             onClick={onClose}
             ref={closeRef}
             type="button"
@@ -1270,7 +1270,7 @@ function PhotoLightbox({
         {hasPrev ? (
           <button
             aria-label="Previous photo"
-            className="absolute left-2 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 transition hover:bg-black/75"
+            className="absolute left-[max(0.5rem,env(safe-area-inset-left))] top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 transition hover:bg-black/75"
             onClick={() => onNavigate(index - 1)}
             type="button"
           >
@@ -1280,7 +1280,7 @@ function PhotoLightbox({
         {hasNext ? (
           <button
             aria-label="Next photo"
-            className="absolute right-2 top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 transition hover:bg-black/75"
+            className="absolute right-[max(0.5rem,env(safe-area-inset-right))] top-1/2 flex h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 transition hover:bg-black/75"
             onClick={() => onNavigate(index + 1)}
             type="button"
           >
@@ -1289,32 +1289,32 @@ function PhotoLightbox({
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <div className="flex flex-col gap-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
         <div className="min-w-0 text-xs text-slate-400">
           <p className="truncate font-semibold text-slate-200">{photo.export_file_name}</p>
-          <p>
+          <p className="truncate">
             Captured {formatDateTime(photo.captured_at)} &middot; {formatFileSize(photo.file_size)}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:shrink-0">
           <a
-            className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-white/10 px-3.5 text-sm font-bold transition hover:bg-white/20 ${
+            className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 text-xs font-bold whitespace-nowrap transition hover:bg-white/20 sm:px-3.5 sm:text-sm ${
               photo.url ? "" : "pointer-events-none opacity-50"
             }`}
             href={photo.url ?? undefined}
             rel="noreferrer"
             target="_blank"
           >
-            <ExternalLink className="h-4 w-4" />
+            <ExternalLink className="h-4 w-4 shrink-0" />
             Open Original
           </a>
           <button
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-brand-600 px-3.5 text-sm font-bold transition hover:bg-brand-700 disabled:opacity-60"
+            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-brand-600 px-3 text-xs font-bold whitespace-nowrap transition hover:bg-brand-700 disabled:opacity-60 sm:px-3.5 sm:text-sm"
             disabled={!photo.url || downloading}
             onClick={onSave}
             type="button"
           >
-            <Download className="h-4 w-4" />
+            <Download className="h-4 w-4 shrink-0" />
             {downloading ? "Saving..." : "Save Phone Size"}
           </button>
         </div>

@@ -11,40 +11,75 @@ export default defineConfig({
     VitePWA({
       registerType: "autoUpdate",
       injectRegister: "auto",
-      includeAssets: ["icon-192.svg", "icon-512.svg"],
+      includeAssets: [
+        "apple-touch-icon.png",
+        "favicon-32x32.png",
+        "pink-dazzleLogo.WEBP",
+        "icon-192.svg",
+        "icon-512.svg",
+      ],
       manifest: {
-        name: "Dazzle Divas Field Checklist",
-        short_name: "DazzleField",
-        description: "Offline-ready cleaning and inspection checklists for field teams.",
-        theme_color: "#be185d",
-        background_color: "#f8fafc",
+        id: "/",
+        name: "Dazzle Divas Cleaning Hub",
+        short_name: "Dazzle Divas",
+        description: "Mobile-first field checklists, schedules, and operations for Dazzle Divas.",
+        theme_color: "#fdf2f8",
+        background_color: "#fdf2f8",
         display: "standalone",
+        orientation: "portrait-primary",
         start_url: "/",
         scope: "/",
         icons: [
           {
-            src: "icon-192.svg",
+            src: "pwa-192x192.png",
             sizes: "192x192",
-            type: "image/svg+xml",
-            purpose: "any"
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: "pwa-512x512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: "pwa-maskable-512x512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "maskable",
           },
           {
             src: "icon-512.svg",
-            sizes: "512x512",
+            sizes: "any",
             type: "image/svg+xml",
-            purpose: "any maskable"
-          }
-        ]
+            purpose: "any",
+          },
+        ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,svg,png,ico,json,webp,WEBP}"],
+        cleanupOutdatedCaches: true,
+        clientsClaim: true,
+        skipWaiting: true,
+        navigateFallback: "/index.html",
+        navigateFallbackDenylist: [/^\/webhooks\//, /^\/api\//],
+        globPatterns: ["**/*.{js,css,html,svg,png,ico,json,webp,WEBP,woff2}"],
         runtimeCaching: [
           {
-            urlPattern: /^https:\/\/[^/]*convex\.cloud\//i,
-            handler: "NetworkFirst",
+            urlPattern: /^https:\/\/fonts\.googleapis\.com\//,
+            method: "GET",
+            handler: "StaleWhileRevalidate",
             options: {
-              cacheName: "convex-runtime",
-              networkTimeoutSeconds: 5,
+              cacheName: "google-fonts-stylesheets",
+            },
+          },
+          {
+            urlPattern: /^https:\/\/fonts\.gstatic\.com\//,
+            method: "GET",
+            handler: "CacheFirst",
+            options: {
+              cacheName: "google-fonts-files",
+              expiration: { maxAgeSeconds: 365 * 24 * 60 * 60 },
+              cacheableResponse: { statuses: [0, 200] },
             },
           },
         ],

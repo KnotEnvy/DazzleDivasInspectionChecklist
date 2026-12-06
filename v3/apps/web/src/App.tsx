@@ -38,6 +38,9 @@ const HistoryPage = lazy(() =>
 const AdminPage = lazy(() =>
   import("@/routes/AdminPage").then((module) => ({ default: module.AdminPage }))
 );
+const AdminCopilotPage = lazy(() =>
+  import("@/routes/AdminCopilotPage").then((module) => ({ default: module.AdminCopilotPage }))
+);
 const AdminPropertiesPage = lazy(() =>
   import("@/routes/AdminPropertiesPage").then((module) => ({
     default: module.AdminPropertiesPage,
@@ -165,6 +168,14 @@ export default function App() {
             element={
               <RoleGuard role="ADMIN">
                 {withSuspense(<AdminPage />)}
+              </RoleGuard>
+            }
+          />
+          <Route
+            path="admin/copilot"
+            element={
+              <RoleGuard role="ADMIN">
+                {withSuspense(<AdminCopilotPage />)}
               </RoleGuard>
             }
           />

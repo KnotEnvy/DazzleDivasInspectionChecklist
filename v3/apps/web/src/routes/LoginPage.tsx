@@ -88,16 +88,16 @@ export function LoginPage() {
   }
 
   return (
-    <div className="relative isolate flex min-h-[100dvh] items-center justify-center overflow-hidden px-4 py-8 sm:py-12">
+    <div className="relative isolate flex min-h-[100dvh] items-center justify-center overflow-hidden px-3.5 py-4 sm:px-4 sm:py-10">
       {/* Ambient aurora */}
       <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
         <div className="animate-aurora absolute -inset-[15%]" style={AURORA_STYLE} />
       </div>
 
-      <div className="w-full max-w-[960px]">
+      <div className="w-full min-w-0 max-w-[960px]">
         <div className="surface-elevated animate-scale-in grid overflow-hidden md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]">
           {/* Brand showcase (tablet & desktop) */}
-          <aside className="relative hidden flex-col justify-between overflow-hidden bg-[linear-gradient(150deg,#ec4899_0%,#be185d_48%,#831843_100%)] p-9 text-white md:flex">
+          <aside className="relative hidden min-w-0 flex-col justify-between overflow-hidden bg-[linear-gradient(150deg,#ec4899_0%,#be185d_48%,#831843_100%)] p-9 text-white md:flex">
             <div
               aria-hidden
               className="pointer-events-none absolute inset-0 opacity-90"
@@ -158,15 +158,15 @@ export function LoginPage() {
           </aside>
 
           {/* Sign-in */}
-          <div className="flex flex-col justify-center p-6 sm:p-9 md:p-10">
-            <div className="mb-6 flex flex-wrap items-center justify-center gap-3 md:hidden">
-              <span className="logo-halo animate-pop flex h-20 w-20 shrink-0 items-center justify-center rounded-[26px] p-1">
+          <div className="flex min-w-0 flex-col justify-center p-4 sm:p-6 md:p-10">
+            <div className="mb-3 flex flex-wrap items-center justify-center gap-2.5 sm:mb-5 md:hidden">
+              <span className="logo-halo animate-pop flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl p-1 sm:h-16 sm:w-16">
                 <img
                   alt="Dazzle Divas logo"
                   className="h-full w-full object-contain"
-                  height={80}
+                  height={64}
                   src="/pink-dazzleLogo.WEBP"
-                  width={80}
+                  width={64}
                 />
               </span>
               <DazzleButterfly
@@ -180,16 +180,16 @@ export function LoginPage() {
             <p className="text-center text-[11px] font-extrabold uppercase tracking-[0.24em] text-brand-700 md:text-left">
               Dazzle Divas
             </p>
-            <h1 className="mt-1.5 text-center text-[28px] font-bold leading-tight text-slate-900 md:text-left">
+            <h1 className="mt-1 text-center text-2xl font-bold leading-tight text-slate-900 sm:text-[28px] md:mt-1.5 md:text-left">
               Welcome back<span className="text-brand-gradient">.</span>
             </h1>
-            <p className="mt-1.5 text-center text-sm font-medium text-slate-600 md:text-left">
+            <p className="mt-1 text-center text-xs font-medium text-slate-600 sm:text-sm md:mt-1.5 md:text-left">
               Staff sign-in for cleaners, inspectors, and admins.
             </p>
 
-            <form className="mt-7 space-y-4" onSubmit={onSubmit}>
+            <form className="mt-4 space-y-3.5 sm:mt-6 sm:space-y-4" onSubmit={onSubmit}>
               <div>
-                <label className="mb-1.5 block text-sm font-bold text-slate-700" htmlFor="login-email">
+                <label className="mb-1 block text-sm font-bold text-slate-700 sm:mb-1.5" htmlFor="login-email">
                   Email
                 </label>
                 <div className="group relative">
@@ -200,20 +200,19 @@ export function LoginPage() {
                   <input
                     autoComplete="email"
                     autoFocus
-                    className="input"
+                    className="input min-h-[48px] min-w-0 max-w-full pl-11"
                     id="login-email"
                     inputMode="email"
                     name="email"
                     placeholder="you@dazzledivas.com"
                     required
-                    style={{ minHeight: 50, paddingLeft: "2.75rem" }}
                     type="email"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1.5 block text-sm font-bold text-slate-700" htmlFor="login-password">
+                <label className="mb-1 block text-sm font-bold text-slate-700 sm:mb-1.5" htmlFor="login-password">
                   Password
                 </label>
                 <div className="group relative">
@@ -224,7 +223,7 @@ export function LoginPage() {
                   <input
                     aria-describedby={capsLockOn ? "login-capslock" : undefined}
                     autoComplete="current-password"
-                    className="input"
+                    className="input min-h-[48px] min-w-0 max-w-full pl-11 pr-12"
                     id="login-password"
                     minLength={8}
                     name="password"
@@ -233,13 +232,12 @@ export function LoginPage() {
                     onKeyUp={trackCapsLock}
                     placeholder="••••••••"
                     required
-                    style={{ minHeight: 50, paddingLeft: "2.75rem", paddingRight: "3rem" }}
                     type={showPassword ? "text" : "password"}
                   />
                   <button
                     aria-label={showPassword ? "Hide password" : "Show password"}
                     aria-pressed={showPassword}
-                    className="focus-ring absolute right-1.5 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-brand-50 hover:text-brand-700"
+                    className="focus-ring absolute right-1 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-brand-50 hover:text-brand-700"
                     onClick={() => setShowPassword(!showPassword)}
                     type="button"
                   >
@@ -254,9 +252,8 @@ export function LoginPage() {
               </div>
 
               <button
-                className="field-button primary group flex w-full items-center justify-center gap-2 text-[15px]"
+                className="field-button primary group flex min-h-[48px] w-full items-center justify-center gap-2 text-[15px] sm:min-h-[50px]"
                 disabled={pending}
-                style={{ minHeight: 50 }}
                 type="submit"
               >
                 {pending ? (
@@ -276,14 +273,14 @@ export function LoginPage() {
               </button>
             </form>
 
-            <div className="mt-6 flex items-start gap-2.5 rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3 text-xs leading-relaxed text-slate-600">
+            <div className="mt-4 flex items-start gap-2.5 rounded-2xl border border-slate-200/80 bg-slate-50/80 p-2.5 text-xs leading-relaxed text-slate-600 sm:mt-6 sm:p-3">
               <ShieldCheck aria-hidden className="mt-px h-4 w-4 shrink-0 text-brand-600" />
-              <p>Accounts are provisioned by admin. Open self-signup is disabled for production use.</p>
+              <p className="min-w-0">Accounts are provisioned by admin. Open self-signup is disabled for production use.</p>
             </div>
           </div>
         </div>
 
-        <p className="mt-5 text-center text-xs font-medium text-slate-500">
+        <p className="mt-3.5 text-center text-xs font-medium text-slate-500 sm:mt-5">
           Trouble signing in? Ask your Dazzle Divas admin to reset your access.
         </p>
       </div>

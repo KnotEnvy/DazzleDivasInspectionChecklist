@@ -15,6 +15,8 @@ const headers = {
 const assets = new Map([
   ['/stage/ui.mjs', ['./ui.mjs', 'text/javascript']],
   ['/stage/ui.css', ['./ui.css', 'text/css']],
+  ['/apple-touch-icon.png', ['../apps/web/public/apple-touch-icon.png', 'image/png']],
+  ['/favicon-32x32.png', ['../apps/web/public/favicon-32x32.png', 'image/png']],
   ['/icon-192.svg', ['../apps/web/public/icon-192.svg', 'image/svg+xml']],
 ]);
 const personas = new Map(['owner', 'admin', 'agent', 'worker'].map(role => [role, { id: `fixture-${role}`, role }]));

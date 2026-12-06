@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { LoadingQuip } from "@/components/LoadingQuip";
+import { MotivationBanner } from "@/components/MotivationBanner";
 import { useEdition } from "@/editions/EditionContext";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 
@@ -38,8 +39,12 @@ export function DashboardPage() {
   const WorkerView = workerViews[edition];
 
   return (
-    <Suspense fallback={<RouteSkeleton />}>
-      {isAdmin ? <AdminView userName={user?.name} /> : <WorkerView />}
-    </Suspense>
+    <div className={`mx-auto min-w-0 space-y-3 sm:space-y-4 ${edition === "edition-1" && !isAdmin ? "max-w-2xl" : "max-w-7xl"}`}>
+      {/* Spark of the Day leads every role's home screen in both layout modes. */}
+      <MotivationBanner userName={user?.name} />
+      <Suspense fallback={<RouteSkeleton />}>
+        {isAdmin ? <AdminView userName={user?.name} /> : <WorkerView />}
+      </Suspense>
+    </div>
   );
 }

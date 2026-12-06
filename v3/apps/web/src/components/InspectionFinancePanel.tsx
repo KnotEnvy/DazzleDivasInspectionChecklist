@@ -203,7 +203,7 @@ export function InspectionFinancePanel(props: {
 
   return (
     <section
-      className={`overflow-hidden rounded-3xl border bg-white shadow-sm ${
+      className={`min-w-0 overflow-hidden rounded-3xl border bg-white shadow-sm ${
         locked ? "border-emerald-200/90" : "border-brand-200/80"
       }`}
     >
@@ -215,10 +215,11 @@ export function InspectionFinancePanel(props: {
             : "border-brand-100 bg-[linear-gradient(135deg,#fdf2f8_0%,#ffffff_55%,#fffbeb_100%)]"
         }`}
       >
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3.5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
+          <div className="flex min-w-0 flex-1 flex-wrap items-start gap-3 sm:gap-3.5">
             {locked ? (
               <DazzleButterfly
+                className="shrink-0"
                 celebrateKey={celebrateKey || review.approvedAt || 1}
                 interactive
                 mood="celebrate"
@@ -226,13 +227,13 @@ export function InspectionFinancePanel(props: {
                 whisper="Approved for payroll!"
               />
             ) : (
-              <div className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-brand-100 text-brand-700 shadow-2xs">
-                <Calculator className="h-6 w-6" />
+              <div className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-brand-100 text-brand-700 shadow-2xs sm:h-12 sm:w-12">
+                <Calculator className="h-5 w-5 sm:h-6 sm:w-6" />
               </div>
             )}
 
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-0 flex-[1_1_16rem]">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <span className={locked ? "pill-badge success" : "pill-badge warn"}>
                   {locked ? (
                     <CheckCircle2 className="h-3 w-3" />
@@ -245,13 +246,15 @@ export function InspectionFinancePanel(props: {
                       ? "Pending Review"
                       : "Forecast"}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-full border border-brand-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-brand-800">
-                  <Users className="h-3 w-3" />
-                  {workerLabel}
-                  {splitCount > 1 ? ` · Split ${splitCount} ways` : ""}
+                <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-brand-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-brand-800">
+                  <Users className="h-3 w-3 shrink-0" />
+                  <span className="truncate">
+                    {workerLabel}
+                    {splitCount > 1 ? ` · Split ${splitCount} ways` : ""}
+                  </span>
                 </span>
               </div>
-              <h2 className="mt-1.5 font-display text-xl font-extrabold text-slate-900">
+              <h2 className="mt-1.5 font-display text-lg font-extrabold text-slate-900 sm:text-xl">
                 {tracksRevenue ? "Job Financials & Payroll Approval" : "Inspector Pay Approval"}
               </h2>
               <p className="mt-0.5 text-sm text-slate-600">
@@ -264,11 +267,11 @@ export function InspectionFinancePanel(props: {
 
           {locked && tracksRevenue ? (
             <button
-              className="field-button primary inline-flex items-center gap-2 px-4 text-sm"
+              className="field-button primary inline-flex w-full items-center justify-center gap-2 px-4 text-sm sm:w-auto sm:shrink-0"
               onClick={() => navigate(`/invoices/new?jobId=${review.jobId}`)}
               type="button"
             >
-              <ReceiptText className="h-4 w-4" />
+              <ReceiptText className="h-4 w-4 shrink-0" />
               Create Invoice From Job
             </button>
           ) : null}
@@ -330,9 +333,9 @@ export function InspectionFinancePanel(props: {
         {review.warnings.length > 0 ? (
           <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-950">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-            <div>
+            <div className="min-w-0">
               <p className="font-bold">Review Needed</p>
-              <p className="mt-0.5 text-xs leading-relaxed text-amber-900">
+              <p className="mt-0.5 break-words text-xs leading-relaxed text-amber-900">
                 {review.warnings.join(" ")}
               </p>
             </div>
@@ -342,20 +345,20 @@ export function InspectionFinancePanel(props: {
         {review.missingFields.length > 0 && !locked ? (
           <div className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 p-3.5 text-sm font-semibold text-rose-900">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-            <span>Missing fields before approval: {review.missingFields.join(", ")}</span>
+            <span className="min-w-0 break-words">Missing fields before approval: {review.missingFields.join(", ")}</span>
           </div>
         ) : null}
 
         <div
-          className={`grid gap-3 md:grid-cols-2 ${
+          className={`grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3 ${
             tracksRevenue ? "xl:grid-cols-4" : "xl:grid-cols-3"
           }`}
         >
           {tracksRevenue ? (
-            <label className="rounded-2xl border border-border bg-slate-50/70 p-3 text-xs font-bold uppercase tracking-wider text-slate-600">
+            <label className="min-w-0 rounded-2xl border border-border bg-slate-50/70 p-3 text-xs font-bold uppercase tracking-wider text-slate-600">
               Revenue Amount ($)
               <input
-                className="input mt-1.5 bg-white text-base font-bold text-slate-900"
+                className="input mt-1.5 min-w-0 max-w-full bg-white text-base font-bold text-slate-900"
                 disabled={locked}
                 onChange={(event) =>
                   setDraft((current) => ({ ...current, revenueAmount: event.target.value }))
@@ -367,10 +370,10 @@ export function InspectionFinancePanel(props: {
             </label>
           ) : null}
 
-          <label className="rounded-2xl border border-border bg-slate-50/70 p-3 text-xs font-bold uppercase tracking-wider text-slate-600">
+          <label className="min-w-0 rounded-2xl border border-border bg-slate-50/70 p-3 text-xs font-bold uppercase tracking-wider text-slate-600">
             Room Combo Units
             <input
-              className="input mt-1.5 bg-white text-base font-bold text-slate-900"
+              className="input mt-1.5 min-w-0 max-w-full bg-white text-base font-bold text-slate-900"
               disabled={locked}
               onChange={(event) =>
                 setDraft((current) => ({ ...current, roomComboUnits: event.target.value }))
@@ -381,10 +384,10 @@ export function InspectionFinancePanel(props: {
             />
           </label>
 
-          <label className="rounded-2xl border border-border bg-slate-50/70 p-3 text-xs font-bold uppercase tracking-wider text-slate-600">
+          <label className="min-w-0 rounded-2xl border border-border bg-slate-50/70 p-3 text-xs font-bold uppercase tracking-wider text-slate-600">
             Per-Room Rate ($)
             <input
-              className="input mt-1.5 bg-white text-base font-bold text-slate-900"
+              className="input mt-1.5 min-w-0 max-w-full bg-white text-base font-bold text-slate-900"
               disabled={locked}
               onChange={(event) =>
                 setDraft((current) => ({ ...current, perRoomComboRate: event.target.value }))
@@ -395,10 +398,10 @@ export function InspectionFinancePanel(props: {
             />
           </label>
 
-          <label className="rounded-2xl border border-border bg-slate-50/70 p-3 text-xs font-bold uppercase tracking-wider text-slate-600">
+          <label className="min-w-0 rounded-2xl border border-border bg-slate-50/70 p-3 text-xs font-bold uppercase tracking-wider text-slate-600">
             Unit Bonus ($)
             <input
-              className="input mt-1.5 bg-white text-base font-bold text-slate-900"
+              className="input mt-1.5 min-w-0 max-w-full bg-white text-base font-bold text-slate-900"
               disabled={locked}
               onChange={(event) =>
                 setDraft((current) => ({ ...current, unitBonus: event.target.value }))
@@ -413,7 +416,7 @@ export function InspectionFinancePanel(props: {
         <label className="block text-sm font-semibold text-slate-700">
           Admin Notes
           <textarea
-            className="input mt-1 min-h-24"
+            className="input mt-1 min-h-24 min-w-0 max-w-full"
             disabled={locked}
             onChange={(event) =>
               setDraft((current) => ({ ...current, adminNotes: event.target.value }))
@@ -426,7 +429,7 @@ export function InspectionFinancePanel(props: {
         {/* Payroll Guardrail */}
         <div className="flex items-start gap-2 rounded-2xl border border-cyan-200/70 bg-cyan-50/60 px-3.5 py-2.5 text-xs font-semibold text-cyan-950">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-700" />
-          <span>
+          <span className="min-w-0">
             Approving locks this snapshot as <strong>approved for payroll</strong> (not a payout
             record). Multi-cleaner jobs split combo rooms, units, and payroll evenly across{" "}
             {splitCount > 1 ? `all ${splitCount} assigned workers` : "assigned workers"}.
@@ -435,41 +438,43 @@ export function InspectionFinancePanel(props: {
 
         {/* Action Controls */}
         {!locked ? (
-          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
             <button
-              className="field-button go inline-flex items-center gap-2 px-5 text-sm"
+              className="field-button go inline-flex w-full items-center justify-center gap-2 px-5 text-sm sm:w-auto"
               disabled={approving || !canApproveNow}
               onClick={() => void onApprove(draft)}
               type="button"
             >
-              <CheckCircle2 className="h-4 w-4" />
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
               {approving ? "Approving..." : "Approve Financials"}
             </button>
             <button
-              className="field-button secondary inline-flex items-center gap-2 px-4 text-sm"
+              className="field-button secondary inline-flex w-full items-center justify-center gap-2 px-4 text-sm sm:w-auto"
               disabled={saving}
               onClick={() => void onSave(draft)}
               type="button"
             >
-              <Save className="h-4 w-4" />
+              <Save className="h-4 w-4 shrink-0" />
               {saving ? "Saving..." : "Save Draft"}
             </button>
           </div>
         ) : (
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="inline-flex items-center gap-2 text-sm font-extrabold text-emerald-950">
-                <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                Approved for payroll{" "}
-                {review.approvedAt ? `on ${new Date(review.approvedAt).toLocaleString()}` : ""}
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+              <p className="flex items-start gap-2 text-sm font-extrabold text-emerald-950">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+                <span className="min-w-0 break-words">
+                  Approved for payroll{" "}
+                  {review.approvedAt ? `on ${new Date(review.approvedAt).toLocaleString()}` : ""}
+                </span>
               </p>
               {tracksRevenue ? (
                 <button
-                  className="field-button primary inline-flex items-center gap-2 px-4 text-xs"
+                  className="field-button primary inline-flex w-full items-center justify-center gap-2 px-4 text-xs sm:w-auto sm:shrink-0"
                   onClick={() => navigate(`/invoices/new?jobId=${review.jobId}`)}
                   type="button"
                 >
-                  <ReceiptText className="h-4 w-4" />
+                  <ReceiptText className="h-4 w-4 shrink-0" />
                   Create Invoice From Job
                 </button>
               ) : null}
@@ -483,19 +488,19 @@ export function InspectionFinancePanel(props: {
                 <label className="block text-xs font-bold text-slate-700">
                   Unlock Reason (required for audit log)
                   <textarea
-                    className="input mt-1 min-h-20 bg-white text-sm"
+                    className="input mt-1 min-h-20 min-w-0 max-w-full bg-white text-sm"
                     onChange={(event) => setUnlockReason(event.target.value)}
                     placeholder="Explain why this approved record needs editing..."
                     value={unlockReason}
                   />
                 </label>
                 <button
-                  className="field-button secondary inline-flex items-center gap-2 px-4 text-sm"
+                  className="field-button secondary inline-flex w-full items-center justify-center gap-2 px-4 text-sm sm:w-auto"
                   disabled={unlocking || unlockReason.trim().length === 0}
                   onClick={() => void onUnlock(unlockReason.trim())}
                   type="button"
                 >
-                  <LockOpen className="h-4 w-4" />
+                  <LockOpen className="h-4 w-4 shrink-0" />
                   {unlocking ? "Unlocking..." : "Unlock For Edit"}
                 </button>
               </div>
@@ -540,15 +545,15 @@ function SummaryTile({
   }[tone];
 
   return (
-    <div className={`rounded-2xl border p-3 shadow-2xs ${styles.card}`}>
+    <div className={`min-w-0 rounded-2xl border p-3 shadow-2xs ${styles.card}`}>
       <p
-        className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider ${styles.badge}`}
+        className={`flex items-center gap-1.5 text-[10px] font-extrabold uppercase leading-tight tracking-wider sm:text-[11px] ${styles.badge}`}
       >
-        {icon}
-        {label}
+        <span className="shrink-0">{icon}</span>
+        <span className="min-w-0 truncate">{label}</span>
       </p>
-      <p className="mt-1 text-lg font-black tabular-nums text-slate-900">{value}</p>
-      {detail ? <p className="mt-0.5 text-[11px] leading-snug text-slate-500">{detail}</p> : null}
+      <p className="mt-1 break-words text-base font-black tabular-nums text-slate-900 sm:text-lg">{value}</p>
+      {detail ? <p className="mt-0.5 break-words text-[11px] leading-snug text-slate-500">{detail}</p> : null}
     </div>
   );
 }

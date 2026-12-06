@@ -119,24 +119,24 @@ export function NewChecklistPage() {
   }
 
   return (
-    <div className="animate-fade-in mx-auto max-w-2xl space-y-5">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">Start New Checklist</h1>
-          <p className="text-sm text-slate-600">
+    <div className="animate-fade-in mx-auto max-w-2xl space-y-4 sm:space-y-5">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-xl font-bold sm:text-2xl">Start New Checklist</h1>
+          <p className="mt-0.5 text-xs text-slate-600 sm:text-sm">
             Pick the property and checklist type. If you are offline, the checklist is queued and synced later.
           </p>
         </div>
-        <DazzleButterfly interactive mood={pending ? "flutter" : "idle"} size="sm" />
+        <DazzleButterfly className="shrink-0" interactive mood={pending ? "flutter" : "idle"} size="sm" />
       </div>
 
       {!isOnline ? (
         <div
-          className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-sm font-semibold text-amber-900"
+          className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900 sm:p-3.5 sm:text-sm"
           role="status"
         >
           <WifiOff aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
-          <p>You are offline. This checklist stays on this device and syncs when the connection is back.</p>
+          <p className="min-w-0">You are offline. This checklist stays on this device and syncs when the connection is back.</p>
         </div>
       ) : null}
 
@@ -152,13 +152,13 @@ export function NewChecklistPage() {
           heading="No properties available"
         />
       ) : (
-        <form className="space-y-6" onSubmit={handleSubmit}>
+        <form className="space-y-4 rounded-2xl border border-border bg-white p-4 shadow-2xs sm:space-y-6 sm:p-6" onSubmit={handleSubmit}>
           <section className="space-y-2.5">
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-sm font-bold text-slate-700" id="checklist-property-label">
                 Property
               </h2>
-              <span className="text-xs font-semibold text-slate-500">{sortedProperties.length} assigned</span>
+              <span className="shrink-0 text-xs font-semibold text-slate-500">{sortedProperties.length} assigned</span>
             </div>
 
             <div className="relative">
@@ -168,7 +168,7 @@ export function NewChecklistPage() {
               />
               <input
                 aria-label="Search properties"
-                className="input min-h-[48px] pl-11"
+                className="input min-h-[48px] min-w-0 max-w-full pl-11"
                 onChange={(event) => setPropertySearch(event.target.value)}
                 placeholder="Search by property name"
                 type="search"
@@ -178,11 +178,11 @@ export function NewChecklistPage() {
 
             <div
               aria-labelledby="checklist-property-label"
-              className="grid max-h-[320px] gap-2 overflow-y-auto pr-1"
+              className="grid max-h-[250px] gap-2 overflow-y-auto pr-1 sm:max-h-[320px]"
               role="group"
             >
               {filteredProperties.length === 0 ? (
-                <p className="rounded-2xl border border-dashed border-border bg-white p-4 text-sm text-slate-500">
+                <p className="break-words rounded-2xl border border-dashed border-border bg-white p-4 text-sm text-slate-500">
                   No property matches “{propertySearch.trim()}”.
                 </p>
               ) : (
@@ -191,7 +191,7 @@ export function NewChecklistPage() {
                   return (
                     <button
                       aria-pressed={selected}
-                      className={`focus-ring flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl border-2 px-4 py-3 text-left text-[15px] font-semibold transition ${
+                      className={`focus-ring flex min-h-[48px] w-full min-w-0 items-center justify-between gap-3 rounded-2xl border-2 px-3.5 py-2.5 text-left text-sm font-semibold transition sm:min-h-[52px] sm:px-4 sm:py-3 sm:text-[15px] ${
                         selected
                           ? "border-brand-500 bg-brand-50 text-brand-800 shadow-sm"
                           : "border-border bg-white text-slate-800 hover:border-brand-300"
@@ -200,7 +200,7 @@ export function NewChecklistPage() {
                       onClick={() => setPropertyId(property._id)}
                       type="button"
                     >
-                      <span className="min-w-0 truncate">{property.name}</span>
+                      <span className="min-w-0 break-words leading-snug">{property.name}</span>
                       {selected ? <Check aria-hidden className="h-5 w-5 shrink-0 text-brand-600" /> : null}
                     </button>
                   );
@@ -213,14 +213,14 @@ export function NewChecklistPage() {
             <h2 className="text-sm font-bold text-slate-700" id="checklist-type-label">
               Checklist type
             </h2>
-            <div aria-labelledby="checklist-type-label" className="grid gap-3 sm:grid-cols-2" role="radiogroup">
+            <div aria-labelledby="checklist-type-label" className="grid gap-2.5 sm:grid-cols-2 sm:gap-3" role="radiogroup">
               {CHECKLIST_TYPES.map((item) => {
                 const selected = type === item;
                 const copy = CHECKLIST_TYPE_COPY[item];
                 const Icon = copy.icon;
                 return (
                   <label
-                    className={`focus-within:ring-2 focus-within:ring-brand-300 flex min-h-[64px] cursor-pointer items-center gap-3.5 rounded-2xl border-2 p-4 transition ${
+                    className={`focus-within:ring-2 focus-within:ring-brand-300 flex min-h-[60px] min-w-0 cursor-pointer items-center gap-3 rounded-2xl border-2 p-3.5 transition sm:min-h-[64px] sm:gap-3.5 sm:p-4 ${
                       selected
                         ? "border-brand-500 bg-brand-50 shadow-sm"
                         : "border-border bg-white hover:border-brand-300"
@@ -236,15 +236,15 @@ export function NewChecklistPage() {
                       value={item}
                     />
                     <span
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl sm:h-11 sm:w-11 ${
                         selected ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-500"
                       }`}
                     >
                       <Icon aria-hidden className="h-5 w-5" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block text-base font-extrabold tracking-wide text-slate-900">{item}</span>
-                      <span className="block text-xs font-medium text-slate-600">{copy.body}</span>
+                      <span className="block text-sm font-extrabold tracking-wide text-slate-900 sm:text-base">{item}</span>
+                      <span className="block break-words text-xs font-medium text-slate-600">{copy.body}</span>
                     </span>
                     {selected ? <Check aria-hidden className="h-5 w-5 shrink-0 text-brand-600" /> : null}
                   </label>
@@ -255,7 +255,7 @@ export function NewChecklistPage() {
 
           <div className="space-y-2">
             <button
-              className="field-button go flex min-h-[56px] w-full items-center justify-center gap-2 px-5 text-base"
+              className="field-button go flex min-h-[52px] w-full items-center justify-center gap-2 px-5 text-base sm:min-h-[56px]"
               disabled={pending}
               type="submit"
             >

@@ -56,6 +56,7 @@ export function EditionSwitcher({ isAdmin = false }: { isAdmin?: boolean }) {
   const [infoOpen, setInfoOpen] = useState(false);
   const [switchPulse, setSwitchPulse] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const closeInfo = useCallback(() => setInfoOpen(false), []);
   useClickOutside(containerRef, closeInfo);
 
@@ -65,6 +66,7 @@ export function EditionSwitcher({ isAdmin = false }: { isAdmin?: boolean }) {
       if (event.key === "Escape") setInfoOpen(false);
     }
     document.addEventListener("keydown", onKey);
+    closeButtonRef.current?.focus({ preventScroll: true });
     return () => document.removeEventListener("keydown", onKey);
   }, [infoOpen]);
 
@@ -79,10 +81,10 @@ export function EditionSwitcher({ isAdmin = false }: { isAdmin?: boolean }) {
     <div ref={containerRef} className="relative">
       <div
         aria-label="Workspace experience"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white/90 px-2.5 py-1.5 shadow-[0_6px_20px_-14px_rgba(15,23,42,0.35)] backdrop-blur"
+        className="flex min-w-0 flex-nowrap items-center justify-between gap-2 rounded-2xl border border-slate-200/90 bg-white/90 py-1 pl-2 pr-1 shadow-[0_6px_20px_-14px_rgba(15,23,42,0.35)] backdrop-blur sm:px-2.5 sm:py-1.5"
         role="region"
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
           <DazzleButterfly
             celebrateKey={switchPulse}
             interactive
@@ -91,9 +93,9 @@ export function EditionSwitcher({ isAdmin = false }: { isAdmin?: boolean }) {
             size="xs"
           />
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-slate-500">
-                Layout Mode
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate text-[10px] font-extrabold uppercase tracking-[0.14em] text-slate-500 sm:tracking-[0.18em]">
+                <span className="hidden min-[380px]:inline">Layout </span>Mode
               </span>
               <span className="hidden truncate text-xs font-bold text-slate-900 sm:inline">
                 · {routeCopy.area}: {activeRouteMode.name}
@@ -105,7 +107,7 @@ export function EditionSwitcher({ isAdmin = false }: { isAdmin?: boolean }) {
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <div
             aria-label="Choose layout mode"
             className="inline-flex items-center gap-0.5 rounded-xl bg-slate-100/90 p-0.5 ring-1 ring-slate-200"
@@ -119,7 +121,7 @@ export function EditionSwitcher({ isAdmin = false }: { isAdmin?: boolean }) {
                   key={item.id}
                   aria-checked={active}
                   aria-label={`${item.shortLabel}: ${routeCopy.modes[item.id].name}`}
-                  className={`press-tactile focus-ring inline-flex min-h-[36px] items-center gap-1.5 rounded-[10px] px-2.5 py-1 text-xs font-extrabold transition-all ${
+                  className={`press-tactile focus-ring inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] px-3 py-1 text-xs font-extrabold sm:min-h-[36px] sm:px-2.5 transition-all ${
                     active
                       ? "bg-white text-brand-800 shadow-[0_2px_8px_-2px_rgba(190,24,93,0.35)] ring-1 ring-brand-200"
                       : "text-slate-600 hover:bg-white/70 hover:text-slate-900"
@@ -140,7 +142,7 @@ export function EditionSwitcher({ isAdmin = false }: { isAdmin?: boolean }) {
           <button
             aria-expanded={infoOpen}
             aria-label="Compare layout modes"
-            className={`icon-button h-[36px] w-[36px] shrink-0 ${
+            className={`icon-button h-11 w-11 shrink-0 sm:h-[36px] sm:w-[36px] ${
               infoOpen ? "border-brand-300 bg-brand-50 text-brand-700" : ""
             }`}
             onClick={() => setInfoOpen((open) => !open)}
@@ -153,15 +155,22 @@ export function EditionSwitcher({ isAdmin = false }: { isAdmin?: boolean }) {
       </div>
 
       {infoOpen ? (
+        <>
+        {/* Phones: dim the page behind the sheet; tapping it closes the comparison. */}
+        <div
+          aria-hidden
+          className="scrim animate-fade-in fixed inset-0 z-50 sm:hidden"
+          onClick={closeInfo}
+        />
         <div
           aria-label="Layout mode comparison"
-          className="animate-dropdown-in absolute right-0 top-[calc(100%+0.5rem)] z-50 w-full max-w-xl rounded-3xl border border-slate-200 bg-white p-4 shadow-[0_24px_60px_-20px_rgba(15,23,42,0.35)]"
+          className="animate-dropdown-in fixed inset-x-3 top-24 z-50 max-h-[min(80dvh,calc(100dvh-7rem))] overflow-y-auto overscroll-contain rounded-3xl border border-slate-200 bg-white p-4 shadow-[0_24px_60px_-20px_rgba(15,23,42,0.35)] sm:absolute sm:inset-x-auto sm:right-0 sm:top-[calc(100%+0.5rem)] sm:max-h-[80dvh] sm:w-[34rem] sm:max-w-full"
           role="dialog"
         >
           <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
               <DazzleButterfly celebrateKey={switchPulse} mood="guiding" size="sm" />
-              <div>
+              <div className="min-w-0">
                 <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-brand-700">
                   {routeCopy.area} · Layout Mode
                 </p>
@@ -171,8 +180,9 @@ export function EditionSwitcher({ isAdmin = false }: { isAdmin?: boolean }) {
               </div>
             </div>
             <button
+              ref={closeButtonRef}
               aria-label="Close layout comparison"
-              className="icon-button h-9 w-9 shrink-0"
+              className="icon-button h-11 w-11 shrink-0 sm:h-9 sm:w-9"
               onClick={closeInfo}
               type="button"
             >
@@ -229,14 +239,20 @@ export function EditionSwitcher({ isAdmin = false }: { isAdmin?: boolean }) {
               );
             })}
           </div>
-          <p className="mt-3 flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-            <Keyboard aria-hidden className="h-3.5 w-3.5 shrink-0" />
-            Both modes share live data and offline sync. Switch anytime with{" "}
-            <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-bold text-slate-700">Alt+2</kbd>
-            or
-            <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-bold text-slate-700">Alt+1</kbd>
+          <p className="mt-3 flex items-start gap-1.5 text-[11px] font-medium leading-relaxed text-slate-500">
+            <Keyboard aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              Both modes share live data and offline sync.
+              <span className="hidden sm:inline">
+                {" "}Switch anytime with{" "}
+                <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-bold text-slate-700">Alt+2</kbd>
+                {" "}or{" "}
+                <kbd className="rounded bg-slate-100 px-1.5 py-0.5 font-mono font-bold text-slate-700">Alt+1</kbd>
+              </span>
+            </span>
           </p>
         </div>
+        </>
       ) : null}
     </div>
   );

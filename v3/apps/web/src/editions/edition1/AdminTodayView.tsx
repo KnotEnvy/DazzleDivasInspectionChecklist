@@ -145,23 +145,23 @@ function DeckCard({
   return (
     <button
       aria-pressed={active}
-      className={`press-tactile focus-ring flex min-h-[96px] flex-col justify-between rounded-2xl bg-white p-3 text-left transition ${
+      className={`press-tactile focus-ring flex min-h-[96px] min-w-0 flex-col justify-between gap-1.5 rounded-2xl bg-white p-2.5 text-left transition sm:p-3 ${
         active ? activeRing : "shadow-soft ring-1 ring-slate-200 hover:ring-brand-200"
       }`}
       onClick={onClick}
       type="button"
     >
       <span className="flex items-center justify-between gap-2">
-        <span className={`flex h-8 w-8 items-center justify-center rounded-xl ${toneClass}`}>{icon}</span>
+        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${toneClass}`}>{icon}</span>
         <span
           className={`font-display text-2xl font-extrabold tabular-nums ${hot ? "text-slate-900" : "text-slate-300"}`}
         >
           {value === undefined ? "…" : value}
         </span>
       </span>
-      <span>
-        <span className="block text-sm font-extrabold leading-tight text-slate-900">{title}</span>
-        <span className="block text-[11px] font-semibold text-slate-500">{hint}</span>
+      <span className="min-w-0">
+        <span className="block break-words text-sm font-extrabold leading-tight text-slate-900">{title}</span>
+        <span className="block break-words text-[11px] font-semibold leading-snug text-slate-500">{hint}</span>
       </span>
     </button>
   );
@@ -204,8 +204,8 @@ function DispatchJobCard({
               : "ring-slate-200"
       }`}
     >
-      <div className="flex gap-3 p-3">
-        <div className="flex w-16 shrink-0 flex-col items-center justify-center rounded-xl bg-slate-50 py-2 text-slate-800 ring-1 ring-slate-100">
+      <div className="flex min-w-0 gap-2.5 p-3 sm:gap-3">
+        <div className="flex w-[3.75rem] shrink-0 flex-col sm:w-16 items-center justify-center rounded-xl bg-slate-50 py-2 text-slate-800 ring-1 ring-slate-100">
           {showDay ? (
             <span className="text-[10px] font-extrabold uppercase tracking-wider text-brand-700">
               {new Date(job.scheduledStart).toLocaleDateString(undefined, { weekday: "short" })}
@@ -232,20 +232,21 @@ function DispatchJobCard({
                     : "inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-extrabold text-amber-800"
                 }
               >
-                <Timer aria-hidden className="h-3 w-3" />
+                <Timer aria-hidden className="h-3 w-3 shrink-0" />
                 B2B · {formatGuestCountdown(remaining)}
               </span>
             ) : null}
           </div>
-          <p className="mt-1 truncate font-display text-[15px] font-extrabold text-slate-900">{job.propertyName}</p>
-          <p className="flex items-center gap-1 truncate text-xs text-slate-500">
+          <p className="mt-1 line-clamp-2 break-words font-display text-[15px] font-extrabold leading-snug text-slate-900">{job.propertyName}</p>
+          <p className="flex min-w-0 items-center gap-1 text-xs text-slate-500">
             <MapPin aria-hidden className="h-3 w-3 shrink-0" />
             <span className="truncate">{job.propertyAddress}</span>
           </p>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 bg-slate-50/60 px-3 py-2">
+      {/* Phones: assignment picker gets its own full-width row; the action sits below it. */}
+      <div className="flex flex-col items-stretch gap-2 border-t border-slate-100 bg-slate-50/60 px-3 py-2 sm:flex-row sm:items-center">
         {editable && role ? (
           <label className="flex min-w-0 flex-1 items-center gap-2">
             <span className="sr-only">Assign {job.propertyName}</span>
@@ -263,7 +264,7 @@ function DispatchJobCard({
               )}
             </span>
             <select
-              className={`min-h-[44px] min-w-0 flex-1 rounded-xl border bg-white px-3 text-sm font-bold outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-60 ${
+              className={`min-h-[44px] w-full min-w-0 max-w-full flex-1 truncate rounded-xl border bg-white px-3 text-sm font-bold outline-none focus:ring-2 focus:ring-brand-200 disabled:opacity-60 ${
                 needsDispatch ? "border-amber-300 text-amber-900" : "border-slate-200 text-slate-800"
               }`}
               disabled={saving}
@@ -283,12 +284,12 @@ function DispatchJobCard({
           </label>
         ) : (
           <span className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 text-sm font-bold text-slate-700">
-            <Users aria-hidden className="h-4 w-4 text-slate-400" />
+            <Users aria-hidden className="h-4 w-4 shrink-0 text-slate-400" />
             <span className="truncate">{formatJobAssigneeLabel(job) || "Unassigned"}</span>
           </span>
         )}
         <Link
-          className={`press-tactile focus-ring inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 text-sm font-extrabold ${
+          className={`press-tactile focus-ring inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-extrabold ${
             job.status === "IN_PROGRESS"
               ? "bg-cyan-600 text-white"
               : needsDispatch
@@ -298,7 +299,7 @@ function DispatchJobCard({
           to={buildAdminJobDestination(job)}
         >
           {getAdminJobActionLabel(job)}
-          <ArrowRight aria-hidden className="h-4 w-4" />
+          <ArrowRight aria-hidden className="h-4 w-4 shrink-0" />
         </Link>
       </div>
     </li>
@@ -311,19 +312,19 @@ function DispatchDeck({ ctrl, now }: { ctrl: AdminController; now: number }) {
   return (
     <section aria-labelledby="e1-dispatch-title" className="scroll-mt-4 space-y-3" id="e1-dispatch">
       <div className="flex items-end justify-between gap-2 px-1">
-        <div>
+        <div className="min-w-0">
           <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-brand-700">Dispatch deck</p>
-          <h2 className="font-display text-xl font-extrabold text-slate-900" id="e1-dispatch-title">
+          <h2 className="break-words font-display text-xl font-extrabold leading-tight text-slate-900" id="e1-dispatch-title">
             {ctrl.pulseFilter === "HOLDER" ? `${ctrl.holderFirst}'s holding queue · 7 days` : ctrl.selectedDayLabel}
           </h2>
         </div>
-        <Link className="inline-flex items-center gap-1 text-sm font-bold text-brand-700 hover:underline" to={`/schedule?on=${ctrl.selectedDayIso}`}>
+        <Link className="inline-flex min-h-[44px] shrink-0 items-center gap-1 text-sm font-bold text-brand-700 hover:underline" to={`/schedule?on=${ctrl.selectedDayIso}`}>
           Full board <ArrowRight className="h-3.5 w-3.5" aria-hidden />
         </Link>
       </div>
 
       {/* 7-day focus strip */}
-      <div className="scrollbar-none -mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" role="group" aria-label="Choose a day">
+      <div className="scrollbar-none -mx-1 flex snap-x gap-1.5 overflow-x-auto overscroll-x-contain px-1 pb-1" role="group" aria-label="Choose a day">
         {ctrl.weekDays.map((day, index) => {
           const ts = day.date.getTime();
           const selected = sameLocalDay(ts, ctrl.operationsDay) && ctrl.pulseFilter !== "HOLDER";
@@ -332,7 +333,7 @@ function DispatchDeck({ ctrl, now }: { ctrl: AdminController; now: number }) {
             <button
               key={ts}
               aria-pressed={selected}
-              className={`press-tactile focus-ring relative flex min-h-[76px] min-w-[60px] flex-1 flex-col items-center justify-between overflow-hidden rounded-2xl px-2 py-2 transition ${
+              className={`press-tactile focus-ring relative flex min-h-[76px] min-w-[56px] flex-1 snap-start flex-col items-center justify-between overflow-hidden rounded-2xl px-1.5 py-2 transition sm:px-2 ${
                 selected
                   ? "bg-slate-900 text-white shadow-lift"
                   : "bg-white text-slate-700 shadow-soft ring-1 ring-slate-200"
@@ -365,7 +366,7 @@ function DispatchDeck({ ctrl, now }: { ctrl: AdminController; now: number }) {
       </div>
 
       {/* Filter pills */}
-      <div aria-label="Filter dispatch jobs" className="scrollbar-none -mx-1 flex gap-1.5 overflow-x-auto px-1" role="group">
+      <div aria-label="Filter dispatch jobs" className="scrollbar-none -mx-1 flex snap-x gap-1.5 overflow-x-auto overscroll-x-contain px-1" role="group">
         {FILTERS.map((filter) => {
           const active = ctrl.pulseFilter === filter.key;
           return (
@@ -398,9 +399,9 @@ function DispatchDeck({ ctrl, now }: { ctrl: AdminController; now: number }) {
           <div className="skeleton h-28 rounded-2xl" />
         </div>
       ) : ctrl.filteredJobs.length === 0 ? (
-        <div className="flex items-center gap-4 rounded-3xl bg-[linear-gradient(135deg,#ecfdf5_0%,#ffffff_60%,#fdf2f8_100%)] p-5 ring-1 ring-emerald-200">
+        <div className="flex items-center gap-3 rounded-3xl bg-[linear-gradient(135deg,#ecfdf5_0%,#ffffff_60%,#fdf2f8_100%)] p-4 ring-1 ring-emerald-200 sm:gap-4 sm:p-5">
           <DazzleButterfly mood="resting" size="md" />
-          <div>
+          <div className="min-w-0">
             <p className="font-display text-lg font-extrabold text-slate-900">Inbox zero</p>
             <p className="text-sm text-slate-600">
               {ctrl.pulseFilter === "ALL"
@@ -431,11 +432,11 @@ function DispatchDeck({ ctrl, now }: { ctrl: AdminController; now: number }) {
 function CrewLoad({ ctrl }: { ctrl: AdminController }) {
   return (
     <section aria-labelledby="e1-crew-title" className="space-y-2">
-      <div className="flex items-center justify-between px-1">
-        <h2 className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-slate-500" id="e1-crew-title">
+      <div className="flex items-center justify-between gap-2 px-1">
+        <h2 className="min-w-0 text-[11px] font-extrabold uppercase tracking-[0.18em] text-slate-500" id="e1-crew-title">
           Crew load · {ctrl.selectedDayLabel}
         </h2>
-        <Link className="inline-flex items-center gap-1 text-xs font-bold text-brand-700 hover:underline" to="/admin">
+        <Link className="inline-flex min-h-[44px] shrink-0 items-center gap-1 text-xs font-bold text-brand-700 hover:underline" to="/admin">
           Manage team <ArrowRight className="h-3.5 w-3.5" aria-hidden />
         </Link>
       </div>
@@ -444,13 +445,13 @@ function CrewLoad({ ctrl }: { ctrl: AdminController }) {
       ) : ctrl.staffWithCounts.length === 0 ? (
         <p className="rounded-2xl bg-white p-4 text-sm text-slate-500 ring-1 ring-slate-200">No active crew yet.</p>
       ) : (
-        <div className="scrollbar-none -mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
+        <div className="scrollbar-none -mx-1 flex snap-x gap-2 overflow-x-auto overscroll-x-contain px-1 pb-1">
           {ctrl.staffWithCounts.map((member) => {
             const free = member.dayJobCount === 0;
             return (
               <div
                 key={member._id}
-                className={`flex min-w-[148px] items-center gap-2.5 rounded-2xl bg-white p-2.5 shadow-soft ring-1 ${
+                className={`flex min-w-[148px] shrink-0 snap-start items-center gap-2.5 rounded-2xl bg-white p-2.5 shadow-soft ring-1 ${
                   member.inProgressCount > 0 ? "ring-cyan-200" : "ring-slate-200"
                 }`}
               >
@@ -489,8 +490,8 @@ function ReviewDeck({ ctrl }: { ctrl: AdminController }) {
   );
 
   return (
-    <section aria-labelledby="e1-review-title" className="rounded-3xl bg-white p-4 shadow-soft ring-1 ring-slate-200">
-      <div className="flex items-center justify-between gap-2">
+    <section aria-labelledby="e1-review-title" className="min-w-0 rounded-3xl bg-white p-3.5 shadow-soft ring-1 ring-slate-200 sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-display text-lg font-extrabold text-slate-900" id="e1-review-title">
           Checklists
         </h2>
@@ -534,7 +535,7 @@ function ReviewDeck({ ctrl }: { ctrl: AdminController }) {
                       {item.assigneeName ? ` · ${item.assigneeName}` : ""}
                     </span>
                   </span>
-                  <ArrowRight aria-hidden className="h-4 w-4 text-slate-400" />
+                  <ArrowRight aria-hidden className="h-4 w-4 shrink-0 text-slate-400" />
                 </Link>
               </li>
             ))}
@@ -570,7 +571,7 @@ function ReviewDeck({ ctrl }: { ctrl: AdminController }) {
                     {item.issueCount ? ` · ${item.issueCount} issue${item.issueCount === 1 ? "" : "s"}` : ""}
                   </span>
                 </span>
-                <span className={item.financialApproved ? "pill-badge success" : "pill-badge warn"}>
+                <span className={`shrink-0 ${item.financialApproved ? "pill-badge success" : "pill-badge warn"}`}>
                   {item.financialApproved ? "Approved" : "Review"}
                 </span>
               </Link>
@@ -586,10 +587,10 @@ function FinanceCard({ ctrl }: { ctrl: AdminController }) {
   const inv = ctrl.invoiceSummary;
   const fin = ctrl.financeOverview;
   return (
-    <section aria-labelledby="e1-finance-title" className="rounded-3xl bg-white p-4 shadow-soft ring-1 ring-slate-200">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+    <section aria-labelledby="e1-finance-title" className="min-w-0 rounded-3xl bg-white p-3.5 shadow-soft ring-1 ring-slate-200 sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
             <Wallet aria-hidden className="h-4 w-4" />
           </span>
           <h2 className="font-display text-lg font-extrabold text-slate-900" id="e1-finance-title">
@@ -598,7 +599,7 @@ function FinanceCard({ ctrl }: { ctrl: AdminController }) {
         </div>
         <button
           aria-pressed={ctrl.showFinanceTotals}
-          className="press-tactile focus-ring inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-slate-100 px-3 text-xs font-extrabold text-slate-700"
+          className="press-tactile focus-ring inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-slate-100 px-3 text-xs font-extrabold text-slate-700"
           onClick={() => ctrl.setShowFinanceTotals(!ctrl.showFinanceTotals)}
           type="button"
         >
@@ -614,50 +615,50 @@ function FinanceCard({ ctrl }: { ctrl: AdminController }) {
       ) : (
         <div className="animate-fade-in mt-3 space-y-3">
           <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-2xl bg-brand-50/70 p-3 ring-1 ring-brand-100">
+            <div className="rounded-2xl bg-brand-50/70 min-w-0 p-2.5 sm:p-3 ring-1 ring-brand-100">
               <p className="text-[10px] font-extrabold uppercase tracking-wider text-brand-700">
                 Open · {inv ? inv.openCount : "…"}
               </p>
-              <p className="font-display text-lg font-extrabold tabular-nums text-slate-900">
+              <p className="break-words font-display text-base font-extrabold tabular-nums text-slate-900 sm:text-lg">
                 {formatAdminCurrency(inv?.outstandingAmount)}
               </p>
               <p className="text-[11px] text-slate-500">Issued and awaiting payment</p>
             </div>
-            <div className="rounded-2xl bg-rose-50/70 p-3 ring-1 ring-rose-100">
+            <div className="rounded-2xl bg-rose-50/70 min-w-0 p-2.5 sm:p-3 ring-1 ring-rose-100">
               <p className="text-[10px] font-extrabold uppercase tracking-wider text-rose-700">
                 Overdue · {inv ? inv.overdueCount : "…"}
               </p>
-              <p className="font-display text-lg font-extrabold tabular-nums text-slate-900">
+              <p className="break-words font-display text-base font-extrabold tabular-nums text-slate-900 sm:text-lg">
                 {formatAdminCurrency(inv?.overdueAmount)}
               </p>
               <p className="text-[11px] text-slate-500">Past due date</p>
             </div>
-            <div className="rounded-2xl bg-emerald-50/70 p-3 ring-1 ring-emerald-100">
+            <div className="rounded-2xl bg-emerald-50/70 min-w-0 p-2.5 sm:p-3 ring-1 ring-emerald-100">
               <p className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700">Paid this month</p>
-              <p className="font-display text-lg font-extrabold tabular-nums text-slate-900">
+              <p className="break-words font-display text-base font-extrabold tabular-nums text-slate-900 sm:text-lg">
                 {formatAdminCurrency(inv?.paidThisMonthAmount)}
               </p>
               <p className="text-[11px] text-slate-500">{inv ? `${inv.draftCount} draft${inv.draftCount === 1 ? "" : "s"}` : "…"}</p>
             </div>
-            <div className="rounded-2xl bg-slate-50 p-3 ring-1 ring-slate-200">
+            <div className="rounded-2xl bg-slate-50 min-w-0 p-2.5 sm:p-3 ring-1 ring-slate-200">
               <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600">Approved payroll</p>
-              <p className="font-display text-lg font-extrabold tabular-nums text-slate-900">
+              <p className="break-words font-display text-base font-extrabold tabular-nums text-slate-900 sm:text-lg">
                 {formatAdminCurrency(fin?.approvedPayroll)}
               </p>
               <p className="text-[11px] text-slate-500">Approved for payroll — not a payout record</p>
             </div>
           </div>
 
-          <dl className="grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-xl bg-slate-50 p-2">
+          <dl className="grid grid-cols-3 gap-1.5 text-center sm:gap-2">
+            <div className="min-w-0 rounded-xl bg-slate-50 px-1.5 py-2 sm:p-2">
               <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Forecast</dt>
               <dd className="text-sm font-extrabold tabular-nums text-slate-900">{formatAdminCurrency(fin?.forecastRevenue)}</dd>
             </div>
-            <div className="rounded-xl bg-slate-50 p-2">
+            <div className="min-w-0 rounded-xl bg-slate-50 px-1.5 py-2 sm:p-2">
               <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Realized</dt>
               <dd className="text-sm font-extrabold tabular-nums text-slate-900">{formatAdminCurrency(fin?.realizedRevenue)}</dd>
             </div>
-            <div className="rounded-xl bg-slate-50 p-2">
+            <div className="min-w-0 rounded-xl bg-slate-50 px-1.5 py-2 sm:p-2">
               <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 In review{fin ? ` · ${fin.pendingReviewCount}` : ""}
               </dt>
@@ -721,9 +722,9 @@ export function Edition1AdminTodayView({
   }
 
   return (
-    <div className="space-y-5 pb-4">
+    <div className="min-w-0 space-y-4 pb-4 sm:space-y-5">
       {/* Command deck header */}
-      <header className="relative overflow-hidden rounded-[28px] bg-[linear-gradient(135deg,#fdf2f8_0%,#ffffff_50%,#ecfeff_100%)] p-4 shadow-lift ring-1 ring-brand-100 sm:p-5">
+      <header className="relative min-w-0 overflow-hidden rounded-[28px] bg-[linear-gradient(135deg,#fdf2f8_0%,#ffffff_50%,#ecfeff_100%)] p-3.5 shadow-lift ring-1 ring-brand-100 sm:p-5">
         <div className="flex items-center gap-3">
           <DazzleButterfly
             celebrateKey={ctrl.celebration?.seq}
@@ -734,13 +735,13 @@ export function Edition1AdminTodayView({
           />
           <div className="min-w-0 flex-1">
             <p className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.2em] text-brand-700">
-              <span className="relative flex h-2 w-2">
+              <span className="relative flex h-2 w-2 shrink-0">
                 <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 motion-safe:animate-ping" />
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
               </span>
               Live · {ctrl.todayDate.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}
             </p>
-            <h1 className="truncate font-display text-2xl font-extrabold text-slate-900 sm:text-3xl">
+            <h1 className="break-words font-display text-xl font-extrabold leading-tight text-slate-900 min-[400px]:text-2xl sm:text-3xl">
               {ctrl.greeting}
               {firstName ? `, ${firstName}` : ""}
             </h1>
@@ -791,18 +792,18 @@ export function Edition1AdminTodayView({
         </div>
       </header>
 
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
         <div className="min-w-0 space-y-5">
           {/* Priority triage: email / Track intake */}
           <section aria-labelledby="e1-intake-title" className="scroll-mt-4 space-y-2" id="e1-intake">
             <div className="flex items-end justify-between gap-2 px-1">
-              <div>
+              <div className="min-w-0">
                 <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-brand-700">Priority triage</p>
                 <h2 className="font-display text-xl font-extrabold text-slate-900" id="e1-intake-title">
                   Work order decisions
                 </h2>
               </div>
-              <Link className="inline-flex items-center gap-1 text-sm font-bold text-brand-700 hover:underline" to="/admin/inbox">
+              <Link className="inline-flex min-h-[44px] shrink-0 items-center gap-1 text-sm font-bold text-brand-700 hover:underline" to="/admin/inbox">
                 Inbox <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
             </div>

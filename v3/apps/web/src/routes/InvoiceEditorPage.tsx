@@ -554,11 +554,11 @@ export function InvoiceEditorPage() {
 
   // Live Summary Ledger + Lifecycle Dock (reused in Spatial Bento sticky right rail & Focus Deck stacked section)
   const summaryAndLifecyclePanel = (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       {/* Live Ledger Summary Card */}
-      <section className="rounded-3xl border border-brand-200/80 bg-white p-4 shadow-2xs sm:p-5">
-        <div className="flex items-center justify-between gap-2">
-          <div>
+      <section className="min-w-0 rounded-3xl border border-brand-200/80 bg-white p-4 shadow-2xs sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
             <p className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-brand-700">
               Live Ledger
             </p>
@@ -567,7 +567,7 @@ export function InvoiceEditorPage() {
             </h2>
           </div>
           <span
-            className={`rounded-full border px-2.5 py-1 text-[11px] font-bold ${statusPillTone(
+            className={`max-w-full rounded-full border px-2.5 py-1 text-[11px] font-bold ${statusPillTone(
               currentDisplayStatus
             )}`}
           >
@@ -675,20 +675,20 @@ export function InvoiceEditorPage() {
               <p className="mt-1 text-xs text-emerald-900">
                 Applies the received payment to this invoice. No automatic receipt email is sent.
               </p>
-              <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
-                <label className="text-xs font-bold text-slate-700">
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <label className="min-w-0 text-xs font-bold text-slate-700">
                   Paid Date
                   <input
-                    className="input mt-1 bg-white text-sm"
+                    className="input mt-1 min-w-0 max-w-full bg-white text-sm"
                     onChange={(event) => setPaidDate(event.target.value)}
                     type="date"
                     value={paidDate}
                   />
                 </label>
-                <label className="text-xs font-bold text-slate-700">
+                <label className="min-w-0 text-xs font-bold text-slate-700">
                   Amount ($)
                   <input
-                    className="input mt-1 bg-white text-sm"
+                    className="input mt-1 min-w-0 max-w-full bg-white text-sm"
                     onChange={(event) => setPaidAmount(event.target.value)}
                     placeholder={String(invoice.total)}
                     step="0.01"
@@ -696,19 +696,19 @@ export function InvoiceEditorPage() {
                     value={paidAmount}
                   />
                 </label>
-                <label className="text-xs font-bold text-slate-700">
+                <label className="min-w-0 text-xs font-bold text-slate-700">
                   Method
                   <input
-                    className="input mt-1 bg-white text-sm"
+                    className="input mt-1 min-w-0 max-w-full bg-white text-sm"
                     onChange={(event) => setPaymentMethod(event.target.value)}
                     placeholder="Zelle, check, cash..."
                     value={paymentMethod}
                   />
                 </label>
-                <label className="text-xs font-bold text-slate-700">
+                <label className="min-w-0 text-xs font-bold text-slate-700">
                   Reference
                   <input
-                    className="input mt-1 bg-white text-sm"
+                    className="input mt-1 min-w-0 max-w-full bg-white text-sm"
                     onChange={(event) => setPaymentReference(event.target.value)}
                     placeholder="Confirmation or check #"
                     value={paymentReference}
@@ -841,23 +841,24 @@ export function InvoiceEditorPage() {
     <div className="animate-fade-in space-y-5">
       {/* ── Studio Header ── */}
       <section
-        className={`relative overflow-hidden rounded-3xl border p-5 shadow-sm sm:p-6 ${
+        className={`relative overflow-hidden rounded-3xl border p-4 shadow-sm sm:p-6 ${
           isSpatialBento
             ? "border-cyan-200/80 bg-[linear-gradient(135deg,#ffffff_0%,#fdf2f8_45%,#ecfeff_100%)]"
             : "border-brand-200/80 bg-gradient-to-br from-white via-brand-50/45 to-cyan-50/45"
         }`}
       >
-        <div className="relative flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3.5 sm:gap-4">
+        <div className="relative flex flex-col gap-4 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between">
+          <div className="flex min-w-0 flex-wrap items-start gap-3 sm:gap-4">
             <DazzleButterfly
+              className="shrink-0"
               celebrateKey={celebrateTick || (invoice?.status === "PAID" ? invoice._id : null)}
               interactive
               mood={invoice?.status === "PAID" ? "celebrate" : "idle"}
               size="md"
               whisper={invoice?.status === "PAID" ? "Payment recorded!" : undefined}
             />
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-0 flex-[1_1_16rem]">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <Link
                   className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-border bg-white/90 px-3.5 text-xs font-bold text-slate-700 transition hover:border-brand-300 hover:text-brand-700"
                   to="/invoices"
@@ -870,14 +871,14 @@ export function InvoiceEditorPage() {
                   Invoice Studio
                 </span>
                 <span
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusPillTone(
+                  className={`max-w-full rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusPillTone(
                     currentDisplayStatus
                   )}`}
                 >
                   {statusPillLabel(currentDisplayStatus)}
                 </span>
               </div>
-              <h1 className="mt-2 font-display text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
+              <h1 className="mt-2 break-words font-display text-xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
                 {invoiceId ? `Invoice #${invoice?.invoiceNumber}` : "New Invoice Draft"}
               </h1>
               <p className="mt-1 text-sm text-slate-600">
@@ -886,26 +887,26 @@ export function InvoiceEditorPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
             {invoiceId ? (
               <Link
-                className="field-button secondary inline-flex items-center gap-2 px-4 text-sm"
+                className="field-button secondary inline-flex w-full items-center justify-center gap-2 px-4 text-sm sm:w-auto"
                 rel="noreferrer"
                 target="_blank"
                 to={`/invoices/${invoiceId}/print`}
               >
-                <FileDown className="h-4 w-4" />
+                <FileDown className="h-4 w-4 shrink-0" />
                 Print / Save PDF
               </Link>
             ) : null}
             {!locked ? (
               <button
-                className="field-button primary inline-flex items-center gap-2 px-5 text-sm"
+                className="field-button primary inline-flex w-full items-center justify-center gap-2 px-5 text-sm sm:w-auto"
                 disabled={saving}
                 onClick={() => void handleSave()}
                 type="button"
               >
-                <Save className="h-4 w-4" />
+                <Save className="h-4 w-4 shrink-0" />
                 {saving ? "Saving..." : invoiceId ? "Save Changes" : "Save Draft"}
               </button>
             ) : null}
@@ -916,7 +917,7 @@ export function InvoiceEditorPage() {
       {locked ? (
         <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-950">
           <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-          <span>
+          <span className="min-w-0">
             This invoice is {invoice?.status.toLowerCase()} and locked against editing.{" "}
             {invoice?.status === "PAID"
               ? "Payment corrections remain available in the Status & Payment Lifecycle panel."
@@ -928,14 +929,14 @@ export function InvoiceEditorPage() {
       {/* ── Two-Zone Studio Grid (Spatial Bento side-by-side vs Focus Deck stepped flow) ── */}
       <div className={isSpatialBento ? "grid items-start gap-5 lg:grid-cols-12" : "space-y-5"}>
         {/* Builder Column */}
-        <div className={`space-y-5 ${isSpatialBento ? "lg:col-span-8" : ""}`}>
+        <div className={`min-w-0 space-y-5 ${isSpatialBento ? "lg:col-span-8" : ""}`}>
           {/* Step 1: Client & Dates Card */}
-          <section className="rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
+          <section className="min-w-0 rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
             <div className="flex items-center gap-2">
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-brand-100 text-xs font-black text-brand-800">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-black text-brand-800">
                 1
               </span>
-              <div>
+              <div className="min-w-0">
                 <h2 className="font-display text-lg font-extrabold text-slate-900">
                   Client &amp; Dates
                 </h2>
@@ -945,11 +946,11 @@ export function InvoiceEditorPage() {
               </div>
             </div>
 
-            <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-              <label className="text-sm font-semibold text-slate-700 xl:col-span-2">
+            <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+              <label className="min-w-0 text-sm font-semibold text-slate-700 xl:col-span-2">
                 Billing Client
                 <select
-                  className="input mt-1"
+                  className="input mt-1 min-w-0 max-w-full"
                   disabled={locked}
                   onChange={(event) => handleClientChange(event.target.value)}
                   value={clientId}
@@ -964,20 +965,20 @@ export function InvoiceEditorPage() {
                     ))}
                 </select>
               </label>
-              <label className="text-sm font-semibold text-slate-700">
+              <label className="min-w-0 text-sm font-semibold text-slate-700">
                 Invoice Number
                 <input
-                  className="input mt-1"
+                  className="input mt-1 min-w-0 max-w-full"
                   disabled={locked}
                   onChange={(event) => setInvoiceNumber(event.target.value)}
                   placeholder="Auto (starts at 1017)"
                   value={invoiceNumber}
                 />
               </label>
-              <label className="text-sm font-semibold text-slate-700">
+              <label className="min-w-0 text-sm font-semibold text-slate-700">
                 Tax Rate (%)
                 <input
-                  className="input mt-1"
+                  className="input mt-1 min-w-0 max-w-full"
                   disabled={locked}
                   min="0"
                   onChange={(event) => setTaxRatePercent(event.target.value)}
@@ -986,30 +987,30 @@ export function InvoiceEditorPage() {
                   value={taxRatePercent}
                 />
               </label>
-              <label className="text-sm font-semibold text-slate-700">
+              <label className="min-w-0 text-sm font-semibold text-slate-700">
                 Invoice Date
                 <input
-                  className="input mt-1"
+                  className="input mt-1 min-w-0 max-w-full"
                   disabled={locked}
                   onChange={(event) => setIssueDate(event.target.value)}
                   type="date"
                   value={issueDate}
                 />
               </label>
-              <label className="text-sm font-semibold text-slate-700">
+              <label className="min-w-0 text-sm font-semibold text-slate-700">
                 Due Date
                 <input
-                  className="input mt-1"
+                  className="input mt-1 min-w-0 max-w-full"
                   disabled={locked}
                   onChange={(event) => setDueDate(event.target.value)}
                   type="date"
                   value={dueDate}
                 />
               </label>
-              <label className="text-sm font-semibold text-slate-700 xl:col-span-2">
+              <label className="min-w-0 text-sm font-semibold text-slate-700 xl:col-span-2">
                 Payment Terms
                 <input
-                  className="input mt-1"
+                  className="input mt-1 min-w-0 max-w-full"
                   disabled={locked}
                   onChange={(event) => setPaymentTerms(event.target.value)}
                   value={paymentTerms}
@@ -1022,15 +1023,15 @@ export function InvoiceEditorPage() {
                 <p className="text-[11px] font-extrabold uppercase tracking-wider text-brand-700">
                   Bill-To Snapshot
                 </p>
-                <p className="mt-1 font-extrabold text-slate-900">{selectedClient.name}</p>
+                <p className="mt-1 break-words font-extrabold text-slate-900">{selectedClient.name}</p>
                 {selectedClient.billingContactName ? (
-                  <p className="text-slate-700">{selectedClient.billingContactName}</p>
+                  <p className="break-words text-slate-700">{selectedClient.billingContactName}</p>
                 ) : null}
-                <p className="mt-0.5 whitespace-pre-line text-slate-600">
+                <p className="mt-0.5 whitespace-pre-line break-words text-slate-600">
                   {selectedClient.billingAddress}
                 </p>
                 {selectedClient.billingEmail ? (
-                  <p className="mt-1 text-xs font-bold text-brand-700">
+                  <p className="mt-1 break-all text-xs font-bold text-brand-700">
                     {selectedClient.billingEmail}
                   </p>
                 ) : null}
@@ -1039,13 +1040,13 @@ export function InvoiceEditorPage() {
           </section>
 
           {/* Step 2: 1-Tap Import Completed Jobs & Line Items */}
-          <section className="rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-brand-100 text-xs font-black text-brand-800">
+          <section className="min-w-0 rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-black text-brand-800">
                   2
                 </span>
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-display text-lg font-extrabold text-slate-900">
                     Line Items &amp; Completed Job Import
                   </h2>
@@ -1057,11 +1058,11 @@ export function InvoiceEditorPage() {
               </div>
               {!locked ? (
                 <button
-                  className="field-button secondary inline-flex items-center gap-1.5 px-3.5 text-xs"
+                  className="field-button secondary inline-flex w-full items-center justify-center gap-1.5 px-3.5 text-xs sm:w-auto sm:shrink-0"
                   onClick={() => setLines((current) => [...current, makeLine()])}
                   type="button"
                 >
-                  <Plus className="h-4 w-4" />
+                  <Plus className="h-4 w-4 shrink-0" />
                   Add Manual Item
                 </button>
               ) : null}
@@ -1070,9 +1071,9 @@ export function InvoiceEditorPage() {
             {/* 1-Tap Import Completed Jobs Picker */}
             {!locked && clientId ? (
               <div className="mt-4 rounded-2xl border border-cyan-200/80 bg-cyan-50/55 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <ClipboardCheck className="h-4 w-4 text-cyan-700" />
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ClipboardCheck className="h-4 w-4 shrink-0 text-cyan-700" />
                     <p className="text-sm font-extrabold text-slate-900">
                       Import Completed Jobs
                     </p>
@@ -1082,11 +1083,11 @@ export function InvoiceEditorPage() {
                   </div>
                   {eligibleJobs.length > 1 ? (
                     <button
-                      className="field-button secondary inline-flex items-center gap-1.5 px-3 text-xs"
+                      className="field-button secondary inline-flex w-full items-center justify-center gap-1.5 px-3 text-xs sm:w-auto"
                       onClick={importAllEligibleJobs}
                       type="button"
                     >
-                      <Link2 className="h-3.5 w-3.5" />
+                      <Link2 className="h-3.5 w-3.5 shrink-0" />
                       Import All ({eligibleJobs.length})
                     </button>
                   ) : null}
@@ -1103,16 +1104,16 @@ export function InvoiceEditorPage() {
                     {eligibleJobs.map((job) => (
                       <button
                         key={job.jobId}
-                        className="group flex min-h-[48px] items-center justify-between gap-3 rounded-xl border border-cyan-200 bg-white px-3.5 py-2.5 text-left transition hover:border-brand-400 hover:bg-brand-50/40 hover:shadow-2xs"
+                        className="group flex min-h-[48px] w-full min-w-0 items-center justify-between gap-3 rounded-xl border border-cyan-200 bg-white px-3.5 py-2.5 text-left transition hover:border-brand-400 hover:bg-brand-50/40 hover:shadow-2xs"
                         onClick={() => importJob(job)}
                         type="button"
                       >
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-bold text-slate-900">
                             {job.propertyName}
                           </p>
                           <p className="inline-flex items-center gap-1 text-xs text-slate-500">
-                            <CalendarDays className="h-3 w-3" />
+                            <CalendarDays className="h-3 w-3 shrink-0" />
                             {toDateInput(job.serviceDate)}
                           </p>
                         </div>
@@ -1138,17 +1139,17 @@ export function InvoiceEditorPage() {
                   Math.round((Number(line.quantity) || 0) * (Number(line.rate) || 0) * 100) / 100;
                 return (
                   <div
-                    className="rounded-2xl border border-border bg-slate-50/70 p-3.5 transition focus-within:border-brand-300 focus-within:bg-white"
+                    className="min-w-0 rounded-2xl border border-border bg-slate-50/70 p-3.5 transition focus-within:border-brand-300 focus-within:bg-white"
                     key={line.key}
                   >
                     <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="rounded-lg bg-slate-200/80 px-2 py-0.5 text-[11px] font-extrabold tabular-nums text-slate-700">
                           #{index + 1}
                         </span>
                         {line.jobId ? (
                           <span className="inline-flex items-center gap-1 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-0.5 text-[11px] font-bold text-brand-700">
-                            <Link2 className="h-3 w-3" />
+                            <Link2 className="h-3 w-3 shrink-0" />
                             Linked to approved job
                           </span>
                         ) : (
@@ -1157,7 +1158,7 @@ export function InvoiceEditorPage() {
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex shrink-0 items-center gap-2">
                         <span className="text-sm font-black tabular-nums text-slate-900">
                           {formatCurrency(rowTotal)}
                         </span>
@@ -1174,11 +1175,11 @@ export function InvoiceEditorPage() {
                       </div>
                     </div>
 
-                    <div className="grid gap-3 md:grid-cols-12">
-                      <label className="text-xs font-bold text-slate-700 md:col-span-6">
+                    <div className="grid grid-cols-2 gap-3 md:grid-cols-12">
+                      <label className="col-span-2 min-w-0 text-xs font-bold text-slate-700 md:col-span-12 xl:col-span-5">
                         Description
                         <textarea
-                          className="input mt-1 min-h-20 resize-y bg-white text-sm"
+                          className="input mt-1 min-h-20 min-w-0 max-w-full resize-y bg-white text-sm"
                           disabled={locked}
                           onChange={(event) =>
                             updateLine(line.key, { description: event.target.value })
@@ -1188,10 +1189,10 @@ export function InvoiceEditorPage() {
                           value={line.description}
                         />
                       </label>
-                      <label className="text-xs font-bold text-slate-700 md:col-span-3">
+                      <label className="col-span-2 min-w-0 text-xs font-bold text-slate-700 md:col-span-5 xl:col-span-3">
                         Service Date
                         <input
-                          className="input mt-1 bg-white text-sm"
+                          className="input mt-1 min-w-0 max-w-full bg-white text-sm"
                           disabled={locked}
                           onChange={(event) =>
                             updateLine(line.key, { serviceDate: event.target.value })
@@ -1200,10 +1201,10 @@ export function InvoiceEditorPage() {
                           value={line.serviceDate}
                         />
                       </label>
-                      <label className="text-xs font-bold text-slate-700 md:col-span-1">
+                      <label className="col-span-1 min-w-0 text-xs font-bold text-slate-700 md:col-span-3 xl:col-span-2">
                         Qty
                         <input
-                          className="input mt-1 bg-white text-sm"
+                          className="input mt-1 min-w-0 max-w-full bg-white text-sm"
                           disabled={locked}
                           min="0.01"
                           onChange={(event) =>
@@ -1214,10 +1215,10 @@ export function InvoiceEditorPage() {
                           value={line.quantity}
                         />
                       </label>
-                      <label className="text-xs font-bold text-slate-700 md:col-span-2">
+                      <label className="col-span-1 min-w-0 text-xs font-bold text-slate-700 md:col-span-4 xl:col-span-2">
                         Rate ($)
                         <input
-                          className="input mt-1 bg-white text-sm"
+                          className="input mt-1 min-w-0 max-w-full bg-white text-sm"
                           disabled={locked}
                           min="0"
                           onChange={(event) => updateLine(line.key, { rate: event.target.value })}
@@ -1234,12 +1235,12 @@ export function InvoiceEditorPage() {
           </section>
 
           {/* Step 3: Notes, Payment Instructions & Terms */}
-          <section className="rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
+          <section className="min-w-0 rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
             <div className="flex items-center gap-2">
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-brand-100 text-xs font-black text-brand-800">
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-black text-brand-800">
                 3
               </span>
-              <div>
+              <div className="min-w-0">
                 <h2 className="font-display text-lg font-extrabold text-slate-900">
                   Notes, Payment Instructions &amp; Terms
                 </h2>
@@ -1249,48 +1250,48 @@ export function InvoiceEditorPage() {
               </div>
             </div>
 
-            <div className="mt-4 grid gap-3 lg:grid-cols-2">
-              <label className="text-sm font-semibold text-slate-700">
+            <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
+              <label className="min-w-0 text-sm font-semibold text-slate-700">
                 Client Notes
                 <textarea
-                  className="input mt-1 min-h-28"
+                  className="input mt-1 min-h-28 min-w-0 max-w-full"
                   disabled={locked}
                   onChange={(event) => setNotes(event.target.value)}
                   placeholder="Property/unit, service detail, or client-facing note"
                   value={notes}
                 />
               </label>
-              <label className="text-sm font-semibold text-slate-700">
+              <label className="min-w-0 text-sm font-semibold text-slate-700">
                 Payment Instructions
                 <textarea
-                  className="input mt-1 min-h-28"
+                  className="input mt-1 min-h-28 min-w-0 max-w-full"
                   disabled={locked}
                   onChange={(event) => setPaymentInstructions(event.target.value)}
                   value={paymentInstructions}
                 />
               </label>
-              <label className="text-sm font-semibold text-slate-700 lg:col-span-2">
+              <label className="min-w-0 text-sm font-semibold text-slate-700 lg:col-span-2">
                 Invoice Terms
                 <textarea
-                  className="input mt-1 min-h-40"
+                  className="input mt-1 min-h-40 min-w-0 max-w-full"
                   disabled={locked}
                   onChange={(event) => setTermsText(event.target.value)}
                   value={termsText}
                 />
               </label>
-              <label className="text-sm font-semibold text-slate-700">
+              <label className="min-w-0 text-sm font-semibold text-slate-700">
                 Website URL
                 <input
-                  className="input mt-1"
+                  className="input mt-1 min-w-0 max-w-full"
                   disabled={locked}
                   onChange={(event) => setWebsiteUrl(event.target.value)}
                   value={websiteUrl}
                 />
               </label>
-              <label className="text-sm font-semibold text-slate-700">
+              <label className="min-w-0 text-sm font-semibold text-slate-700">
                 Terms URL
                 <input
-                  className="input mt-1"
+                  className="input mt-1 min-w-0 max-w-full"
                   disabled={locked}
                   onChange={(event) => setTermsUrl(event.target.value)}
                   value={termsUrl}
@@ -1301,27 +1302,34 @@ export function InvoiceEditorPage() {
         </div>
 
         {/* Sticky Dock Column (Spatial Bento right column / Focus Deck stepped section 4) */}
-        <aside className={isSpatialBento ? "lg:sticky lg:top-4 lg:col-span-4" : ""}>
+        <aside className={`min-w-0 ${isSpatialBento ? "lg:sticky lg:top-4 lg:col-span-4" : ""}`}>
           {summaryAndLifecyclePanel}
         </aside>
       </div>
 
       {/* ── Live Document Preview ── */}
-      <section className="overflow-x-auto rounded-3xl border border-border bg-slate-100/90 p-3 sm:p-5">
+      <section className="min-w-0 rounded-3xl border border-border bg-slate-100/90 p-3 sm:p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <h2 className="font-display text-lg font-extrabold text-slate-900">
               Live Invoice Document Preview
             </h2>
             <p className="text-xs text-slate-600">
               The Print / Save PDF view uses this exact layout.
             </p>
+            <p className="mt-0.5 text-[11px] font-semibold text-brand-700 md:hidden">
+              Swipe horizontally to inspect full print width.
+            </p>
           </div>
-          <span className="rounded-full border border-border bg-white px-3.5 py-1.5 text-xs font-extrabold tabular-nums text-slate-800 shadow-2xs">
+          <span className="shrink-0 rounded-full border border-border bg-white px-3.5 py-1.5 text-xs font-extrabold tabular-nums text-slate-800 shadow-2xs">
             {formatCurrency(total)}
           </span>
         </div>
-        <InvoiceDocument invoice={previewInvoice} />
+        <div className="overflow-x-auto rounded-2xl border border-slate-200/80 bg-white/60 p-1 sm:p-2">
+          <div className="min-w-[640px]">
+            <InvoiceDocument invoice={previewInvoice} />
+          </div>
+        </div>
       </section>
     </div>
   );

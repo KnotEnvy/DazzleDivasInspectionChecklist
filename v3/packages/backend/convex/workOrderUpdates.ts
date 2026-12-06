@@ -1,7 +1,7 @@
 import { v } from 'convex/values';
-import { getAuthUserId } from '@convex-dev/auth/server';
 import {
   action,
+  internalAction,
   internalMutation,
   mutation,
   query,
@@ -12,6 +12,7 @@ import {
 import type { Doc, Id } from './_generated/dataModel';
 import { internal } from './_generated/api';
 import { requireAdmin } from './lib/permissions';
+import { assertActiveAdmin, activeAdminId } from './lib/dazzleAccess';
 import { describeJobStatusChange } from './lib/jobStatusChange';
 import { getResendConfiguration } from './lib/resendService';
 import {
@@ -83,7 +84,7 @@ function safeTimeZone(timezone?: string): string {
   }
 }
 
-function formatWorkDate(timestamp: number, timezone?: string): string {
+export function formatWorkDate(timestamp: number, timezone?: string): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: safeTimeZone(timezone),
     year: 'numeric',
@@ -181,7 +182,7 @@ function shiftWindowToWorkDate(
   return { scheduledStart, scheduledEnd: scheduledStart + durationMs };
 }
 
-async function findVictoriaCleaner(ctx: QueryCtx | MutationCtx): Promise<Doc<'users'> | null> {
+export async function findVictoriaCleaner(ctx: QueryCtx | MutationCtx): Promise<Doc<'users'> | null> {
   const cleaners = await ctx.db
     .query('users')
     .withIndex('by_role', index => index.eq('role', 'CLEANER'))
@@ -621,6 +622,7 @@ export const recordRequestInternal = internalMutation({
     senderEmail: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    await assertActiveAdmin(ctx, args.actorId);
     return await ingestWorkOrderEmail(ctx, { ...args, automated: true });
   },
 });
@@ -635,8 +637,15 @@ export const list = query({
     ),
     jobId: v.optional(v.id('jobs')),
   },
-  handler: async (ctx, { view, jobId }) => {
+  handler: async (ctx, args) => {
     await requireAdmin(ctx);
+    return listWorkOrderUpdates(ctx, args);
+  },
+});
+
+export async function listWorkOrderUpdates(ctx: QueryCtx, { view, jobId }: {
+  view: 'today' | 'inbox' | 'pending' | 'history'; jobId?: Id<'jobs'>;
+}) {
     const updates = ctx.db.query('workOrderUpdates');
     const rows = jobId
       ? await updates
@@ -705,8 +714,7 @@ export const list = query({
         };
       }),
     );
-  },
-});
+}
 
 export const approve = mutation({
   args: {
@@ -715,6 +723,14 @@ export const approve = mutation({
   },
   handler: async (ctx, { updateId, assigneeId }) => {
     const actor = await requireAdmin(ctx);
+    return approveWorkOrderUpdate(ctx, actor._id, updateId, assigneeId);
+  },
+});
+
+export async function approveWorkOrderUpdate(
+  ctx: MutationCtx, actorId: Id<'users'>, updateId: Id<'workOrderUpdates'>,
+  assigneeId?: Id<'users'>, validateOnly = false, scheduleOnlyOverride = false,
+) {
     const update = await ctx.db.get(updateId);
     if (!update || update.state !== 'pending' || !update.jobId) {
       throw new Error('This update is no longer awaiting approval.');
@@ -722,9 +738,12 @@ export const approve = mutation({
 
     const job = await ctx.db.get(update.jobId);
     const property = job && (await ctx.db.get(job.propertyId));
-    const decision = { reviewedAt: Date.now(), reviewedBy: actor._id };
+    const decision = { reviewedAt: Date.now(), reviewedBy: actorId };
     const timezone = property?.timezone ?? DEFAULT_TIMEZONE;
     const actionType = update.action ?? 'cancel';
+    if (scheduleOnlyOverride && assigneeId && actionType !== 'schedule') {
+      throw new Error('An assignee override is only allowed on schedule updates.');
+    }
 
     if (
       !job ||
@@ -733,34 +752,42 @@ export const approve = mutation({
       job.linkedInspectionId ||
       job.status !== 'SCHEDULED'
     ) {
-      await ctx.db.patch(updateId, { state: 'stale', ...decision });
+      if (!validateOnly) await ctx.db.patch(updateId, { state: 'stale', ...decision });
       return 'stale' as const;
     }
 
-    if (actionType !== 'schedule') {
+    if (actionType !== 'schedule' || scheduleOnlyOverride) {
       const currentSnapshot = await snapshot(ctx, job, timezone);
       if (update.expectedState !== currentSnapshot) {
-        await ctx.db.patch(updateId, { state: 'stale', ...decision });
+        if (!validateOnly) await ctx.db.patch(updateId, { state: 'stale', ...decision });
         return 'stale' as const;
       }
     }
 
+    if (assigneeId && (scheduleOnlyOverride || assigneeId !== job.assigneeId)) {
+      const assignee = await ctx.db.get(assigneeId);
+      if (!assignee || !assignee.isActive || assignee.role !== 'CLEANER') {
+        throw new Error('Selected assignee must be an active cleaner.');
+      }
+    }
+
+    if (validateOnly) {
+      if (actionType === 'reschedule' && !update.workDate) return 'stale' as const;
+      return 'approved' as const;
+    }
+
     if (actionType === 'schedule') {
       if (assigneeId && assigneeId !== job.assigneeId) {
-        const assignee = await ctx.db.get(assigneeId);
-        if (!assignee || !assignee.isActive || assignee.role !== 'CLEANER') {
-          throw new Error('Selected assignee must be an active cleaner.');
-        }
-        await ensureCleanerPropertyAssignment(ctx, job.propertyId, assignee._id);
-        await ctx.db.patch(job._id, { assigneeId: assignee._id });
+        await ensureCleanerPropertyAssignment(ctx, job.propertyId, assigneeId);
+        await ctx.db.patch(job._id, { assigneeId });
         await ctx.db.insert('jobEvents', {
           jobId: job._id,
-          actorId: actor._id,
+          actorId,
           createdAt: decision.reviewedAt,
           eventType: 'JOB_ASSIGNED',
           metadata: JSON.stringify({
             previousAssigneeId: job.assigneeId ?? null,
-            nextAssigneeId: assignee._id,
+            nextAssigneeId: assigneeId,
             updateId,
             mailboxId: update.mailboxId,
             deliveryId: update.deliveryId,
@@ -778,11 +805,7 @@ export const approve = mutation({
       }
 
       if (assigneeId && assigneeId !== job.assigneeId) {
-        const assignee = await ctx.db.get(assigneeId);
-        if (!assignee || !assignee.isActive || assignee.role !== 'CLEANER') {
-          throw new Error('Selected assignee must be an active cleaner.');
-        }
-        await ensureCleanerPropertyAssignment(ctx, job.propertyId, assignee._id);
+        await ensureCleanerPropertyAssignment(ctx, job.propertyId, assigneeId);
       }
 
       const { scheduledStart: nextScheduledStart, scheduledEnd: nextScheduledEnd } =
@@ -804,7 +827,7 @@ export const approve = mutation({
 
       await ctx.db.insert('jobEvents', {
         jobId: job._id,
-        actorId: actor._id,
+        actorId,
         createdAt: decision.reviewedAt,
         eventType: 'JOB_RESCHEDULED',
         metadata: JSON.stringify({
@@ -849,7 +872,7 @@ export const approve = mutation({
     await ctx.db.patch(job._id, change.patch);
     await ctx.db.insert('jobEvents', {
       jobId: job._id,
-      actorId: actor._id,
+      actorId,
       createdAt: decision.reviewedAt,
       eventType: change.event.eventType,
       metadata: JSON.stringify({
@@ -872,8 +895,7 @@ export const approve = mutation({
     }
 
     return 'approved' as const;
-  },
-});
+}
 
 export const gmailStatus = query({
   args: {},
@@ -972,40 +994,25 @@ function extractGmailBody(payload?: GmailPayloadPart): string {
   return '';
 }
 
-async function requireAdminForAction(
-  ctx: ActionCtx,
-): Promise<{ _id: Id<'users'>; role: string; isActive: boolean }> {
-  const actorId = await getAuthUserId(ctx);
-  if (!actorId) {
-    throw new Error('Not authenticated');
-  }
-  const actor = (await ctx.runQuery(internal.users.getByIdInternal, {
-    userId: actorId,
-  })) as { _id: Id<'users'>; role: string; isActive: boolean } | null;
-  if (!actor) {
-    throw new Error('User not found');
-  }
-  if (!actor.isActive) {
-    throw new Error('Account is deactivated');
-  }
-  if (actor.role !== 'ADMIN') {
-    throw new Error('Admin access required');
-  }
-  return actor;
-}
-
 export const syncGmail = action({
   args: {},
-  handler: async (
-    ctx,
-  ): Promise<{
+  handler: async (ctx) => syncGmailForActor(ctx, await activeAdminId(ctx)),
+});
+
+export const syncGmailInternal = internalAction({
+  args: { actorId: v.id('users') },
+  handler: async (ctx, { actorId }) => {
+    await ctx.runQuery(internal.dazzleTools.checkActor, { actorId });
+    return syncGmailForActor(ctx, actorId);
+  },
+});
+
+async function syncGmailForActor(ctx: ActionCtx, actorId: Id<'users'>): Promise<{
     ok: boolean;
     configured: boolean;
     imported: number;
     message: string;
-  }> => {
-    const actor = await requireAdminForAction(ctx);
-
+  }> {
     const clientId = process.env.GMAIL_CLIENT_ID?.trim();
     const clientSecret = process.env.GMAIL_CLIENT_SECRET?.trim();
     const refreshToken = process.env.GMAIL_REFRESH_TOKEN?.trim();
@@ -1099,13 +1106,13 @@ export const syncGmail = action({
 
       if (!combinedMessage.trim()) continue;
 
-      await ctx.runMutation(internal.workOrderUpdates.recordRequestInternal, {
-        actorId: actor._id,
+      const recorded = await ctx.runMutation(internal.workOrderUpdates.recordRequestInternal, {
+        actorId,
         mailboxId: 'great-ocean-gmail',
         deliveryId: messageIdHeader,
         message: combinedMessage,
       });
-      imported += 1;
+      if (recorded.imported) imported += 1;
     }
 
     return {
@@ -1117,8 +1124,7 @@ export const syncGmail = action({
           ? `Synced ${imported} unread Great Ocean Gmail message${imported === 1 ? '' : 's'}.`
           : 'No unread Breezeway or Track messages found in Great Ocean Gmail.',
     };
-  },
-});
+}
 
 export const seedLocalExample = internalMutation({
   args: { adminId: v.id('users') },

@@ -132,31 +132,31 @@ function HistorySection({
                 key={item._id}
                 className={
                   isBento
-                    ? "rounded-3xl border border-brand-100 bg-white p-4 shadow-sm ring-1 ring-brand-50 transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md"
-                    : "rounded-2xl border-2 border-border bg-white p-5 shadow-2xs transition hover:border-brand-400"
+                    ? "min-w-0 rounded-3xl border border-brand-100 bg-white p-4 shadow-sm ring-1 ring-brand-50 transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md"
+                    : "min-w-0 rounded-2xl border-2 border-border bg-white p-4 shadow-2xs transition hover:border-brand-400 sm:p-5"
                 }
               >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="flex items-center gap-2 text-[15px] font-bold text-slate-900">
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="flex items-start gap-2 text-[15px] font-bold leading-snug text-slate-900">
                       {item.financialApproved ? (
                         <span
                           aria-label="Financials approved"
-                          className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500"
+                          className="mt-1.5 inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500"
                           title="Financials approved"
                         />
                       ) : null}
-                      <span className="truncate">{item.propertyName}</span>
+                      <span className="min-w-0 break-words">{item.propertyName}</span>
                     </p>
-                    <p className="mt-1 text-sm text-slate-600">
+                    <p className="mt-1 break-words text-sm text-slate-600">
                       {item.type} | Finished {formatCompletionTime(completedAt, referenceDate)}
                     </p>
-                    <p className="mt-0.5 text-sm text-slate-500">Cleaner: {formatCleanerLabel(item)}</p>
+                    <p className="mt-0.5 break-words text-sm text-slate-500">Cleaner: {formatCleanerLabel(item)}</p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:justify-end sm:gap-2">
                     {(item.issueCount ?? 0) > 0 ? (
                       <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700">
-                        <AlertTriangle aria-hidden className="h-3 w-3" />
+                        <AlertTriangle aria-hidden className="h-3 w-3 shrink-0" />
                         {item.issueCount} issue{item.issueCount === 1 ? "" : "s"}
                       </span>
                     ) : (
@@ -178,23 +178,23 @@ function HistorySection({
                   </div>
                 </div>
 
-                <div className="mt-4 flex flex-wrap items-center gap-2">
+                <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                   <Link
                     aria-label={`Open review and photos for ${item.propertyName}`}
-                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-brand-800 sm:flex-none"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-brand-800 sm:w-auto"
                     to={`/checklists/${item._id}`}
                   >
-                    <Camera aria-hidden className="h-4 w-4" />
-                    Open Review & Photos
+                    <Camera aria-hidden className="h-4 w-4 shrink-0" />
+                    Open Review &amp; Photos
                   </Link>
                   {isAdmin ? (
                     <button
-                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 text-sm font-semibold text-rose-700 transition hover:border-rose-300 hover:bg-rose-100 disabled:opacity-60"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 text-sm font-semibold text-rose-700 transition hover:border-rose-300 hover:bg-rose-100 disabled:opacity-60 sm:w-auto"
                       disabled={isDeleting}
                       onClick={() => onRequestDelete(item)}
                       type="button"
                     >
-                      <Trash2 aria-hidden className="h-4 w-4" />
+                      <Trash2 aria-hidden className="h-4 w-4 shrink-0" />
                       {isDeleting ? "Deleting" : "Delete"}
                     </button>
                   ) : null}
@@ -292,21 +292,24 @@ export function HistoryPage() {
 
   return (
     <div className="animate-fade-in space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-start gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
           <DazzleButterfly interactive mood="idle" size="sm" />
-          <div>
-            <h1 className="text-2xl font-bold">Completed Checklists</h1>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-xl font-bold sm:text-2xl">Completed Checklists</h1>
             <p className="text-sm text-slate-600">
               Start with today&apos;s finished jobs so admin can review photos quickly.
             </p>
           </div>
         </div>
         {status !== "LoadingFirstPage" ? (
-          <div className="rounded-2xl border border-border bg-white px-4 py-3 text-sm text-slate-600 shadow-2xs">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Today</p>
-            <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{todayCount}</p>
-            <p>Finished on {todayLabel}</p>
+          <div className="flex w-full items-center justify-between gap-3 rounded-2xl border border-border bg-white px-4 py-2.5 text-sm text-slate-600 shadow-2xs sm:block sm:w-auto sm:py-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Today</p>
+              <p className="truncate text-xs sm:hidden">Finished on {todayLabel}</p>
+            </div>
+            <p className="text-2xl font-bold tabular-nums text-slate-900 sm:mt-1">{todayCount}</p>
+            <p className="hidden sm:block">Finished on {todayLabel}</p>
           </div>
         ) : null}
       </div>
@@ -332,20 +335,24 @@ export function HistoryPage() {
               />
               <input
                 aria-label="Search completed checklists"
-                className="input min-h-[48px] pl-11"
+                className="input min-h-[48px] min-w-0 max-w-full pl-11"
                 onChange={(event) => setSearchText(event.target.value)}
-                placeholder="Search by property or cleaner name"
+                placeholder="Property or cleaner name"
                 type="search"
                 value={searchText}
               />
             </div>
-            <div aria-label="Filter completed checklists" className="flex flex-wrap gap-2" role="group">
+            <div
+              aria-label="Filter completed checklists"
+              className="-mx-1 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap px-1 pb-1 scrollbar-none sm:flex-wrap sm:overflow-visible sm:pb-0"
+              role="group"
+            >
               {FILTER_OPTIONS.filter((option) => !option.adminOnly || isAdmin).map((option) => {
                 const selected = effectiveFilter === option.value;
                 return (
                   <button
                     aria-pressed={selected}
-                    className={`min-h-[44px] rounded-full border px-4 text-sm font-bold transition ${
+                    className={`min-h-[44px] shrink-0 rounded-full border px-3.5 text-xs font-bold transition sm:px-4 sm:text-sm ${
                       selected
                         ? "border-brand-600 bg-brand-700 text-white shadow-sm"
                         : "border-slate-200 bg-white text-slate-700 hover:border-brand-300 hover:text-brand-700"
@@ -427,12 +434,12 @@ export function HistoryPage() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
           role="dialog"
         >
-          <div className="w-full max-w-lg rounded-2xl border border-rose-200 bg-white p-5 shadow-2xl">
+          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-2xl border border-rose-200 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl sm:p-5">
             <div className="flex items-start gap-3">
-              <div className="rounded-full bg-rose-100 p-2 text-rose-700">
+              <div className="shrink-0 rounded-full bg-rose-100 p-2 text-rose-700">
                 <AlertTriangle aria-hidden className="h-5 w-5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h2 className="text-lg font-bold" id="delete-completed-title">
                   Delete Completed Job
                 </h2>
@@ -443,8 +450,8 @@ export function HistoryPage() {
             </div>
 
             <div className="mt-4 rounded-xl border border-border bg-slate-50 p-3 text-sm">
-              <p className="font-semibold text-slate-900">{deleteTarget.propertyName}</p>
-              <p className="text-slate-600">
+              <p className="break-words font-semibold text-slate-900">{deleteTarget.propertyName}</p>
+              <p className="break-words text-slate-600">
                 {deleteTarget.type} | Cleaner: {formatCleanerLabel(deleteTarget)}
               </p>
             </div>
@@ -452,16 +459,16 @@ export function HistoryPage() {
             <label className="mt-4 block text-sm font-medium text-slate-700">
               Deletion Reason
               <textarea
-                className="input mt-1 min-h-28"
+                className="input mt-1 min-h-28 min-w-0 max-w-full"
                 onChange={(event) => setDeleteReason(event.target.value)}
                 placeholder="Example: Cancelled due to guest extension"
                 value={deleteReason}
               />
             </label>
 
-            <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:justify-end">
               <button
-                className="field-button ghost min-h-[44px] px-4"
+                className="field-button ghost min-h-[44px] w-full px-4 sm:w-auto"
                 disabled={deletingInspectionId === deleteTarget._id}
                 onClick={() => {
                   setDeleteTarget(null);
@@ -472,7 +479,7 @@ export function HistoryPage() {
                 Keep Job
               </button>
               <button
-                className="field-button danger min-h-[44px] px-4"
+                className="field-button danger min-h-[44px] w-full px-4 sm:w-auto"
                 disabled={deletingInspectionId === deleteTarget._id}
                 onClick={() => void handleDeleteFromHistory()}
                 type="button"

@@ -97,7 +97,7 @@ function RoomDeckHud({ controller }: { controller: Controller }) {
   }
 
   return (
-    <div className="sticky top-2 z-30 rounded-3xl border border-white/80 bg-white/95 p-3 shadow-lift ring-1 ring-brand-100 backdrop-blur">
+    <div className="sticky top-[max(0.5rem,env(safe-area-inset-top))] z-30 min-w-0 rounded-3xl border border-white/80 bg-white/95 p-2.5 shadow-lift ring-1 ring-brand-100 backdrop-blur sm:p-3">
       <div className="flex items-center gap-2.5">
         <DazzleButterfly
           celebrateKey={controller.celebration?.seq}
@@ -143,7 +143,7 @@ function RoomDeckHud({ controller }: { controller: Controller }) {
       </div>
 
       {rooms.length > 0 ? (
-        <div className="mt-2.5 flex items-center gap-1.5">
+        <div className="mt-2.5 flex min-w-0 items-center gap-1.5">
           <button
             aria-label="Previous room"
             className="press-tactile focus-ring flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700 disabled:opacity-40"
@@ -156,7 +156,7 @@ function RoomDeckHud({ controller }: { controller: Controller }) {
 
           <div
             aria-label="Rooms"
-            className="scrollbar-none flex min-w-0 flex-1 snap-x gap-1.5 overflow-x-auto py-0.5"
+            className="scrollbar-none flex min-w-0 flex-1 snap-x gap-1.5 overflow-x-auto overscroll-x-contain py-0.5"
             role="group"
           >
             {rooms.map((room, roomIndex) => {
@@ -169,7 +169,7 @@ function RoomDeckHud({ controller }: { controller: Controller }) {
                     pillRefs.current[room._id] = node;
                   }}
                   aria-pressed={selected}
-                  className={`press-tactile focus-ring inline-flex min-h-[44px] shrink-0 snap-center items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-sm font-extrabold transition ${
+                  className={`press-tactile focus-ring inline-flex min-h-[44px] max-w-[15rem] shrink-0 snap-center items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-sm font-extrabold transition ${
                     selected
                       ? "bg-[linear-gradient(135deg,#ec4899_0%,#be185d_100%)] text-white shadow-glow-brand"
                       : done
@@ -180,7 +180,7 @@ function RoomDeckHud({ controller }: { controller: Controller }) {
                   type="button"
                 >
                   <span
-                    className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] tabular-nums ${
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] tabular-nums ${
                       done
                         ? "bg-emerald-500 text-white"
                         : selected
@@ -190,9 +190,9 @@ function RoomDeckHud({ controller }: { controller: Controller }) {
                   >
                     {done ? <Check aria-hidden className="h-3 w-3" strokeWidth={3.5} /> : roomIndex + 1}
                   </span>
-                  {room.roomName}
+                  <span className="min-w-0 truncate">{room.roomName}</span>
                   {!done && !selected && room.totalTasks > 0 ? (
-                    <span className="text-[10px] font-bold text-slate-400">{computeRoomPercent(room)}%</span>
+                    <span className="shrink-0 text-[10px] font-bold text-slate-400">{computeRoomPercent(room)}%</span>
                   ) : null}
                 </button>
               );
@@ -253,7 +253,7 @@ function TaskButton({
       <div className="flex items-stretch gap-2">
         <button
           aria-pressed={task.completed}
-          className={`press-tactile focus-ring group flex min-h-[64px] min-w-0 flex-1 items-center gap-3 rounded-2xl px-3.5 py-3 text-left transition-all duration-300 ease-spring disabled:cursor-not-allowed ${
+          className={`press-tactile focus-ring group flex min-h-[64px] min-w-0 flex-1 items-center gap-3 rounded-2xl px-3 py-3 text-left sm:px-3.5 transition-all duration-300 ease-spring disabled:cursor-not-allowed ${
             task.completed
               ? "bg-emerald-50 ring-2 ring-emerald-400"
               : task.hasIssue
@@ -280,15 +280,16 @@ function TaskButton({
           </span>
           <span className="min-w-0 flex-1 leading-snug">
             <span
-              className={`block text-[15px] font-bold transition-colors duration-300 ${
+              className={`block break-words text-[15px] font-bold transition-colors duration-300 ${
                 task.completed ? "text-emerald-900/70 line-through decoration-emerald-400 decoration-2" : "text-slate-900"
               }`}
             >
               {task.taskDescription}
             </span>
             {task.hasIssue && task.issueNotes ? (
-              <span className="mt-0.5 block text-xs font-semibold not-italic text-rose-600">
-                ⚑ {task.issueNotes}
+              <span className="mt-0.5 flex items-start gap-1 break-words text-xs font-semibold not-italic text-rose-600">
+                <Flag aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />
+                <span className="min-w-0">{task.issueNotes}</span>
               </span>
             ) : null}
           </span>
@@ -296,7 +297,7 @@ function TaskButton({
         <button
           aria-expanded={issueOpen}
           aria-label={task.hasIssue ? "Edit flagged issue" : "Flag an issue on this task"}
-          className={`press-tactile focus-ring flex min-h-[44px] w-12 shrink-0 items-center justify-center rounded-2xl transition ${
+          className={`press-tactile focus-ring flex min-h-[48px] w-12 shrink-0 items-center justify-center rounded-2xl transition ${
             task.hasIssue
               ? "bg-rose-600 text-white shadow-sm"
               : issueOpen
@@ -328,7 +329,7 @@ function TaskButton({
           />
           <div className="mt-2 flex gap-2">
             <button
-              className="press-tactile focus-ring flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-sm font-extrabold text-white disabled:opacity-60"
+              className="press-tactile focus-ring flex min-h-[48px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 text-sm font-extrabold text-white disabled:opacity-60"
               disabled={savingIssue}
               onClick={async () => {
                 await controller.saveTaskIssue(task._id, true);
@@ -341,7 +342,7 @@ function TaskButton({
             </button>
             {task.hasIssue ? (
               <button
-                className="press-tactile focus-ring flex min-h-[44px] items-center justify-center rounded-xl bg-white px-4 text-sm font-extrabold text-slate-700 ring-1 ring-slate-200 disabled:opacity-60"
+                className="press-tactile focus-ring flex min-h-[48px] items-center justify-center rounded-xl bg-white px-4 text-sm font-extrabold text-slate-700 ring-1 ring-slate-200 disabled:opacity-60"
                 disabled={savingIssue}
                 onClick={async () => {
                   await controller.saveTaskIssue(task._id, false);
@@ -373,9 +374,9 @@ function ShutterStrip({ controller, room, locked }: { controller: Controller; ro
     <section aria-label="Room photos" className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-slate-500">Photo proof</h3>
-        <span className={met ? "pill-badge success" : "pill-badge warn"}>
+        <span className={`shrink-0 ${met ? "pill-badge success" : "pill-badge warn"}`}>
           {min > 0 ? `${Math.min(count, min)}/${min} required` : `${count} photo${count === 1 ? "" : "s"}`}
-          {met && min > 0 ? " ✓" : ""}
+          {met && min > 0 ? <Check aria-hidden className="h-3 w-3" strokeWidth={3} /> : null}
         </span>
       </div>
 
@@ -401,7 +402,7 @@ function ShutterStrip({ controller, room, locked }: { controller: Controller; ro
                 <button
                   key={option.value}
                   aria-pressed={selected}
-                  className={`press-tactile focus-ring min-h-[44px] rounded-xl text-sm font-extrabold transition ${
+                  className={`press-tactile focus-ring min-h-[48px] min-w-0 break-words rounded-xl px-1 text-[13px] font-extrabold leading-tight transition sm:text-sm ${
                     selected
                       ? option.value === "ISSUE"
                         ? "bg-rose-600 text-white shadow-sm"
@@ -420,7 +421,7 @@ function ShutterStrip({ controller, room, locked }: { controller: Controller; ro
           <div className="flex gap-2">
             <label
               aria-disabled={captureDisabled || undefined}
-              className={`press-tactile focus-ring relative flex min-h-[68px] flex-1 items-center justify-center gap-3 overflow-hidden rounded-2xl bg-[linear-gradient(135deg,#0f172a_0%,#334155_100%)] text-lg font-extrabold text-white shadow-lift ${
+              className={`press-tactile focus-ring relative flex min-h-[68px] min-w-0 flex-1 items-center justify-center gap-2.5 overflow-hidden rounded-2xl bg-[linear-gradient(135deg,#0f172a_0%,#334155_100%)] px-3 text-center text-base font-extrabold leading-tight text-white shadow-lift sm:gap-3 sm:text-lg ${
                 captureDisabled ? "pointer-events-none cursor-not-allowed opacity-60" : "cursor-pointer"
               }`}
               htmlFor={cameraInputId}
@@ -431,7 +432,7 @@ function ShutterStrip({ controller, room, locked }: { controller: Controller; ro
               role="button"
               tabIndex={captureDisabled ? -1 : 0}
             >
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15 ring-2 ring-white/50">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15 ring-2 ring-white/50">
                 {saving > 0 ? (
                   <LoaderCircle aria-hidden className="h-5 w-5 motion-safe:animate-spin" />
                 ) : (
@@ -446,7 +447,7 @@ function ShutterStrip({ controller, room, locked }: { controller: Controller; ro
               <label
                 aria-disabled={captureDisabled || undefined}
                 aria-label="Choose from gallery"
-                className={`press-tactile focus-ring flex min-h-[68px] w-[72px] flex-col items-center justify-center gap-0.5 rounded-2xl bg-white text-[11px] font-extrabold text-slate-700 ring-1 ring-slate-200 ${
+                className={`press-tactile focus-ring flex min-h-[68px] w-[72px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl bg-white text-[11px] font-extrabold text-slate-700 ring-1 ring-slate-200 ${
                   captureDisabled ? "pointer-events-none cursor-not-allowed opacity-60" : "cursor-pointer"
                 }`}
                 htmlFor={galleryInputId}
@@ -494,7 +495,7 @@ function ShutterStrip({ controller, room, locked }: { controller: Controller; ro
             {plural(controller.roomFailuresCount, "photo")} didn't save. Keep this open and retry.
           </p>
           <button
-            className="press-tactile focus-ring flex min-h-[44px] items-center gap-1.5 rounded-xl bg-amber-500 px-3 text-sm font-extrabold text-amber-950"
+            className="press-tactile focus-ring flex min-h-[48px] shrink-0 items-center gap-1.5 rounded-xl bg-amber-500 px-3 text-sm font-extrabold text-amber-950"
             onClick={controller.retryUnsavedPhotos}
             type="button"
           >
@@ -560,20 +561,20 @@ function RoomFocusCard({ controller, room, locked }: { controller: Controller; r
   }
 
   return (
-    <article key={room._id} className="animate-slide-up space-y-5 rounded-[28px] bg-white p-4 shadow-lift ring-1 ring-brand-100 sm:p-5">
+    <article key={room._id} className="animate-slide-up min-w-0 space-y-5 rounded-[28px] bg-white p-3.5 shadow-lift ring-1 ring-brand-100 sm:p-5">
       <header className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-brand-700">
             Room {index + 1} of {controller.rooms.length}
           </p>
-          <h2 className="font-display text-2xl font-extrabold leading-tight text-slate-900">{room.roomName}</h2>
+          <h2 className="break-words font-display text-[22px] font-extrabold leading-tight text-slate-900 sm:text-2xl">{room.roomName}</h2>
           <p className="mt-0.5 text-sm font-semibold text-slate-500">
             {room.taskResults.length - tasksLeft}/{room.taskResults.length} tasks ·{" "}
             {controller.effectiveRoomPhotoCount} photo{controller.effectiveRoomPhotoCount === 1 ? "" : "s"}
           </p>
         </div>
         {roomDone ? (
-          <span className="animate-pop inline-flex items-center gap-1 rounded-full bg-emerald-500 px-3 py-1 text-xs font-extrabold text-white shadow-glow-go">
+          <span className="animate-pop inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500 px-3 py-1 text-xs font-extrabold text-white shadow-glow-go">
             <Check aria-hidden className="h-3.5 w-3.5" strokeWidth={3.5} />
             Sparkling
           </span>
@@ -603,7 +604,7 @@ function RoomFocusCard({ controller, room, locked }: { controller: Controller; r
           type="button"
         >
           <NotebookPen aria-hidden className="h-4 w-4 text-slate-500" />
-          <span className="flex-1">Room notes {room.notes ? "· saved" : "(optional)"}</span>
+          <span className="min-w-0 flex-1">Room notes {room.notes ? "· saved" : "(optional)"}</span>
           <ChevronDown aria-hidden className={`h-4 w-4 transition-transform duration-300 ${notesOpen ? "rotate-180" : ""}`} />
         </button>
         {notesOpen ? (
@@ -631,30 +632,33 @@ function RoomFocusCard({ controller, room, locked }: { controller: Controller; r
         ) : null}
       </section>
 
-      {/* Single-tap room completion */}
+      {/*
+        Single-tap room completion. Sticky so it stays in reach through long task lists;
+        on phones it floats just above the AppShell dock (z-40) instead of under it.
+      */}
       {locked ? null : roomDone ? (
         <button
-          className="press-tactile focus-ring flex min-h-[60px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 text-base font-extrabold text-white shadow-glow-go"
+          className="press-tactile focus-ring sticky bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-30 flex min-h-[60px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-2 text-center text-base font-extrabold leading-tight text-white shadow-glow-go md:bottom-4"
           onClick={goNextRoom}
           type="button"
         >
           {controller.roomsRemaining === 0 ? "All rooms done — go finish" : "Room sparkling — next room"}
-          <ArrowRight aria-hidden className="h-5 w-5" />
+          <ArrowRight aria-hidden className="h-5 w-5 shrink-0" />
         </button>
       ) : (
         <button
-          className={`press-tactile focus-ring flex min-h-[60px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-center text-base font-extrabold transition-all duration-300 ease-spring disabled:cursor-not-allowed ${
+          className={`press-tactile focus-ring sticky bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-30 flex min-h-[60px] w-full items-center justify-center gap-2 rounded-2xl px-4 py-2 text-center text-base font-extrabold leading-tight transition-all duration-300 ease-spring disabled:cursor-not-allowed md:bottom-4 ${
             controller.canCompleteSelectedRoom
               ? "bg-[linear-gradient(135deg,#059669_0%,#10b981_60%,#06b6d4_140%)] text-white shadow-glow-go"
-              : "bg-slate-100 text-slate-500 ring-1 ring-slate-200"
+              : "bg-slate-100 text-slate-500 shadow-[0_10px_24px_-14px_rgba(15,23,42,0.45)] ring-1 ring-slate-200"
           }`}
           disabled={!controller.canCompleteSelectedRoom || completing}
           onClick={() => void controller.completeCurrentRoom({ autoAdvance: true })}
           type="button"
         >
-          {completing ? <LoaderCircle aria-hidden className="h-5 w-5 motion-safe:animate-spin" /> : null}
-          {ctaLabel}
-          {!completing && controller.canCompleteSelectedRoom ? <ArrowRight aria-hidden className="h-5 w-5" /> : null}
+          {completing ? <LoaderCircle aria-hidden className="h-5 w-5 shrink-0 motion-safe:animate-spin" /> : null}
+          <span className="min-w-0 break-words">{ctaLabel}</span>
+          {!completing && controller.canCompleteSelectedRoom ? <ArrowRight aria-hidden className="h-5 w-5 shrink-0" /> : null}
         </button>
       )}
     </article>
@@ -670,31 +674,31 @@ function FinalizeCard({ controller, locked }: { controller: Controller; locked: 
 
   return (
     <article
-      className={`animate-scale-in space-y-4 rounded-[28px] p-4 shadow-lift ring-1 sm:p-5 ${
+      className={`animate-scale-in min-w-0 space-y-4 rounded-[28px] p-3.5 shadow-lift ring-1 sm:p-5 ${
         ready ? "bg-[linear-gradient(160deg,#ecfdf5_0%,#ffffff_55%,#ecfeff_100%)] ring-emerald-200" : "bg-white ring-slate-200"
       }`}
     >
       <header className="flex items-center gap-3">
-        <span className={`flex h-12 w-12 items-center justify-center rounded-2xl text-white ${ready ? "bg-emerald-500 shadow-glow-go" : "bg-slate-300"}`}>
+        <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white ${ready ? "bg-emerald-500 shadow-glow-go" : "bg-slate-300"}`}>
           <PartyPopper aria-hidden className="h-6 w-6" />
         </span>
         <div className="min-w-0">
           <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">Finish line</p>
-          <h2 className="font-display text-2xl font-extrabold text-slate-900">
+          <h2 className="break-words font-display text-[22px] font-extrabold leading-tight text-slate-900 sm:text-2xl">
             {locked ? "Checklist submitted" : getMomentumHeadline(t.percent, controller.roomsRemaining)}
           </h2>
         </div>
       </header>
 
-      <dl className="grid grid-cols-4 gap-2 text-center">
+      <dl className="grid grid-cols-4 gap-1.5 text-center sm:gap-2">
         {[
           { label: "Rooms", value: `${t.completedRooms}/${t.rooms}` },
           { label: "Tasks", value: `${t.completedTasks}/${t.totalTasks}` },
           { label: "Photos", value: String(t.photos) },
           { label: "Issues", value: String(t.issues) },
         ].map((stat) => (
-          <div key={stat.label} className="rounded-2xl bg-white/80 p-2 ring-1 ring-slate-200">
-            <dt className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">{stat.label}</dt>
+          <div key={stat.label} className="min-w-0 rounded-2xl bg-white/80 px-1 py-2 ring-1 ring-slate-200 sm:p-2">
+            <dt className="truncate text-[10px] font-extrabold uppercase tracking-wide text-slate-500 sm:tracking-wider">{stat.label}</dt>
             <dd className="font-display text-base font-extrabold tabular-nums text-slate-900">{stat.value}</dd>
           </div>
         ))}
@@ -713,8 +717,8 @@ function FinalizeCard({ controller, locked }: { controller: Controller; locked: 
               type="button"
             >
               <span className="min-w-0 flex-1 truncate font-extrabold text-slate-900">{room.roomName}</span>
-              <span className="text-xs font-bold text-slate-500">{computeRoomPercent(room)}%</span>
-              <ArrowRight aria-hidden className="h-4 w-4 text-brand-600" />
+              <span className="shrink-0 text-xs font-bold text-slate-500">{computeRoomPercent(room)}%</span>
+              <ArrowRight aria-hidden className="h-4 w-4 shrink-0 text-brand-600" />
             </button>
           ))}
         </div>
@@ -737,7 +741,7 @@ function FinalizeCard({ controller, locked }: { controller: Controller; locked: 
           </div>
 
           <button
-            className={`press-tactile focus-ring flex min-h-[64px] w-full items-center justify-center gap-2 rounded-2xl px-4 text-lg font-extrabold transition disabled:cursor-not-allowed ${
+            className={`press-tactile focus-ring sticky bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-30 flex min-h-[64px] w-full items-center justify-center gap-2 rounded-2xl px-4 py-2 text-center text-lg font-extrabold leading-tight transition disabled:cursor-not-allowed md:bottom-4 ${
               controller.canCompleteInspection
                 ? "bg-[linear-gradient(135deg,#059669_0%,#10b981_55%,#ec4899_160%)] text-white shadow-glow-go"
                 : "bg-slate-100 text-slate-500 ring-1 ring-slate-200"
@@ -811,7 +815,7 @@ export function Edition1ChecklistView({ inspectionId }: { inspectionId: Id<"insp
   const showFinalize = controller.selectedRoomId === null && !controller.hasNoRooms;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4 pb-4">
+    <div className="mx-auto min-w-0 max-w-2xl space-y-4 pb-4">
       <ChecklistCelebrationModal controller={controller} />
       <RoomDeckHud controller={controller} />
       <UnstartedStopBanner controller={controller} />

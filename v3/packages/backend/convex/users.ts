@@ -312,8 +312,13 @@ export const getByIdInternal = internalQuery({
 });
 
 export const getActiveIntakeAdmin = internalQuery({
-  args: {},
-  handler: async (ctx) => {
+  args: { email: v.optional(v.string()) },
+  handler: async (ctx, { email }) => {
+    if (email !== undefined) {
+      const matches = await ctx.db.query("users").withIndex("by_email", (index) => index.eq("email", email)).take(2);
+      const actor = matches.length === 1 ? matches[0] : null;
+      return actor?.isActive && actor.role === "ADMIN" ? actor._id : null;
+    }
     const admin = await ctx.db.query("users")
       .withIndex("by_role", index => index.eq("role", "ADMIN"))
       .filter(row => row.eq(row.field("isActive"), true))

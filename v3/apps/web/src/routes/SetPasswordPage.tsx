@@ -148,16 +148,16 @@ export function SetPasswordPage() {
   const inviteIncomplete = !email || !code;
 
   return (
-    <div className="relative isolate flex min-h-[100dvh] items-center justify-center overflow-hidden px-4 py-8 sm:py-12">
+    <div className="relative isolate flex min-h-[100dvh] items-center justify-center overflow-hidden px-3.5 py-4 sm:px-4 sm:py-10">
       {/* Ambient aurora */}
       <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
         <div className="animate-aurora absolute -inset-[15%]" style={AURORA_STYLE} />
       </div>
 
-      <div className="w-full max-w-[880px]">
+      <div className="w-full min-w-0 max-w-[880px]">
         <div className="surface-elevated animate-scale-in grid overflow-hidden md:grid-cols-[minmax(0,0.95fr)_minmax(0,1fr)]">
           {/* Welcome showcase (tablet & desktop) */}
-          <aside className="relative hidden flex-col justify-between overflow-hidden bg-[linear-gradient(150deg,#ec4899_0%,#be185d_48%,#831843_100%)] p-9 text-white md:flex">
+          <aside className="relative hidden min-w-0 flex-col justify-between overflow-hidden bg-[linear-gradient(150deg,#ec4899_0%,#be185d_48%,#831843_100%)] p-9 text-white md:flex">
             <div
               aria-hidden
               className="pointer-events-none absolute inset-0 opacity-90"
@@ -209,41 +209,41 @@ export function SetPasswordPage() {
           </aside>
 
           {/* Password form */}
-          <div className="flex flex-col justify-center p-6 sm:p-9 md:p-10">
-            <div className="mb-6 flex flex-wrap items-center justify-center gap-3 md:hidden">
-              <span className="logo-halo animate-pop flex h-20 w-20 shrink-0 items-center justify-center rounded-[26px] p-1">
+          <div className="flex min-w-0 flex-col justify-center p-4 sm:p-6 md:p-10">
+            <div className="mb-3 flex flex-wrap items-center justify-center gap-2.5 sm:mb-5 md:hidden">
+              <span className="logo-halo animate-pop flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl p-1 sm:h-16 sm:w-16">
                 <img
                   alt="Dazzle Divas logo"
                   className="h-full w-full object-contain"
-                  height={80}
+                  height={64}
                   src="/pink-dazzleLogo.WEBP"
-                  width={80}
+                  width={64}
                 />
               </span>
               <DazzleButterfly
                 interactive
                 label="Dazzle Divas butterfly mascot"
                 mood="guiding"
-                size="md"
+                size="sm"
               />
             </div>
 
             <p className="text-center text-[11px] font-extrabold uppercase tracking-[0.24em] text-brand-700 md:text-left">
               Dazzle Divas
             </p>
-            <h1 className="mt-1.5 text-center text-[28px] font-bold leading-tight text-slate-900 md:text-left">
+            <h1 className="mt-1 text-center text-2xl font-bold leading-tight text-slate-900 sm:text-[28px] md:mt-1.5 md:text-left">
               Set Your Password<span className="text-brand-gradient">.</span>
             </h1>
-            <p className="mt-1.5 text-center text-sm font-medium text-slate-600 md:text-left">
+            <p className="mt-1 text-center text-xs font-medium text-slate-600 sm:text-sm md:mt-1.5 md:text-left">
               Finish your account setup and sign in to Dazzle Divas Cleaning Hub.
             </p>
 
             {inviteIncomplete ? (
-              <div className="mt-6 space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              <div className="mt-4 space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:mt-6">
                 <p className="font-semibold">This invite link is incomplete.</p>
                 <p>Ask an admin to resend your invite email.</p>
                 <Link
-                  className="field-button secondary mt-2 inline-flex min-h-[44px] items-center px-4 py-2"
+                  className="field-button secondary mt-2 inline-flex min-h-[44px] w-full items-center justify-center px-4 py-2 sm:w-auto"
                   to="/login"
                 >
                   Back to Login
@@ -251,22 +251,22 @@ export function SetPasswordPage() {
               </div>
             ) : (
               <>
-                <div className="mt-6 flex items-center gap-2.5 rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3 text-sm text-slate-700">
+                <div className="mt-3.5 flex items-center gap-2.5 rounded-2xl border border-slate-200/80 bg-slate-50/80 p-2.5 text-xs text-slate-700 sm:mt-6 sm:p-3 sm:text-sm">
                   <ShieldCheck aria-hidden className="h-4 w-4 shrink-0 text-brand-600" />
                   <span className="min-w-0 break-all">
                     Account: <span className="font-semibold">{email}</span>
                   </span>
                 </div>
 
-                <form className="mt-5 space-y-4" onSubmit={onSubmit}>
+                <form className="mt-3.5 space-y-3.5 sm:mt-5 sm:space-y-4" onSubmit={onSubmit}>
                   <div>
-                    <label className="mb-1.5 block text-sm font-bold text-slate-700" htmlFor="setup-password">
+                    <label className="mb-1 block text-sm font-bold text-slate-700 sm:mb-1.5" htmlFor="setup-password">
                       New password
                     </label>
                     <div className="relative">
                       <input
                         autoComplete="new-password"
-                        className="input min-h-[50px] pr-14"
+                        className="input min-h-[48px] min-w-0 max-w-full pr-12"
                         id="setup-password"
                         minLength={8}
                         name="password"
@@ -277,7 +277,7 @@ export function SetPasswordPage() {
                       <button
                         aria-label={showPassword ? "Hide password" : "Show password"}
                         aria-pressed={showPassword}
-                        className="focus-ring absolute right-1.5 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-brand-50 hover:text-brand-700"
+                        className="focus-ring absolute right-1 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-brand-50 hover:text-brand-700"
                         onClick={() => setShowPassword((current) => !current)}
                         type="button"
                       >
@@ -287,13 +287,13 @@ export function SetPasswordPage() {
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-sm font-bold text-slate-700" htmlFor="setup-confirm-password">
+                    <label className="mb-1 block text-sm font-bold text-slate-700 sm:mb-1.5" htmlFor="setup-confirm-password">
                       Confirm password
                     </label>
                     <div className="relative">
                       <input
                         autoComplete="new-password"
-                        className="input min-h-[50px] pr-14"
+                        className="input min-h-[48px] min-w-0 max-w-full pr-12"
                         id="setup-confirm-password"
                         minLength={8}
                         name="confirmPassword"
@@ -304,7 +304,7 @@ export function SetPasswordPage() {
                       <button
                         aria-label={showConfirmPassword ? "Hide password" : "Show password"}
                         aria-pressed={showConfirmPassword}
-                        className="focus-ring absolute right-1.5 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-brand-50 hover:text-brand-700"
+                        className="focus-ring absolute right-1 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-brand-50 hover:text-brand-700"
                         onClick={() => setShowConfirmPassword((current) => !current)}
                         type="button"
                       >
@@ -318,7 +318,7 @@ export function SetPasswordPage() {
                   </div>
 
                   <button
-                    className="field-button primary group flex min-h-[50px] w-full items-center justify-center gap-2 text-[15px]"
+                    className="field-button primary group flex min-h-[48px] w-full items-center justify-center gap-2 text-[15px] sm:min-h-[50px]"
                     disabled={pending}
                     type="submit"
                   >
@@ -339,9 +339,9 @@ export function SetPasswordPage() {
                   </button>
                 </form>
 
-                <div className="mt-5 text-center text-sm text-slate-600 md:text-left">
+                <div className="mt-3.5 text-center text-sm text-slate-600 sm:mt-5 md:text-left">
                   Already have your password?{" "}
-                  <Link className="font-semibold underline" to="/login">
+                  <Link className="inline-flex min-h-[44px] items-center font-semibold underline" to="/login">
                     Go to login
                   </Link>
                 </div>

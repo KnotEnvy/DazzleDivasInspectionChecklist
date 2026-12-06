@@ -160,17 +160,17 @@ function ProviderPill({ provider }: { provider?: string }) {
 
 function ActionBadge({ action, holder }: { action: UpdateAction; holder: string }) {
   if (action === 'schedule') {
-    return <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-cyan-500 px-3 py-1 text-xs font-bold text-white shadow-sm">
-      <CalendarPlus className="h-3.5 w-3.5" aria-hidden />Scheduled to {holder} · Assign Cleaner
+    return <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-cyan-500 px-3 py-1 text-left text-xs font-bold leading-snug text-white shadow-sm">
+      <CalendarPlus className="h-3.5 w-3.5 shrink-0" aria-hidden />Scheduled to {holder} · Assign Cleaner
     </span>;
   }
   if (action === 'reschedule') {
-    return <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-500 to-violet-500 px-3 py-1 text-xs font-bold text-white shadow-sm">
-      <CalendarClock className="h-3.5 w-3.5" aria-hidden />Date move requested
+    return <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-500 to-violet-500 px-3 py-1 text-left text-xs font-bold leading-snug text-white shadow-sm">
+      <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden />Date move requested
     </span>;
   }
-  return <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-rose-500 to-pink-500 px-3 py-1 text-xs font-bold text-white shadow-sm">
-    <CalendarX2 className="h-3.5 w-3.5" aria-hidden />Cancellation requested
+  return <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-gradient-to-r from-rose-500 to-pink-500 px-3 py-1 text-left text-xs font-bold leading-snug text-white shadow-sm">
+    <CalendarX2 className="h-3.5 w-3.5 shrink-0" aria-hidden />Cancellation requested
   </span>;
 }
 
@@ -203,40 +203,40 @@ function DecisionCard({ row, holder, cleaners, busy, onApprove, compact }: {
   const cleanerOptions = (cleaners ?? []).filter(member => member.isActive && member.role === 'CLEANER');
   const chosen = cleanerOptions.find(member => member._id === cleanerId);
 
-  return <article className={`animate-slide-up relative overflow-hidden rounded-2xl border bg-white p-4 shadow-sm transition-shadow motion-reduce:transition-none hover:shadow-md before:absolute before:inset-y-0 before:left-0 before:w-1.5 before:bg-gradient-to-b before:content-[''] sm:p-5 ${actionAccent[action]}`}>
+  return <article className={`animate-slide-up relative min-w-0 overflow-hidden rounded-2xl border bg-white p-4 shadow-sm transition-shadow motion-reduce:transition-none hover:shadow-md before:absolute before:inset-y-0 before:left-0 before:w-1.5 before:bg-gradient-to-b before:content-[''] sm:p-5 ${actionAccent[action]}`}>
     <div className="flex flex-wrap items-start justify-between gap-2 pl-1">
-      <div className="min-w-0 space-y-1.5">
+      <div className="min-w-0 flex-1 space-y-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <ActionBadge action={action} holder={holder} />
           <ProviderPill provider={row.provider} />
         </div>
-        <h3 className="text-lg font-bold leading-tight text-slate-900">{place}</h3>
-        <p className="text-xs font-medium text-slate-500">{mailboxLabel(row.mailboxId)} · received {formatReceived(row.receivedAt)}</p>
+        <h3 className="break-words text-lg font-bold leading-tight text-slate-900">{place}</h3>
+        <p className="break-words text-xs font-medium text-slate-500">{mailboxLabel(row.mailboxId)} · received {formatReceived(row.receivedAt)}</p>
       </div>
-      {row.jobId && !compact && <Link to={jobLink(row)} className={linkStyle}>Open job <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>}
+      {row.jobId && !compact && <Link to={jobLink(row)} className={`${linkStyle} shrink-0`}>Open job <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>}
     </div>
 
     {action === 'schedule' && <div className="mt-3 space-y-3 pl-1">
-      <dl className="grid gap-2 sm:grid-cols-3">
-        <div className="rounded-xl bg-emerald-50/70 p-3"><dt className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">Clean date</dt><dd className="mt-0.5 font-bold text-slate-900">{formatWorkDate(row.workDate)}</dd></div>
-        <div className="rounded-xl bg-cyan-50/70 p-3"><dt className="text-[11px] font-semibold uppercase tracking-wide text-cyan-700">Held by</dt><dd className="mt-0.5 font-bold text-slate-900">{assignee}</dd></div>
-        <div className="rounded-xl bg-slate-50 p-3"><dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Unit</dt><dd className="mt-0.5 font-bold text-slate-900">{row.unit ?? '—'}</dd></div>
+      <dl className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="min-w-0 rounded-xl bg-emerald-50/70 p-3"><dt className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">Clean date</dt><dd className="mt-0.5 break-words font-bold text-slate-900">{formatWorkDate(row.workDate)}</dd></div>
+        <div className="min-w-0 rounded-xl bg-cyan-50/70 p-3"><dt className="text-[11px] font-semibold uppercase tracking-wide text-cyan-700">Held by</dt><dd className="mt-0.5 break-words font-bold text-slate-900">{assignee}</dd></div>
+        <div className="min-w-0 rounded-xl bg-slate-50 p-3"><dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Unit</dt><dd className="mt-0.5 break-words font-bold text-slate-900">{row.unit ?? '—'}</dd></div>
       </dl>
       <p className="text-sm text-slate-600">Auto-scheduled on calendar under {holder} so this turnover is reserved. Pick a cleaner below to reassign, or confirm {holder}.</p>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <label className="min-w-0 flex-1 text-xs font-semibold text-slate-600">
           Cleaner
-          <select className="input mt-1" value={cleanerId} onChange={event => setCleanerId(event.target.value)} disabled={disabled || cleaners === undefined} aria-label={`Cleaner for ${place} on ${formatWorkDate(row.workDate)}`}>
+          <select className="input mt-1 min-w-0 max-w-full" value={cleanerId} onChange={event => setCleanerId(event.target.value)} disabled={disabled || cleaners === undefined} aria-label={`Cleaner for ${place} on ${formatWorkDate(row.workDate)}`}>
             <option value="">{cleaners === undefined ? 'Loading cleaners…' : cleanerOptions.length ? 'Choose a cleaner…' : 'No active cleaners'}</option>
             {cleanerOptions.map(member => <option key={member._id} value={member._id}>{member.name}</option>)}
           </select>
         </label>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="field-button !min-h-[48px] primary inline-flex items-center justify-center gap-2 px-4" disabled={disabled || !cleanerId}
+        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
+          <button type="button" className="field-button !min-h-[48px] primary inline-flex w-full items-center justify-center gap-2 px-4 sm:w-auto" disabled={disabled || !cleanerId}
             onClick={() => onApprove(row, { mode: 'assign', assigneeId: cleanerId, assigneeName: chosen?.name })}>
-            {working ? <Spinner /> : <UserCheck className="h-4 w-4" aria-hidden />}{working ? 'Assigning…' : 'Assign Cleaner'}
+            {working ? <Spinner /> : <UserCheck className="h-4 w-4 shrink-0" aria-hidden />}{working ? 'Assigning…' : 'Assign Cleaner'}
           </button>
-          <button type="button" className="field-button !min-h-[48px] secondary px-4" disabled={disabled} onClick={() => onApprove(row, { mode: 'keep' })}>
+          <button type="button" className="field-button !min-h-[48px] secondary w-full px-4 sm:w-auto" disabled={disabled} onClick={() => onApprove(row, { mode: 'keep' })}>
             Keep {holder}
           </button>
         </div>
@@ -244,31 +244,31 @@ function DecisionCard({ row, holder, cleaners, busy, onApprove, compact }: {
     </div>}
 
     {action === 'reschedule' && <div className="mt-3 space-y-3 pl-1">
-      <div className="grid items-stretch gap-2 sm:grid-cols-[1fr_auto_1fr]">
-        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3"><p className="text-[11px] font-semibold uppercase tracking-wide text-amber-700">From</p><p className="mt-0.5 font-bold text-slate-500 line-through decoration-amber-400/70">{formatWorkDate(row.previousWorkDate)}</p></div>
+      <div className="grid items-stretch gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        <div className="min-w-0 rounded-xl border border-amber-200 bg-amber-50/70 p-3"><p className="text-[11px] font-semibold uppercase tracking-wide text-amber-700">From</p><p className="mt-0.5 break-words font-bold text-slate-500 line-through decoration-amber-400/70">{formatWorkDate(row.previousWorkDate)}</p></div>
         <div className="flex items-center justify-center text-violet-500" aria-hidden><ArrowRight className="h-5 w-5 rotate-90 sm:rotate-0" /></div>
-        <div className="rounded-xl border border-violet-200 bg-violet-50/70 p-3"><p className="text-[11px] font-semibold uppercase tracking-wide text-violet-700">To</p><p className="mt-0.5 font-bold text-slate-900">{formatWorkDate(row.workDate)}</p></div>
+        <div className="min-w-0 rounded-xl border border-violet-200 bg-violet-50/70 p-3"><p className="text-[11px] font-semibold uppercase tracking-wide text-violet-700">To</p><p className="mt-0.5 break-words font-bold text-slate-900">{formatWorkDate(row.workDate)}</p></div>
       </div>
       <p className="text-sm text-slate-600">Assigned to <span className="font-semibold text-slate-800">{assignee}</span>. Approving moves only this clean; the assignee stays the same.</p>
-      <button type="button" className="field-button !min-h-[48px] primary inline-flex items-center justify-center gap-2 px-4" disabled={disabled} onClick={() => onApprove(row, { mode: 'approve' })}
+      <button type="button" className="field-button !min-h-[48px] primary inline-flex w-full items-center justify-center gap-2 px-4 sm:w-auto" disabled={disabled} onClick={() => onApprove(row, { mode: 'approve' })}
         aria-label={`Approve date move for ${place} from ${formatWorkDate(row.previousWorkDate)} to ${formatWorkDate(row.workDate)}`}>
-        {working ? <Spinner /> : <CalendarClock className="h-4 w-4" aria-hidden />}{working ? 'Moving…' : 'Approve Date Move'}
+        {working ? <Spinner /> : <CalendarClock className="h-4 w-4 shrink-0" aria-hidden />}{working ? 'Moving…' : 'Approve Date Move'}
       </button>
     </div>}
 
     {action === 'cancel' && <div className="mt-3 space-y-3 pl-1">
-      <dl className="grid gap-2 sm:grid-cols-2">
-        <div className="rounded-xl bg-slate-50 p-3"><dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">On the schedule</dt><dd className="mt-0.5 font-bold text-slate-900">{formatWorkDate(row.workDate)} · {assignee}</dd></div>
-        <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3"><dt className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">Requested change</dt><dd className="mt-0.5 font-bold text-rose-900">Cancel &amp; remove from schedule</dd></div>
+      <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="min-w-0 rounded-xl bg-slate-50 p-3"><dt className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">On the schedule</dt><dd className="mt-0.5 break-words font-bold text-slate-900">{formatWorkDate(row.workDate)} · {assignee}</dd></div>
+        <div className="min-w-0 rounded-xl border border-rose-200 bg-rose-50/80 p-3"><dt className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">Requested change</dt><dd className="mt-0.5 break-words font-bold text-rose-900">Cancel &amp; remove from schedule</dd></div>
       </dl>
       <p className="text-sm text-slate-600">Nothing changes until you approve. Only this date is cancelled; other dates remain untouched.</p>
-      <button type="button" className="field-button !min-h-[48px] inline-flex items-center justify-center gap-2 bg-rose-600 px-4 text-white hover:bg-rose-700" disabled={disabled} onClick={() => onApprove(row, { mode: 'approve' })}
+      <button type="button" className="field-button !min-h-[48px] inline-flex w-full items-center justify-center gap-2 bg-rose-600 px-4 text-white hover:bg-rose-700 sm:w-auto" disabled={disabled} onClick={() => onApprove(row, { mode: 'approve' })}
         aria-label={`Approve cancellation for ${place} on ${formatWorkDate(row.workDate)}`}>
-        {working ? <Spinner /> : <CalendarX2 className="h-4 w-4" aria-hidden />}{working ? 'Cancelling…' : 'Approve Cancellation'}
+        {working ? <Spinner /> : <CalendarX2 className="h-4 w-4 shrink-0" aria-hidden />}{working ? 'Cancelling…' : 'Approve Cancellation'}
       </button>
     </div>}
 
-    {!compact && <details className="mt-3 pl-1 text-xs text-slate-500"><summary className="cursor-pointer py-1 font-semibold">Source details</summary><p className="mt-1 break-all">Message: {row.deliveryId}</p><p className="mt-1">{row.summary}</p></details>}
+    {!compact && <details className="mt-3 min-w-0 pl-1 text-xs text-slate-500"><summary className="cursor-pointer py-1 font-semibold">Source details</summary><p className="mt-1 break-all">Message: {row.deliveryId}</p><p className="mt-1 break-words">{row.summary}</p></details>}
   </article>;
 }
 
@@ -285,19 +285,19 @@ function RecordCard({ row }: { row: Update }) {
           : action === 'reschedule' ? `Moved from ${formatWorkDate(row.previousWorkDate)} to ${formatWorkDate(row.workDate)}.`
             : `Cancelled and removed from the active schedule. Other dates remain untouched.`
         : row.summary;
-  return <article className={`animate-fade-in relative overflow-hidden rounded-2xl border bg-white p-4 pl-5 shadow-sm before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-gradient-to-b ${actionAccent[action]}`}>
+  return <article className={`animate-fade-in relative min-w-0 overflow-hidden rounded-2xl border bg-white p-4 pl-5 shadow-sm before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-gradient-to-b ${actionAccent[action]}`}>
     <div className="flex flex-wrap items-start justify-between gap-2">
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-1.5"><ProviderPill provider={row.provider} /><p className="text-xs font-medium text-slate-500">{mailboxLabel(row.mailboxId)} · {formatReceived(row.receivedAt)}</p></div>
-        <h3 className="mt-1 font-bold text-slate-900">{row.jobId || row.unit ? `${placeLabel(row)} · ${formatWorkDate(row.workDate)}` : 'Incoming notice'}</h3>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5"><ProviderPill provider={row.provider} /><p className="break-words text-xs font-medium text-slate-500">{mailboxLabel(row.mailboxId)} · {formatReceived(row.receivedAt)}</p></div>
+        <h3 className="mt-1 break-words font-bold text-slate-900">{row.jobId || row.unit ? `${placeLabel(row)} · ${formatWorkDate(row.workDate)}` : 'Incoming notice'}</h3>
       </div>
-      <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${stateTones[row.state]}`}>{stateLabels[row.state]}</span>
+      <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${stateTones[row.state]}`}>{stateLabels[row.state]}</span>
     </div>
-    <p className="mt-2 text-sm text-slate-600">{body}</p>
-    {row.reviewer && <p className="mt-1 text-xs text-slate-500">Reviewed by {row.reviewer}{row.reviewedAt ? ` · ${new Date(row.reviewedAt).toLocaleString()}` : ''}</p>}
+    <p className="mt-2 break-words text-sm text-slate-600">{body}</p>
+    {row.reviewer && <p className="mt-1 break-words text-xs text-slate-500">Reviewed by {row.reviewer}{row.reviewedAt ? ` · ${new Date(row.reviewedAt).toLocaleString()}` : ''}</p>}
     <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-      <details className="min-w-0 text-xs text-slate-500"><summary className="cursor-pointer py-2">Source details</summary><p className="mt-1 break-all">Message: {row.deliveryId}</p><p>{row.summary}</p></details>
-      {row.jobId && <Link to={jobLink(row)} className={linkStyle}>Open job timeline <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>}
+      <details className="min-w-0 text-xs text-slate-500"><summary className="cursor-pointer py-2">Source details</summary><p className="mt-1 break-all">Message: {row.deliveryId}</p><p className="break-words">{row.summary}</p></details>
+      {row.jobId && <Link to={jobLink(row)} className={`${linkStyle} shrink-0`}>Open job timeline <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>}
     </div>
   </article>;
 }
@@ -323,29 +323,29 @@ function MailboxCommandBar({ status, holder, celebration, onImport }: { status?:
     } finally { setChecking(null); }
   }
   const privateEmail = status?.privateEmail;
-  return <section aria-label="Mailbox intake" className={spatial ? 'rounded-3xl border border-cyan-200 bg-gradient-to-br from-cyan-50 via-white to-brand-50 p-5 shadow-sm' : 'rounded-2xl border border-brand-200 bg-white p-4 shadow-sm'}>
-    <div className="flex flex-wrap items-center justify-between gap-4">
-      <div className="flex items-center gap-3">
-        <DazzleButterfly interactive size={spatial ? 'lg' : 'md'} celebrateKey={celebration} />
-        <div><p className="text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-700">Email operations</p><h3 className="text-xl font-bold text-slate-900">Mailbox intake</h3></div>
+  return <section aria-label="Mailbox intake" className={spatial ? 'min-w-0 rounded-3xl border border-cyan-200 bg-gradient-to-br from-cyan-50 via-white to-brand-50 p-4 shadow-sm sm:p-5' : 'min-w-0 rounded-2xl border border-brand-200 bg-white p-4 shadow-sm'}>
+    <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
+      <div className="flex min-w-0 items-center gap-3">
+        <DazzleButterfly className="shrink-0" interactive size={spatial ? 'lg' : 'md'} celebrateKey={celebration} />
+        <div className="min-w-0"><p className="text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-700">Email operations</p><h3 className="text-xl font-bold text-slate-900">Mailbox intake</h3></div>
       </div>
-      <button type="button" className="field-button primary inline-flex items-center justify-center gap-2 px-5" disabled={!!checking || !status} onClick={() => void check('both')}>
-        {checking === 'both' ? <Spinner /> : <RefreshCw className="h-4 w-4" aria-hidden />}{checking === 'both' ? 'Syncing mailboxes…' : 'Sync Both Mailboxes'}
+      <button type="button" className="field-button primary inline-flex w-full items-center justify-center gap-2 px-5 sm:w-auto" disabled={!!checking || !status} onClick={() => void check('both')}>
+        {checking === 'both' ? <Spinner /> : <RefreshCw className="h-4 w-4 shrink-0" aria-hidden />}{checking === 'both' ? 'Syncing mailboxes…' : 'Sync Both Mailboxes'}
       </button>
     </div>
     <div className="mt-4 grid gap-3 md:grid-cols-2">
       {(['great-ocean-gmail', 'private-email'] as const).map(channel => {
         const gmail = channel === 'great-ocean-gmail';
         const connector = gmail ? status?.gmail : privateEmail;
-        return <article key={channel} className={spatial ? 'flex min-w-0 flex-col items-start rounded-2xl border border-white bg-white/85 p-4 shadow-sm ring-1 ring-cyan-100' : 'flex min-w-0 flex-col items-start rounded-xl border border-slate-200 bg-slate-50 p-3'}>
-          <p className="flex items-center gap-2 text-xs font-semibold text-slate-600"><span aria-hidden className={`h-2 w-2 rounded-full ${!connector ? 'bg-slate-300' : connector.configured ? 'bg-emerald-500' : 'bg-amber-400'}`} />{!connector ? 'Checking configuration…' : connector.configured ? 'Configured' : 'Setup needed'}</p>
-          <h4 className="mt-2 flex items-center gap-2 font-bold text-slate-900">{gmail ? <MailCheck className="h-5 w-5 text-cyan-700" aria-hidden /> : <Mail className="h-5 w-5 text-brand-700" aria-hidden />}{connector?.label ?? mailboxLabel(channel)}</h4>
-          <div className="mb-3 mt-1 flex-1 break-words text-sm text-slate-600">{gmail ? status?.gmail.detail ?? 'OAuth 2.0 · Breezeway & Track' : <><p>IMAP: {privateEmail?.imapHost ?? 'mail.privateemail.com'} · Port {privateEmail?.imapPort ?? 993} · {privateEmail?.encryption ?? 'SSL'}</p><p>SMTP: {privateEmail?.smtpHost ?? 'mail.privateemail.com'}</p>{privateEmail?.accountHint && <p>{privateEmail.accountHint}</p>}</>}</div>
-          <button className="field-button secondary px-4 text-sm" type="button" disabled={!!checking || !connector} onClick={() => void check(channel)}>{checking === channel ? 'Checking…' : gmail ? 'Check Gmail' : 'Check Private Email'}</button>
+        return <article key={channel} className={spatial ? 'flex min-w-0 flex-col items-start rounded-2xl border border-white bg-white/85 p-4 shadow-sm ring-1 ring-cyan-100' : 'flex min-w-0 flex-col items-start rounded-xl border border-slate-200 bg-slate-50 p-3.5'}>
+          <p className="flex items-center gap-2 text-xs font-semibold text-slate-600"><span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${!connector ? 'bg-slate-300' : connector.configured ? 'bg-emerald-500' : 'bg-amber-400'}`} />{!connector ? 'Checking configuration…' : connector.configured ? 'Configured' : 'Setup needed'}</p>
+          <h4 className="mt-2 flex items-center gap-2 break-words font-bold text-slate-900">{gmail ? <MailCheck className="h-5 w-5 shrink-0 text-cyan-700" aria-hidden /> : <Mail className="h-5 w-5 shrink-0 text-brand-700" aria-hidden />}{connector?.label ?? mailboxLabel(channel)}</h4>
+          <div className="mb-3 mt-1 w-full min-w-0 flex-1 break-words text-sm text-slate-600">{gmail ? status?.gmail.detail ?? 'OAuth 2.0 · Breezeway & Track' : <><p>IMAP: {privateEmail?.imapHost ?? 'mail.privateemail.com'} · Port {privateEmail?.imapPort ?? 993} · {privateEmail?.encryption ?? 'SSL'}</p><p>SMTP: {privateEmail?.smtpHost ?? 'mail.privateemail.com'}</p>{privateEmail?.accountHint && <p className="break-all">{privateEmail.accountHint}</p>}</>}</div>
+          <button className="field-button secondary inline-flex w-full items-center justify-center px-4 text-sm sm:w-auto" type="button" disabled={!!checking || !connector} onClick={() => void check(channel)}>{checking === channel ? 'Checking…' : gmail ? 'Check Gmail' : 'Check Private Email'}</button>
         </article>;
       })}
     </div>
-    <p className="mt-3 flex items-start gap-2 text-sm text-slate-600"><Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" aria-hidden /><span>New cleans are held by <strong>{holder}</strong>. Date moves and cancellations wait for your approval.</span></p>
+    <p className="mt-3 flex items-start gap-2 text-sm text-slate-600"><Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" aria-hidden /><span className="min-w-0">New cleans are held by <strong>{holder}</strong>. Date moves and cancellations wait for your approval.</span></p>
     <div role="status">{result && <p className={`mt-3 break-words rounded-xl border p-3 text-sm ${feedbackTones[result.tone]}`}>{result.message}</p>}</div>
   </section>;
 }
@@ -427,7 +427,7 @@ function IntakeStudio({ guided, onGuide, onImport }: { guided: GuidedRun | null;
   }
 
   return <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
-    <section aria-label="Quick test lifecycle" className="rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50/80 via-white to-white p-4 sm:p-5">
+    <section aria-label="Quick test lifecycle" className="min-w-0 rounded-2xl border border-violet-200 bg-gradient-to-br from-violet-50/80 via-white to-white p-4 sm:p-5">
       <div className="flex items-start gap-3">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-700"><FlaskConical className="h-5 w-5" aria-hidden /></span>
         <div className="min-w-0">
@@ -435,20 +435,20 @@ function IntakeStudio({ guided, onGuide, onImport }: { guided: GuidedRun | null;
           <p className="text-xs text-slate-600">Send realistic Breezeway emails for Atlantic Villa 101, then approve each card below. Run them in order.</p>
         </div>
       </div>
-      <fieldset className="mt-3" disabled={busy !== null || !!guided}>
+      <fieldset className="mt-3 min-w-0" disabled={busy !== null || !!guided}>
         <legend className="text-xs font-semibold text-slate-600">Test mailbox</legend>
-        <div className="mt-1 flex flex-wrap gap-1">{(['great-ocean-gmail', 'private-email'] as const).map(channel => <button type="button" key={channel} aria-pressed={channel === testMailbox} onClick={() => setTestMailbox(channel)} className={channel === testMailbox ? 'min-h-11 rounded-full bg-violet-700 px-3 text-xs font-bold text-white' : 'min-h-11 rounded-full border border-violet-200 bg-white px-3 text-xs font-bold text-violet-700'}>{mailboxLabel(channel)}</button>)}</div>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">{(['great-ocean-gmail', 'private-email'] as const).map(channel => <button type="button" key={channel} aria-pressed={channel === testMailbox} onClick={() => setTestMailbox(channel)} className={channel === testMailbox ? 'min-h-[44px] rounded-full bg-violet-700 px-3.5 text-xs font-bold text-white' : 'min-h-[44px] rounded-full border border-violet-200 bg-white px-3.5 text-xs font-bold text-violet-700'}>{mailboxLabel(channel)}</button>)}</div>
       </fieldset>
       <div className="mt-3 flex flex-wrap items-end gap-2">
-        <label className="text-xs font-semibold text-slate-600">Test run reference
-          <input className="input mt-1 w-32 font-mono uppercase" value={suffix} maxLength={12} onChange={event => setSuffix(event.target.value)} aria-describedby="lifecycle-ref-hint" />
+        <label className="min-w-0 flex-1 text-xs font-semibold text-slate-600 sm:flex-none">Test run reference
+          <input className="input mt-1 w-full min-w-0 font-mono uppercase sm:w-36" value={suffix} maxLength={12} onChange={event => setSuffix(event.target.value)} aria-describedby="lifecycle-ref-hint" />
         </label>
-        <button type="button" className="field-button ghost px-3 text-sm" onClick={() => setSuffix(newRunSuffix())}>New run</button>
+        <button type="button" className="field-button ghost shrink-0 px-3 text-sm" onClick={() => setSuffix(newRunSuffix())}>New run</button>
       </div>
-      <p id="lifecycle-ref-hint" className="mt-1 text-[11px] text-slate-500">Task <span className="font-mono">{steps[0]?.draft.providerJobId}</span> · change the reference to start a fresh 3-step test.</p>
+      <p id="lifecycle-ref-hint" className="mt-1.5 break-words text-[11px] text-slate-500">Task <span className="break-all font-mono">{steps[0]?.draft.providerJobId}</span> · change the reference to start a fresh 3-step test.</p>
       <div className="mt-3 rounded-xl border border-violet-100 bg-white p-3">
         <p className="mb-2 text-xs text-slate-600">{guided ? 'Run started. Approve the current test card to receive the next email.' : 'Start all three steps with a fresh reference. The next test email arrives only after you approve the previous decision.'}</p>
-        {guided ? <button type="button" className="field-button secondary px-4 text-sm" onClick={() => onGuide(null)}>Stop guided run</button> : <button type="button" className="field-button primary px-4 text-sm" disabled={!!busy} onClick={() => {
+        {guided ? <button type="button" className="field-button secondary w-full px-4 text-sm sm:w-auto" onClick={() => onGuide(null)}>Stop guided run</button> : <button type="button" className="field-button primary w-full px-4 text-sm sm:w-auto" disabled={!!busy} onClick={() => {
           const reference = newRunSuffix();
           setSuffix(reference);
           const [first, ...rest] = lifecycleEmails(reference, testMailbox);
@@ -456,45 +456,45 @@ function IntakeStudio({ guided, onGuide, onImport }: { guided: GuidedRun | null;
         }}>Start 3-step lifecycle</button>}
       </div>
       <ol className="mt-3 space-y-2">
-        {steps.map(step => <li key={step.key} className="flex flex-wrap items-center gap-2">
+        {steps.map(step => <li key={step.key} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
           <button type="button" disabled={busy !== null || !!guided} onClick={() => void send(step.key, step.draft)}
-            className={`inline-flex min-h-11 flex-1 items-center gap-2 rounded-xl bg-gradient-to-r ${step.tone} px-4 py-2 text-left text-sm font-bold text-white shadow-sm transition-transform motion-reduce:transition-none hover:-translate-y-0.5 disabled:opacity-60 disabled:hover:translate-y-0`}>
-            {busy === step.key ? <Spinner /> : step.icon}{step.label}
+            className={`inline-flex min-h-[44px] w-full min-w-0 items-center gap-2 rounded-xl bg-gradient-to-r ${step.tone} px-3.5 py-2 text-left text-xs font-bold leading-snug text-white shadow-sm transition-transform motion-reduce:transition-none hover:-translate-y-0.5 disabled:opacity-60 disabled:hover:translate-y-0 sm:flex-1 sm:px-4 sm:text-sm`}>
+            <span className="shrink-0">{busy === step.key ? <Spinner /> : step.icon}</span><span className="min-w-0 break-words">{step.label}</span>
           </button>
-          <button type="button" className="min-h-11 px-2 text-xs font-semibold text-violet-700 hover:underline" onClick={() => { setDraft(step.draft); setNotice({ tone: 'info', message: 'Loaded into the form — edit anything, then press Record email.' }); }}>Edit first</button>
+          <button type="button" className="min-h-[44px] shrink-0 self-end px-2.5 text-xs font-semibold text-violet-700 hover:underline sm:self-auto" onClick={() => { setDraft(step.draft); setNotice({ tone: 'info', message: 'Loaded into the form — edit anything, then press Record email.' }); }}>Edit first</button>
         </li>)}
       </ol>
     </section>
 
-    <section aria-label="Paste or record incoming email" className="rounded-2xl border border-border bg-white p-4 sm:p-5">
+    <section aria-label="Paste or record incoming email" className="min-w-0 rounded-2xl border border-border bg-white p-4 sm:p-5">
       <div className="flex items-start gap-3">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700"><Send className="h-5 w-5" aria-hidden /></span>
-        <div><h3 className="font-bold text-slate-900">Paste or Record Incoming Email</h3><p className="text-xs text-slate-600">Paste the email as-is. New cleans reserve a slot; date moves and cancellations wait for approval.</p></div>
+        <div className="min-w-0"><h3 className="font-bold text-slate-900">Paste or Record Incoming Email</h3><p className="text-xs text-slate-600">Paste the email as-is. New cleans reserve a slot; date moves and cancellations wait for approval.</p></div>
       </div>
       <form className="mt-3 grid gap-3 text-sm sm:grid-cols-2" onSubmit={submit}>
-        <label className="text-xs font-semibold text-slate-600">Source mailbox
-          <select className="input mt-1" value={draft.mailboxId} onChange={event => setDraft(current => ({ ...current, mailboxId: event.target.value === 'private-email' ? 'private-email' : 'great-ocean-gmail' }))}>
+        <label className="min-w-0 text-xs font-semibold text-slate-600">Source mailbox
+          <select className="input mt-1 min-w-0 max-w-full" value={draft.mailboxId} onChange={event => setDraft(current => ({ ...current, mailboxId: event.target.value === 'private-email' ? 'private-email' : 'great-ocean-gmail' }))}>
             <option value="great-ocean-gmail">Great Ocean Gmail</option><option value="private-email">Business Private Email (mail.privateemail.com)</option>
           </select>
         </label>
-        <label className="text-xs font-semibold text-slate-600">Message reference <span className="font-normal text-slate-400">(optional — auto-detected)</span>
-          <input className="input mt-1" maxLength={300} placeholder="e.g. <CAF…@mail.gmail.com>" value={draft.deliveryId} onChange={event => setDraft(current => ({ ...current, deliveryId: event.target.value }))} />
+        <label className="min-w-0 text-xs font-semibold text-slate-600">Message reference <span className="font-normal text-slate-400">(optional — auto-detected)</span>
+          <input className="input mt-1 min-w-0 max-w-full" maxLength={300} placeholder="e.g. <CAF…@mail.gmail.com>" value={draft.deliveryId} onChange={event => setDraft(current => ({ ...current, deliveryId: event.target.value }))} />
         </label>
-        <label className="text-xs font-semibold text-slate-600 sm:col-span-2">Breezeway / Track ID <span className="font-normal text-slate-400">(optional)</span>
-          <input className="input mt-1" maxLength={100} placeholder="e.g. #BW-123" value={draft.providerJobId} onChange={event => setDraft(current => ({ ...current, providerJobId: event.target.value }))} />
+        <label className="min-w-0 text-xs font-semibold text-slate-600 sm:col-span-2">Breezeway / Track ID <span className="font-normal text-slate-400">(optional)</span>
+          <input className="input mt-1 min-w-0 max-w-full" maxLength={100} placeholder="e.g. #BW-123" value={draft.providerJobId} onChange={event => setDraft(current => ({ ...current, providerJobId: event.target.value }))} />
         </label>
-        <label className="text-xs font-semibold text-slate-600 sm:col-span-2">Email text
-          <textarea className="input mt-1 font-normal" rows={5} maxLength={32000} value={draft.message} onChange={event => setDraft(current => ({ ...current, message: event.target.value }))}
+        <label className="min-w-0 text-xs font-semibold text-slate-600 sm:col-span-2">Email text
+          <textarea className="input mt-1 min-w-0 max-w-full font-normal" rows={5} maxLength={32000} value={draft.message} onChange={event => setDraft(current => ({ ...current, message: event.target.value }))}
             placeholder="Paste the Breezeway or Track email. Include the action, unit and date; leave out guest details and access codes." />
         </label>
-        <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
-          <button type="submit" className="field-button primary inline-flex items-center justify-center gap-2 px-5" disabled={busy !== null || !draft.message.trim()}>{busy === 'form' ? <Spinner /> : <Send className="h-4 w-4" aria-hidden />}{busy === 'form' ? 'Recording…' : 'Record email'}</button>
-          {(draft.message || draft.deliveryId || draft.providerJobId) && <button type="button" className="field-button ghost px-3" onClick={() => setDraft(emptyDraft)}>Clear</button>}
+        <div className="flex flex-col gap-2 sm:col-span-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <button type="submit" className="field-button primary inline-flex w-full items-center justify-center gap-2 px-5 sm:w-auto" disabled={busy !== null || !draft.message.trim()}>{busy === 'form' ? <Spinner /> : <Send className="h-4 w-4 shrink-0" aria-hidden />}{busy === 'form' ? 'Recording…' : 'Record email'}</button>
+          {(draft.message || draft.deliveryId || draft.providerJobId) && <button type="button" className="field-button ghost w-full px-3 sm:w-auto" onClick={() => setDraft(emptyDraft)}>Clear</button>}
         </div>
       </form>
     </section>
 
-    <div role="status" aria-live="polite" className="lg:col-span-2">{notice && <p className={`animate-fade-in rounded-xl border px-3 py-2 text-sm font-medium ${feedbackTones[notice.tone]}`}>{notice.message}</p>}</div>
+    <div role="status" aria-live="polite" className="min-w-0 lg:col-span-2">{notice && <p className={`animate-fade-in break-words rounded-xl border px-3 py-2 text-sm font-medium ${feedbackTones[notice.tone]}`}>{notice.message}</p>}</div>
   </div>;
 }
 
@@ -588,11 +588,11 @@ export function WorkOrderDesk({ view, jobId }: { view: View; jobId?: string }) {
 
     {view === 'inbox' && !jobId && <><MailboxCommandBar status={status} holder={holderFirst} celebration={celebration} onImport={celebrate} /><IntakeStudio guided={guided} onGuide={setGuided} onImport={() => { setFilter('All'); celebrate(); }} /></>}
 
-    {filterable && <div role="group" aria-label="Filter work orders" className="flex flex-wrap gap-1.5">{decisionFilters.map(item => <button key={item} type="button" aria-pressed={item === filter} onClick={() => setFilter(item)} className={item === filter ? 'min-h-11 rounded-full bg-brand-700 px-4 text-xs font-bold text-white' : 'min-h-11 rounded-full border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:border-brand-300'}>{item}</button>)}</div>}
+    {filterable && <div role="group" aria-label="Filter work orders" className="-mx-1 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap px-1 pb-1 scrollbar-none sm:flex-wrap sm:overflow-visible sm:pb-0">{decisionFilters.map(item => <button key={item} type="button" aria-pressed={item === filter} onClick={() => setFilter(item)} className={item === filter ? 'min-h-[44px] shrink-0 rounded-full bg-brand-700 px-3.5 text-xs font-bold text-white sm:px-4' : 'min-h-[44px] shrink-0 rounded-full border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:border-brand-300 sm:px-4'}>{item}</button>)}</div>}
 
     <div role="status" aria-live="polite">{feedback && <div className={`animate-fade-in flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-sm font-medium ${feedbackTones[feedback.tone]}`}>
-      <span className="flex items-start gap-2">{feedback.tone === 'success' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />}{feedback.message}</span>
-      {feedback.row?.jobId && <Link className={linkStyle} to={jobLink(feedback.row)}>View in schedule <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>}
+      <span className="flex min-w-0 items-start gap-2 break-words">{feedback.tone === 'success' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />}<span className="min-w-0">{feedback.message}</span></span>
+      {feedback.row?.jobId && <Link className={`${linkStyle} shrink-0`} to={jobLink(feedback.row)}>View in schedule <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>}
     </div>}</div>
 
     {!rows ? <div className="space-y-2" role="status" aria-label="Loading work-order updates"><div className="skeleton h-28 rounded-2xl" />{!compact && <div className="skeleton h-28 rounded-2xl" />}</div>

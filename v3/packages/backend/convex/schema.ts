@@ -500,6 +500,55 @@ const schema = defineSchema({
     .index("by_assignee", ["assigneeId"])
     .index("by_deleted_by", ["deletedById"])
     .index("by_property", ["propertyId"]),
+
+  mcpAuditLogs: defineTable({
+    toolName: v.string(),
+    source: v.union(v.literal("mcp"), v.literal("ops_copilot")),
+    actorId: v.id("users"),
+    argsSummary: v.string(),
+    outcome: v.union(v.literal("ok"), v.literal("proposed"), v.literal("error")),
+    errorMessage: v.optional(v.string()),
+    durationMs: v.number(),
+    createdAt: v.number(),
+  })
+    .index("by_created_at", ["createdAt"])
+    .index("by_actor", ["actorId", "createdAt"]),
+
+  opsAgentThreads: defineTable({
+    adminUserId: v.id("users"),
+    title: v.string(),
+    provider: v.union(v.literal("anthropic"), v.literal("openai")),
+    model: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_admin_updated", ["adminUserId", "updatedAt"]),
+
+  opsAgentMessages: defineTable({
+    threadId: v.id("opsAgentThreads"),
+    role: v.union(v.literal("user"), v.literal("assistant")),
+    content: v.string(),
+    provider: v.optional(v.string()),
+    model: v.optional(v.string()),
+    toolCallsSummary: v.optional(v.array(v.object({ toolName: v.string(), status: v.string(), detail: v.string() }))),
+    createdAt: v.number(),
+  }).index("by_thread_created", ["threadId", "createdAt"]),
+
+  opsAgentPendingActions: defineTable({
+    threadId: v.id("opsAgentThreads"),
+    messageId: v.optional(v.id("opsAgentMessages")),
+    adminUserId: v.id("users"),
+    toolName: v.string(),
+    title: v.string(),
+    summary: v.string(),
+    argsJson: v.string(),
+    status: v.union(v.literal("PENDING"), v.literal("EXECUTED"), v.literal("REJECTED"), v.literal("FAILED")),
+    resultSummary: v.optional(v.string()),
+    createdAt: v.number(),
+    resolvedAt: v.optional(v.number()),
+    resolvedById: v.optional(v.id("users")),
+  })
+    .index("by_thread", ["threadId", "createdAt"])
+    .index("by_status", ["status", "createdAt"]),
 });
 
 export default schema;

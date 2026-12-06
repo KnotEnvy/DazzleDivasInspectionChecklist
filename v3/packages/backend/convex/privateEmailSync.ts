@@ -1,9 +1,11 @@
 "use node";
 
 import { connect } from 'node:tls';
-import { getAuthUserId } from '@convex-dev/auth/server';
-import { api, internal } from './_generated/api';
-import { action, type ActionCtx } from './_generated/server';
+import { v } from 'convex/values';
+import { internal } from './_generated/api';
+import { action, internalAction, type ActionCtx } from './_generated/server';
+import type { Id } from './_generated/dataModel';
+import { activeAdminId } from './lib/dazzleAccess';
 import {
   imapDate, ImapResponseReader, parseFetchMessages, parseSearchUids, quoteImapString,
   type ImapFrame,
@@ -13,14 +15,6 @@ import { extractPrivateEmailSender, preparePrivateEmailWorkOrder } from './workO
 type MailboxResult = { ok: boolean; configured: boolean; imported: number; message: string };
 type PrivateEmailResult = MailboxResult & { scanned: number; host: string; port: number };
 type AllMailboxesResult = { ok: boolean; imported: number; gmail: MailboxResult; privateEmail: MailboxResult; message: string };
-
-async function requireAdmin(ctx: ActionCtx) {
-  const userId = await getAuthUserId(ctx);
-  if (!userId) throw new Error('Not authenticated');
-  const actor = await ctx.runQuery(internal.users.getByIdInternal, { userId });
-  if (!actor?.isActive || actor.role !== 'ADMIN') throw new Error('Admin access required');
-  return actor._id;
-}
 
 async function readPrivateEmail(config: { host: string; port: number; user: string; password: string }) {
   const { host, port, user, password } = config;
@@ -77,8 +71,18 @@ async function readPrivateEmail(config: { host: string; port: number; user: stri
 
 export const syncPrivateEmail = action({
   args: {},
-  handler: async (ctx): Promise<PrivateEmailResult> => {
-    const actorId = await requireAdmin(ctx);
+  handler: async (ctx): Promise<PrivateEmailResult> => syncPrivateEmailForActor(ctx, await activeAdminId(ctx)),
+});
+
+export const syncPrivateEmailInternal = internalAction({
+  args: { actorId: v.id('users') },
+  handler: async (ctx, { actorId }): Promise<PrivateEmailResult> => {
+    await ctx.runQuery(internal.dazzleTools.checkActor, { actorId });
+    return syncPrivateEmailForActor(ctx, actorId);
+  },
+});
+
+async function syncPrivateEmailForActor(ctx: ActionCtx, actorId: Id<'users'>): Promise<PrivateEmailResult> {
     const host = process.env.PRIVATE_EMAIL_IMAP_HOST?.trim() || 'mail.privateemail.com';
     const port = Number(process.env.PRIVATE_EMAIL_IMAP_PORT?.trim() || '993');
     const user = process.env.PRIVATE_EMAIL_USER?.trim();
@@ -109,16 +113,25 @@ export const syncPrivateEmail = action({
         ? error.message : 'Business Private Email sync failed. Check the mailbox settings and try again.';
       return { ok: false, configured: true, imported, scanned, host, port, message: detail };
     }
-  },
-});
+}
 
 export const syncAllMailboxes = action({
   args: {},
-  handler: async (ctx): Promise<AllMailboxesResult> => {
-    await requireAdmin(ctx);
+  handler: async (ctx): Promise<AllMailboxesResult> => syncAllMailboxesForActor(ctx, await activeAdminId(ctx)),
+});
+
+export const syncAllMailboxesInternal = internalAction({
+  args: { actorId: v.id('users') },
+  handler: async (ctx, { actorId }): Promise<AllMailboxesResult> => {
+    await ctx.runQuery(internal.dazzleTools.checkActor, { actorId });
+    return syncAllMailboxesForActor(ctx, actorId);
+  },
+});
+
+async function syncAllMailboxesForActor(ctx: ActionCtx, actorId: Id<'users'>): Promise<AllMailboxesResult> {
     const [gmailResult, privateResult] = await Promise.allSettled([
-      ctx.runAction(api.workOrderUpdates.syncGmail, {}),
-      ctx.runAction(api.privateEmailSync.syncPrivateEmail, {}),
+      ctx.runAction(internal.workOrderUpdates.syncGmailInternal, { actorId }),
+      syncPrivateEmailForActor(ctx, actorId),
     ]);
     const gmail: MailboxResult = gmailResult.status === 'fulfilled' ? gmailResult.value : {
       ok: false, configured: Boolean(process.env.GMAIL_CLIENT_ID?.trim() && process.env.GMAIL_CLIENT_SECRET?.trim() && process.env.GMAIL_REFRESH_TOKEN?.trim()),
@@ -132,5 +145,4 @@ export const syncAllMailboxes = action({
     };
     return { ok: gmail.ok && privateEmail.ok, imported: gmail.imported + privateEmail.imported, gmail, privateEmail,
       message: `${gmail.message} ${privateEmail.message}` };
-  },
-});
+}
