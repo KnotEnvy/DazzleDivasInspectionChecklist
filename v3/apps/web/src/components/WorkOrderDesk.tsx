@@ -9,6 +9,7 @@ import {
   CalendarPlus,
   CalendarX2,
   CheckCircle2,
+  ChevronDown,
   FlaskConical,
   Inbox,
   Mail,
@@ -274,8 +275,11 @@ function DecisionCard({ row, holder, cleaners, busy, onApprove, compact }: {
 
 /* ───────────────────────── Non-actionable record ───────────────────────── */
 
+const neutralAccent = 'border-slate-200 before:from-slate-300 before:to-slate-400';
+
 function RecordCard({ row }: { row: Update }) {
   const action = actionOf(row);
+  const dismissed = row.state === 'ignored' && !!row.reviewer;
   const body = row.state === 'stale'
     ? 'The job changed before approval, so nothing was applied. Check the schedule and adjust it there if needed.'
     : row.state === 'review'
@@ -284,20 +288,230 @@ function RecordCard({ row }: { row: Update }) {
         ? action === 'schedule' ? `Clean confirmed for ${formatWorkDate(row.workDate)}${row.schedule?.assignee ? ` with ${row.schedule.assignee}` : ''}.`
           : action === 'reschedule' ? `Moved from ${formatWorkDate(row.previousWorkDate)} to ${formatWorkDate(row.workDate)}.`
             : `Cancelled and removed from the active schedule. Other dates remain untouched.`
-        : row.summary;
-  return <article className={`animate-fade-in relative min-w-0 overflow-hidden rounded-2xl border bg-white p-4 pl-5 shadow-sm before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-gradient-to-b ${actionAccent[action]}`}>
+        : dismissed ? `Dismissed / marked handled — no schedule change. Original notice: ${row.summary}` : row.summary;
+  return <article className={`animate-fade-in relative min-w-0 overflow-hidden rounded-2xl border bg-white p-4 pl-5 shadow-sm before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-gradient-to-b ${row.action ? actionAccent[action] : neutralAccent}`}>
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5"><ProviderPill provider={row.provider} /><p className="break-words text-xs font-medium text-slate-500">{mailboxLabel(row.mailboxId)} · {formatReceived(row.receivedAt)}</p></div>
         <h3 className="mt-1 break-words font-bold text-slate-900">{row.jobId || row.unit ? `${placeLabel(row)} · ${formatWorkDate(row.workDate)}` : 'Incoming notice'}</h3>
       </div>
-      <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${stateTones[row.state]}`}>{stateLabels[row.state]}</span>
+      <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${stateTones[row.state]}`}>{dismissed ? 'Marked handled' : stateLabels[row.state]}</span>
     </div>
     <p className="mt-2 break-words text-sm text-slate-600">{body}</p>
     {row.reviewer && <p className="mt-1 break-words text-xs text-slate-500">Reviewed by {row.reviewer}{row.reviewedAt ? ` · ${new Date(row.reviewedAt).toLocaleString()}` : ''}</p>}
     <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
       <details className="min-w-0 text-xs text-slate-500"><summary className="cursor-pointer py-2">Source details</summary><p className="mt-1 break-all">Message: {row.deliveryId}</p><p className="break-words">{row.summary}</p></details>
       {row.jobId && <Link to={jobLink(row)} className={`${linkStyle} shrink-0`}>Open job timeline <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>}
+    </div>
+  </article>;
+}
+
+/* ───────────────────────── Review / stale: resolve or dismiss ───────────────────────── */
+
+type ResolveMode = UpdateAction;
+type ResolveArgs = { mode: ResolveMode; propertyId?: string; jobId?: string; workDate?: string; assigneeId?: string; isBackToBack?: boolean };
+type ResolveRequest = { args: ResolveArgs; message: string; day?: string };
+type ResolvableJob = { _id: string; scheduledStart: number; workDate: string; timezone: string; jobType: string; assigneeName?: string; additionalAssigneeNames: string[]; isBackToBack: boolean; providerJobId?: string };
+type PropertyName = { _id: string; name: string };
+
+const resolveModes: { mode: ResolveMode; label: string; icon: ReactNode }[] = [
+  { mode: 'schedule', label: 'Schedule Clean', icon: <CalendarPlus className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden /> },
+  { mode: 'reschedule', label: 'Move Job', icon: <CalendarClock className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden /> },
+  { mode: 'cancel', label: 'Cancel Job', icon: <CalendarX2 className="hidden h-4 w-4 shrink-0 sm:block" aria-hidden /> },
+];
+const actionButton = 'field-button !min-h-[48px] inline-flex w-full items-center justify-center gap-2 px-4 sm:w-auto';
+const fieldLabel = 'block min-w-0 text-xs font-semibold text-slate-600';
+
+function summaryDates(summary: string) {
+  return summary.match(/\b\d{4}-\d{2}-\d{2}\b/g) ?? [];
+}
+
+function todayLocal() {
+  return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now());
+}
+
+function inferMode(row: Update): ResolveMode {
+  if (row.action) return row.action;
+  if (/\bcancel/i.test(row.summary)) return 'cancel';
+  if (/\b(?:reschedul|move[sd]?\b|moving\b|date change)/i.test(row.summary)) return 'reschedule';
+  return 'schedule';
+}
+
+function jobOptionLabel(job: ResolvableJob) {
+  const crew = [job.assigneeName, ...job.additionalAssigneeNames].filter(Boolean).join(' + ') || 'Unassigned';
+  const time = new Date(job.scheduledStart).toLocaleTimeString(undefined, { timeZone: job.timezone, hour: 'numeric', minute: '2-digit' });
+  const type = job.jobType.charAt(0) + job.jobType.slice(1).toLowerCase().replace('_', ' ');
+  return `${formatWorkDate(job.workDate)} ${time} · ${type} · ${crew}${job.isBackToBack ? ' · B2B' : ''}${job.providerJobId ? ` · ${job.providerJobId}` : ''}`;
+}
+
+function ResolvePanel({ id, row, holder, cleaners, disabled, working, onSubmit }: {
+  id: string;
+  row: Update;
+  holder: string;
+  cleaners: StaffMember[] | undefined;
+  disabled: boolean;
+  working: boolean;
+  onSubmit: (request: ResolveRequest) => void;
+}) {
+  const dates = summaryDates(row.summary);
+  const [mode, setMode] = useState<ResolveMode>(() => inferMode(row));
+  const [propertyId, setPropertyId] = useState(row.propertyId ?? '');
+  const [search, setSearch] = useState('');
+  const [workDate, setWorkDate] = useState(() => row.workDate ?? dates[dates.length - 1] ?? todayLocal());
+  const [assigneeId, setAssigneeId] = useState('');
+  const [backToBack, setBackToBack] = useState(false);
+  const [jobId, setJobId] = useState('');
+  // Mounted only while the card is expanded, so neither subscription runs for collapsed cards.
+  const properties = useQuery(api.properties.listAdminNames, { includeArchived: false }) as PropertyName[] | undefined;
+  const needsJob = mode !== 'schedule';
+  const jobs = useQuery(api.workOrderUpdates.listResolvableJobs, needsJob && propertyId ? { propertyId } : 'skip') as ResolvableJob[] | undefined;
+
+  const term = search.trim().toLowerCase();
+  const shownProperties = (properties ?? []).filter(property => !term || property._id === propertyId || property.name.toLowerCase().includes(term));
+  const place = properties?.find(property => property._id === propertyId)?.name ?? placeLabel(row);
+  const anchor = mode === 'cancel' ? row.workDate ?? dates[dates.length - 1] : row.previousWorkDate ?? (dates.length > 1 ? dates[0] : undefined);
+  const selectedJob = jobs?.find(job => job._id === jobId) ?? jobs?.find(job => job.workDate === anchor) ?? jobs?.[0];
+  const cleanerOptions = (cleaners ?? []).filter(member => member.isActive && member.role === 'CLEANER');
+  const cleanerName = cleanerOptions.find(member => member._id === assigneeId)?.name ?? holder;
+  const ready = !!propertyId && (mode === 'schedule' ? !!workDate : !!selectedJob && (mode === 'cancel' || !!workDate));
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!ready) return;
+    if (mode === 'schedule') {
+      onSubmit({
+        args: { mode, propertyId, workDate, ...(assigneeId ? { assigneeId } : {}), ...(backToBack ? { isBackToBack: true } : {}) },
+        message: `${place}: clean scheduled for ${formatWorkDate(workDate)} with ${cleanerName}${backToBack ? ' · back-to-back, arrive by 4:00 PM' : ''}. Email resolved.`,
+        day: workDate,
+      });
+    } else if (selectedJob && mode === 'reschedule') {
+      onSubmit({ args: { mode, jobId: selectedJob._id, workDate }, message: `${place}: moved from ${formatWorkDate(selectedJob.workDate)} to ${formatWorkDate(workDate)}. Crew unchanged. Email resolved.`, day: workDate });
+    } else if (selectedJob) {
+      onSubmit({ args: { mode, jobId: selectedJob._id }, message: `${place}: ${formatWorkDate(selectedJob.workDate)} clean cancelled. Other dates remain untouched. Email resolved.`, day: selectedJob.workDate });
+    }
+  }
+
+  const jobSelect = <label className={fieldLabel}>Open scheduled job
+    <select className="input mt-1" value={selectedJob?._id ?? ''} onChange={event => setJobId(event.target.value)} disabled={disabled || !jobs?.length}>
+      {!propertyId ? <option value="">Choose a property first</option> : jobs === undefined ? <option value="">Loading jobs…</option> : !jobs.length && <option value="">No open scheduled jobs</option>}
+      {jobs?.map(job => <option key={job._id} value={job._id}>{jobOptionLabel(job)}</option>)}
+    </select>
+  </label>;
+  const dateInput = (label: string) => <label className={fieldLabel}>{label}
+    <input type="date" className="input mt-1" value={workDate} required onChange={event => setWorkDate(event.target.value)} disabled={disabled} />
+  </label>;
+
+  return <form id={id} onSubmit={submit} className="animate-fade-in mt-3 min-w-0 space-y-3 rounded-xl border border-violet-100 bg-violet-50/40 p-3 sm:p-4">
+    <div role="group" aria-label="Resolution" className="grid grid-cols-3 gap-1.5">
+      {resolveModes.map(item => <button key={item.mode} type="button" aria-pressed={item.mode === mode} disabled={disabled} onClick={() => setMode(item.mode)}
+        className={`inline-flex min-h-[44px] min-w-0 items-center justify-center gap-1.5 rounded-xl px-2 text-center text-xs font-bold leading-tight sm:text-sm ${item.mode === mode ? 'bg-violet-700 text-white shadow-sm' : 'border border-violet-200 bg-white text-violet-800 hover:border-violet-400'}`}>
+        {item.icon}<span className="min-w-0">{item.label}</span>
+      </button>)}
+    </div>
+
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label className={fieldLabel}>Find property
+        <input type="search" className="input mt-1" placeholder="Type to filter…" value={search} onChange={event => setSearch(event.target.value)} disabled={disabled} />
+      </label>
+      <label className={fieldLabel}>Property
+        <select className="input mt-1" value={propertyId} onChange={event => { setPropertyId(event.target.value); setJobId(''); }} disabled={disabled || properties === undefined} required>
+          <option value="">{properties === undefined ? 'Loading properties…' : shownProperties.length ? 'Choose a property…' : 'No matching properties'}</option>
+          {shownProperties.map(property => <option key={property._id} value={property._id}>{property.name}</option>)}
+        </select>
+      </label>
+    </div>
+
+    {mode === 'schedule' && <>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {dateInput('Clean date')}
+        <label className={fieldLabel}>Cleaner
+          <select className="input mt-1" value={assigneeId} onChange={event => setAssigneeId(event.target.value)} disabled={disabled || cleaners === undefined}>
+            <option value="">Default: {holder}</option>
+            {cleanerOptions.map(member => <option key={member._id} value={member._id}>{member.name}</option>)}
+          </select>
+        </label>
+      </div>
+      <label className="flex min-h-[44px] items-center gap-3 text-sm font-semibold text-slate-700">
+        <input type="checkbox" checked={backToBack} onChange={event => setBackToBack(event.target.checked)} disabled={disabled} />
+        <span className="min-w-0">Back-to-back turnover · 4:00 PM arrival deadline</span>
+      </label>
+      <button type="submit" className={`${actionButton} primary`} disabled={disabled || !ready}>
+        {working ? <Spinner /> : <CalendarPlus className="h-4 w-4 shrink-0" aria-hidden />}{working ? 'Scheduling…' : 'Schedule Clean & Resolve'}
+      </button>
+    </>}
+
+    {mode === 'reschedule' && <>
+      <div className="grid gap-3 sm:grid-cols-2">{jobSelect}{dateInput('New date')}</div>
+      {propertyId && jobs?.length === 0 && <p className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between">
+        <span className="min-w-0">This property has no open scheduled jobs to move.</span>
+        <button type="button" className="field-button secondary !min-h-[44px] w-full px-3 text-sm sm:w-auto" onClick={() => setMode('schedule')}>Schedule a new clean instead</button>
+      </p>}
+      <button type="submit" className={`${actionButton} primary`} disabled={disabled || !ready}>
+        {working ? <Spinner /> : <CalendarClock className="h-4 w-4 shrink-0" aria-hidden />}{working ? 'Moving…' : 'Move Job & Resolve'}
+      </button>
+    </>}
+
+    {mode === 'cancel' && <>
+      {jobSelect}
+      <p className="text-sm text-slate-600">Cancels only this clean; other dates remain untouched.</p>
+      <button type="submit" className={`${actionButton} bg-rose-600 text-white hover:bg-rose-700`} disabled={disabled || !ready}>
+        {working ? <Spinner /> : <CalendarX2 className="h-4 w-4 shrink-0" aria-hidden />}{working ? 'Cancelling…' : 'Cancel Job & Resolve'}
+      </button>
+    </>}
+  </form>;
+}
+
+function ReviewCard({ row, holder, cleaners, busy, compact, onDismiss, onResolve }: {
+  row: Update;
+  holder: string;
+  cleaners: StaffMember[] | undefined;
+  busy: string | null;
+  compact: boolean;
+  onDismiss: (row: Update) => Promise<string | null>;
+  onResolve: (row: Update, request: ResolveRequest) => Promise<string | null>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [running, setRunning] = useState<'dismiss' | 'resolve' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const panelId = `resolve-${row.id}`;
+  const disabled = busy !== null;
+  const stale = row.state === 'stale';
+  const heading = row.jobId || row.unit ? `${placeLabel(row)} · ${formatWorkDate(row.workDate)}` : 'Incoming notice';
+
+  async function run(kind: 'dismiss' | 'resolve', task: () => Promise<string | null>) {
+    setRunning(kind);
+    setError(null);
+    try { setError(await task()); } finally { setRunning(null); }
+  }
+
+  return <article aria-labelledby={`${panelId}-title`} className={`animate-slide-up relative min-w-0 overflow-hidden rounded-2xl border bg-white p-4 pl-5 shadow-sm before:absolute before:inset-y-0 before:left-0 before:w-1.5 before:bg-gradient-to-b before:content-[''] sm:p-5 sm:pl-6 ${stale ? 'border-amber-200 before:from-amber-400 before:to-orange-400' : 'border-violet-200 before:from-violet-400 before:to-fuchsia-400'}`}>
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${stateTones[row.state]}`}>{stateLabels[row.state]}</span>
+      <ProviderPill provider={row.provider} />
+      <p className="min-w-0 break-words text-xs font-medium text-slate-500">{mailboxLabel(row.mailboxId)} · {formatReceived(row.receivedAt)}</p>
+    </div>
+    <h3 id={`${panelId}-title`} className="mt-1.5 break-words text-lg font-bold leading-tight text-slate-900">{heading}</h3>
+    <p className="mt-1.5 break-words text-sm font-medium text-slate-800">{row.summary}</p>
+    <p className="mt-1 break-words text-sm text-slate-600">{stale
+      ? 'The job changed before this was applied, so nothing changed. Match it to the right job, or mark it handled.'
+      : 'No job was changed yet. Match it to a property and job, or mark it handled if nothing needs to happen.'}</p>
+
+    <div className="mt-3 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap">
+      <button type="button" className={`${actionButton} primary`} aria-expanded={open} aria-controls={panelId} disabled={running === 'dismiss'} onClick={() => setOpen(value => !value)}>
+        <Sparkles className="h-4 w-4 shrink-0" aria-hidden />Resolve &amp; Match…<ChevronDown className={`h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none ${open ? 'rotate-180' : ''}`} aria-hidden />
+      </button>
+      <button type="button" className={`${actionButton} secondary`} disabled={disabled} onClick={() => void run('dismiss', () => onDismiss(row))}>
+        {running === 'dismiss' ? <Spinner /> : <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />}{running === 'dismiss' ? 'Marking handled…' : 'Dismiss / Mark Handled'}
+      </button>
+    </div>
+
+    {open && <ResolvePanel id={panelId} row={row} holder={holder} cleaners={cleaners} disabled={disabled} working={running === 'resolve'}
+      onSubmit={request => void run('resolve', () => onResolve(row, request))} />}
+    {error && <p role="alert" className="mt-3 flex items-start gap-2 break-words rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /><span className="min-w-0">{error}</span></p>}
+
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3">
+      {!compact ? <details className="min-w-0 text-xs text-slate-500"><summary className="cursor-pointer py-2">Source details</summary><p className="mt-1 break-all">Message: {row.deliveryId}</p></details> : <span />}
+      <Link to="/schedule" className={`${linkStyle} shrink-0`}>Open Schedule <ArrowRight className="h-3.5 w-3.5" aria-hidden /></Link>
     </div>
   </article>;
 }
@@ -508,6 +722,8 @@ export function WorkOrderDesk({ view, jobId }: { view: View; jobId?: string }) {
   const status = useQuery(api.workOrderUpdates.mailboxesStatus, {}) as MailboxesStatus | undefined;
   const staff = useQuery(api.users.listActiveStaff) as StaffMember[] | undefined;
   const approve = useMutation(api.workOrderUpdates.approve);
+  const dismissUpdate = useMutation(api.workOrderUpdates.dismiss);
+  const resolveUpdate = useMutation(api.workOrderUpdates.resolveReview);
   const record = useRecordRequest();
   const [guided, setGuided] = useState<GuidedRun | null>(null);
   const [celebration, setCelebration] = useState(0);
@@ -566,6 +782,32 @@ export function WorkOrderDesk({ view, jobId }: { view: View; jobId?: string }) {
     } finally { setBusy(null); }
   }
 
+  async function markHandled(row: Update): Promise<string | null> {
+    setBusy(row.id);
+    setFeedback(null);
+    try {
+      await dismissUpdate({ updateId: row.id });
+      setFeedback({ tone: 'success', message: `${placeLabel(row)}: marked handled — no schedule change. It stays in Decision history.` });
+      celebrate();
+      return null;
+    } catch (error) {
+      return friendlyError(error, 'Couldn’t mark that email handled. Nothing changed — refresh and try again.');
+    } finally { setBusy(null); }
+  }
+
+  async function resolveReview(row: Update, { args, message, day }: ResolveRequest): Promise<string | null> {
+    setBusy(row.id);
+    setFeedback(null);
+    try {
+      const result = await resolveUpdate({ updateId: row.id, ...args }) as { jobId: string };
+      setFeedback({ tone: 'success', message, row: { ...row, jobId: result.jobId, workDate: day, schedule: null } });
+      celebrate();
+      return null;
+    } catch (error) {
+      return friendlyError(error, 'That didn’t go through. Nothing was changed — refresh and try again.');
+    } finally { setBusy(null); }
+  }
+
   const heading = compact ? 'Actionable Steps' : jobId ? 'Requests for this job' : view === 'history' ? 'Decision history' : view === 'pending' ? 'Review Changes' : 'Work Order Inbox';
 
   return <section className="space-y-4" aria-label="Work-order updates">
@@ -602,7 +844,9 @@ export function WorkOrderDesk({ view, jobId }: { view: View; jobId?: string }) {
         : <div className={compact ? 'grid gap-3' : 'space-y-3'}>
           {visible.map(row => row.state === 'pending'
             ? <DecisionCard key={row.id} row={row} holder={holderFirst} cleaners={staff} busy={busy} onApprove={(target, options) => void apply(target, options)} compact={compact} />
-            : <RecordCard key={row.id} row={row} />)}
+            : row.state === 'review' || row.state === 'stale'
+              ? <ReviewCard key={row.id} row={row} holder={holderFirst} cleaners={staff} busy={busy} compact={compact} onDismiss={markHandled} onResolve={resolveReview} />
+              : <RecordCard key={row.id} row={row} />)}
         </div>}
 
     {compact && hidden > 0 && <Link className="flex min-h-11 items-center justify-center gap-2 rounded-xl border border-dashed border-brand-300 bg-brand-50/50 px-4 text-sm font-bold text-brand-700 transition-colors motion-reduce:transition-none hover:bg-brand-50" to="/admin/inbox">

@@ -21,7 +21,10 @@ import { syncPrivateEmail } from './privateEmailSync';
 import {
   approve,
   buildPropertyLocalWindow,
+  dismiss,
   gmailStatus,
+  listResolvableJobs,
+  resolveReview,
   mailboxesStatus,
   list,
   recordRequest,
@@ -772,5 +775,228 @@ describe('seedLocalExample fixture routing (synthetic, in-memory ctx)', () => {
     process.env.DAZZLE_HQ_FIXTURES = '1';
     await expect(call(seedLocalExample, null, { adminId: workerId })).rejects.toThrow('synthetic admin');
     expect(db.rows('workOrderUpdates')).toEqual([]);
+  });
+});
+
+describe('review resolution: dismiss, listResolvableJobs, resolveReview (synthetic, in-memory ctx)', () => {
+  const HELD = 'Held for review: no matching Great Ocean Breezeway work order found to cancel on 2026-12-15.';
+  const holdForReview = (overrides: Record<string, unknown> = {}) => db.insert('workOrderUpdates', {
+    mailboxId: 'great-ocean-gmail', deliveryId: `held-${Math.random()}`, summary: HELD, state: 'review', provider: 'breezeway', ...overrides,
+  });
+  const ids = (rows: Array<{ id: string }>) => rows.map(row => row.id);
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.UTC(2026, 11, 6, 12));
+    await seed();
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  describe('dismiss', () => {
+    it('marks review and stale items handled so they leave Today but stay auditable in history and Ignored', async () => {
+      const reviewId = await propose(adminId, { providerJobId: '', deliveryId: 'go-gmail-unknown-unit', message: 'Work Order cancelled for Unit 999 on 2026-12-06.' });
+      const staleId = await propose();
+      await db.patch(dec6, { assigneeId: workerId });
+      expect(await call(approve, adminId, { updateId: staleId })).toBe('stale');
+
+      const heldId = await holdForReview();
+      const today = await call<any[]>(list, adminId, { view: 'today' });
+      expect(ids(today)).toEqual(expect.arrayContaining([reviewId, heldId]));
+      // The matcher keeps the requested action; review rows without one must not masquerade as cancellations.
+      expect(today.find(row => row.id === reviewId)?.action).toBe('cancel');
+      expect(today.find(row => row.id === heldId)?.action).toBeUndefined();
+      const jobsBefore = db.rows('jobs');
+
+      for (const updateId of [reviewId, staleId]) {
+        await expect(call(dismiss, adminId, { updateId })).resolves.toEqual({ status: 'ignored' });
+        expect(await db.get(updateId)).toMatchObject({ state: 'ignored', reviewedBy: adminId, reviewedAt: Date.UTC(2026, 11, 6, 12) });
+      }
+      expect(ids(await call<any[]>(list, adminId, { view: 'today' }))).not.toContain(reviewId);
+      const history = await call<any[]>(list, adminId, { view: 'history' });
+      expect(history).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: reviewId, state: 'ignored', reviewer: 'Synthetic Admin' }),
+        expect.objectContaining({ id: staleId, state: 'ignored', reviewer: 'Synthetic Admin', action: 'cancel' }),
+      ]));
+      expect((await call<any[]>(list, adminId, { view: 'inbox' })).filter(row => row.state === 'ignored').map(row => row.id))
+        .toEqual(expect.arrayContaining([reviewId, staleId]));
+      expect(db.rows('jobs')).toEqual(jobsBefore);
+      expect(db.rows('jobEvents')).toEqual([]);
+    });
+
+    it('rejects non-admins and items that are pending, approved, or already handled', async () => {
+      const reviewId = await holdForReview();
+      await expect(call(dismiss, workerId, { updateId: reviewId })).rejects.toThrow('Admin access required');
+      await expect(call(dismiss, null, { updateId: reviewId })).rejects.toThrow('Not authenticated');
+      expect(await db.get(reviewId)).toMatchObject({ state: 'review' });
+
+      const pendingId = await propose();
+      await expect(call(dismiss, adminId, { updateId: pendingId })).rejects.toThrow('awaiting a decision');
+      expect(await call(approve, adminId, { updateId: pendingId })).toBe('approved');
+      await expect(call(dismiss, adminId, { updateId: pendingId })).rejects.toThrow('already applied');
+      await call(dismiss, adminId, { updateId: reviewId });
+      await expect(call(dismiss, adminId, { updateId: reviewId })).rejects.toThrow('already handled');
+    });
+  });
+
+  describe('listResolvableJobs', () => {
+    it('returns only open SCHEDULED, checklist-free jobs for the requested active property with crew names', async () => {
+      const job = (fields: Record<string, unknown>) => db.insert('jobs', {
+        propertyId, jobType: 'CLEANING', status: 'SCHEDULED', scheduledStart: Date.UTC(2026, 11, 7, 14), scheduledEnd: Date.UTC(2026, 11, 7, 16), createdById: adminId, ...fields,
+      });
+      await job({ status: 'CANCELLED' });
+      await job({ status: 'COMPLETED' });
+      await job({ status: 'IN_PROGRESS' });
+      await job({ linkedInspectionId: 'inspections:1' });
+      await job({ propertyId: atlanticPropId });
+      const crewJob = await job({ scheduledStart: Date.UTC(2026, 11, 7, 3), assigneeId: workerId, additionalAssigneeIds: [victoriaId], isBackToBack: true, jobType: 'DEEP_CLEAN' });
+
+      const rows = await call<any[]>(listResolvableJobs, adminId, { propertyId });
+      expect(rows.map(row => row._id)).toEqual([dec6, crewJob, dec8]);
+      expect(rows[1]).toEqual({
+        _id: crewJob, scheduledStart: Date.UTC(2026, 11, 7, 3), scheduledEnd: Date.UTC(2026, 11, 7, 16),
+        // 03:00 UTC on Dec 7 is still Dec 6 in New York.
+        workDate: '2026-12-06', timezone: 'America/New_York', jobType: 'DEEP_CLEAN',
+        assigneeName: 'Synthetic Cleaner', additionalAssigneeNames: ['Victoria Morales'], isBackToBack: true, providerJobId: undefined,
+      });
+      expect(rows[0]).toMatchObject({ workDate: '2026-12-06', providerJobId: 'go-wo-6', additionalAssigneeNames: [], isBackToBack: false });
+
+      await db.patch(propertyId, { isArchived: true });
+      expect(await call(listResolvableJobs, adminId, { propertyId })).toEqual([]);
+      await expect(call(listResolvableJobs, workerId, { propertyId: atlanticPropId })).rejects.toThrow('Admin access required');
+    });
+  });
+
+  describe('resolveReview: schedule', () => {
+    it('schedules a HIGH-priority email clean held by Victoria by default and resolves the review item', async () => {
+      const updateId = await holdForReview();
+      const result = await call<any>(resolveReview, adminId, { updateId, mode: 'schedule', propertyId: atlanticPropId, workDate: '2026-12-15' });
+      expect(result).toEqual({ status: 'approved', action: 'schedule', jobId: expect.any(String) });
+
+      const job = await db.get(result.jobId);
+      expect(job).toMatchObject({
+        propertyId: atlanticPropId, jobType: 'CLEANING', status: 'SCHEDULED', priority: 'HIGH', intakeSource: 'EMAIL',
+        clientLabel: 'Great Ocean', createdById: adminId, assigneeId: victoriaId,
+        // 10:00 → 13:00 America/New_York (EST) on Dec 15.
+        scheduledStart: Date.UTC(2026, 11, 15, 15), scheduledEnd: Date.UTC(2026, 11, 15, 18),
+      });
+      expect(job?.isBackToBack).toBeUndefined();
+      expect(job?.arrivalDeadline).toBeUndefined();
+      expect(db.rows('propertyAssignments')).toEqual([expect.objectContaining({ propertyId: atlanticPropId, userId: victoriaId, assignmentRole: 'CLEANER', isActive: true })]);
+      const [event] = db.rows('jobEvents');
+      expect(event).toMatchObject({ jobId: result.jobId, actorId: adminId, eventType: 'JOB_CREATED' });
+      expect(JSON.parse(event.metadata as string)).toEqual({
+        source: 'work_order_review_resolution', updateId, mailboxId: 'great-ocean-gmail', deliveryId: expect.any(String), isBackToBack: false,
+      });
+      expect(await db.get(updateId)).toMatchObject({
+        state: 'approved', action: 'schedule', propertyId: atlanticPropId, jobId: result.jobId, workDate: '2026-12-15', reviewedBy: adminId, summary: HELD,
+      });
+      expect(ids(await call<any[]>(list, adminId, { view: 'today' }))).not.toContain(updateId);
+      await expect(call(resolveReview, adminId, { updateId, mode: 'schedule', propertyId: atlanticPropId, workDate: '2026-12-15' }))
+        .rejects.toThrow('already applied');
+    });
+
+    it('assigns an explicit cleaner and enforces the 4:00 PM back-to-back arrival deadline', async () => {
+      const updateId = await holdForReview({ mailboxId: 'private-email', state: 'stale' });
+      const result = await call<any>(resolveReview, adminId, {
+        updateId, mode: 'schedule', propertyId: atlanticPropId, workDate: '2026-12-15', assigneeId: workerId, isBackToBack: true,
+      });
+      expect(await db.get(result.jobId)).toMatchObject({
+        assigneeId: workerId, isBackToBack: true, arrivalDeadline: Date.UTC(2026, 11, 15, 21),
+      });
+      expect(db.rows('propertyAssignments')).toEqual([expect.objectContaining({ propertyId: atlanticPropId, userId: workerId })]);
+      expect(JSON.parse(db.rows('jobEvents')[0].metadata as string)).toMatchObject({ isBackToBack: true, mailboxId: 'private-email' });
+    });
+
+    it('rejects invalid cleaners, dates, and properties without writing anything', async () => {
+      const updateId = await holdForReview();
+      const before = db.dump();
+      const base = { updateId, mode: 'schedule', propertyId: atlanticPropId, workDate: '2026-12-15' };
+      await expect(call(resolveReview, adminId, { ...base, assigneeId: adminId })).rejects.toThrow('active cleaner');
+      await expect(call(resolveReview, adminId, { ...base, workDate: '2026-02-30' })).rejects.toThrow('valid date');
+      await expect(call(resolveReview, adminId, { ...base, workDate: '12/15/2026' })).rejects.toThrow('valid date');
+      await expect(call(resolveReview, adminId, { ...base, propertyId: undefined })).rejects.toThrow('Choose a property');
+      await expect(call(resolveReview, workerId, base)).rejects.toThrow('Admin access required');
+      await db.patch(atlanticPropId, { isArchived: true });
+      const archived = db.dump();
+      await expect(call(resolveReview, adminId, base)).rejects.toThrow('active property');
+      expect(db.dump()).toBe(archived);
+      await db.patch(atlanticPropId, { isArchived: undefined });
+      expect(db.dump()).toBe(before);
+    });
+  });
+
+  describe('resolveReview: reschedule', () => {
+    it('moves the matched job, preserves the crew, recalculates the B2B deadline, and refreshes pending schedule siblings', async () => {
+      await db.patch(dec6, { assigneeId: workerId, additionalAssigneeIds: [victoriaId], isBackToBack: true, arrivalDeadline: Date.UTC(2026, 11, 6, 21) });
+      const siblingId = await db.insert('workOrderUpdates', {
+        mailboxId: 'great-ocean-gmail', deliveryId: 'sibling-schedule', summary: 'Schedule', state: 'pending', action: 'schedule', jobId: dec6, workDate: '2026-12-06', expectedState: 'old',
+      });
+      const updateId = await holdForReview();
+      const dec8Before = await db.get(dec8);
+
+      const result = await call<any>(resolveReview, adminId, { updateId, mode: 'reschedule', jobId: dec6, workDate: '2026-12-10' });
+      expect(result).toEqual({ status: 'approved', action: 'reschedule', jobId: dec6, previousWorkDate: '2026-12-06' });
+
+      expect(await db.get(dec6)).toMatchObject({
+        status: 'SCHEDULED', assigneeId: workerId, additionalAssigneeIds: [victoriaId], isBackToBack: true,
+        // Keeps the 9:00 AM local start and 2h duration; deadline is 4:00 PM local on the new day.
+        scheduledStart: Date.UTC(2026, 11, 10, 14), scheduledEnd: Date.UTC(2026, 11, 10, 16), arrivalDeadline: Date.UTC(2026, 11, 10, 21),
+        providerWorkOrder: expect.objectContaining({ revision: 2 }),
+      });
+      expect(await db.get(dec8)).toEqual(dec8Before);
+      const [event] = db.rows('jobEvents');
+      expect(event).toMatchObject({ jobId: dec6, eventType: 'JOB_RESCHEDULED', actorId: adminId });
+      expect(JSON.parse(event.metadata as string)).toMatchObject({
+        previousScheduledStart: DEC6, nextScheduledStart: Date.UTC(2026, 11, 10, 14), nextArrivalDeadline: Date.UTC(2026, 11, 10, 21), updateId,
+      });
+      const sibling = await db.get(siblingId);
+      expect(sibling).toMatchObject({ state: 'pending', workDate: '2026-12-10' });
+      expect(sibling?.expectedState).not.toBe('old');
+      expect(await db.get(updateId)).toMatchObject({
+        state: 'approved', action: 'reschedule', propertyId, jobId: dec6, previousWorkDate: '2026-12-06', workDate: '2026-12-10', reviewedBy: adminId,
+      });
+    });
+
+    it('leaves the arrival deadline alone for non-B2B jobs and requires a job and date', async () => {
+      const updateId = await holdForReview();
+      await expect(call(resolveReview, adminId, { updateId, mode: 'reschedule', workDate: '2026-12-10' })).rejects.toThrow('Choose the scheduled job');
+      await expect(call(resolveReview, adminId, { updateId, mode: 'reschedule', jobId: dec6 })).rejects.toThrow('valid date');
+      await call(resolveReview, adminId, { updateId, mode: 'reschedule', jobId: dec6, workDate: '2026-12-10' });
+      expect((await db.get(dec6))?.arrivalDeadline).toBeUndefined();
+    });
+  });
+
+  describe('resolveReview: cancel', () => {
+    it('cancels only the chosen job, stales sibling pending updates, and records an audit event', async () => {
+      const pendingId = await propose();
+      const updateId = await holdForReview();
+      const dec8Before = await db.get(dec8);
+
+      await expect(call(resolveReview, adminId, { updateId, mode: 'cancel', jobId: dec6 }))
+        .resolves.toEqual({ status: 'approved', action: 'cancel', jobId: dec6 });
+      expect((await db.get(dec6))?.status).toBe('CANCELLED');
+      expect(await db.get(dec8)).toEqual(dec8Before);
+      expect(await db.get(pendingId)).toMatchObject({ state: 'stale', reviewedBy: adminId });
+      expect(await db.get(updateId)).toMatchObject({ state: 'approved', action: 'cancel', propertyId, jobId: dec6, workDate: '2026-12-06', reviewedBy: adminId });
+      const events = statusEvents();
+      expect(events).toHaveLength(1);
+      expect(JSON.parse(events[0].metadata as string)).toMatchObject({ previousStatus: 'SCHEDULED', nextStatus: 'CANCELLED', updateId, source: 'work_order_review_resolution' });
+      expect(ids(await call<any[]>(list, adminId, { view: 'today' }))).toEqual([]);
+    });
+
+    it('rejects checklist-linked, non-scheduled, and archived-property jobs without writing anything', async () => {
+      const updateId = await holdForReview();
+      await db.patch(dec6, { linkedInspectionId: 'inspections:1' });
+      await db.patch(dec8, { status: 'COMPLETED' });
+      const before = db.dump();
+      await expect(call(resolveReview, adminId, { updateId, mode: 'cancel', jobId: dec6 })).rejects.toThrow('checklist');
+      await expect(call(resolveReview, adminId, { updateId, mode: 'cancel', jobId: dec8 })).rejects.toThrow('this one is completed');
+      await expect(call(resolveReview, adminId, { updateId, mode: 'cancel' })).rejects.toThrow('Choose the scheduled job');
+      expect(db.dump()).toBe(before);
+      await db.patch(dec6, { linkedInspectionId: undefined });
+      await db.patch(propertyId, { isActive: false });
+      await expect(call(resolveReview, adminId, { updateId, mode: 'cancel', jobId: dec6 })).rejects.toThrow('active property');
+      expect((await db.get(dec6))?.status).toBe('SCHEDULED');
+    });
   });
 });

@@ -688,7 +688,9 @@ export async function listWorkOrderUpdates(ctx: QueryCtx, { view, jobId }: {
         return {
           id: row._id,
           state: row.state,
-          action: row.action ?? ('cancel' as const),
+          // Legacy proposals predate `action` and were always cancellations; stale rows were once
+          // pending proposals. Review / ignored rows without an action must not read as cancellations.
+          action: row.action ?? (row.state === 'review' || row.state === 'ignored' ? undefined : ('cancel' as const)),
           provider: row.provider,
           propertyId,
           previousWorkDate: row.previousWorkDate,
@@ -896,6 +898,247 @@ export async function approveWorkOrderUpdate(
 
     return 'approved' as const;
 }
+
+/* ───────────── Review resolution: dismiss, match to a job, or schedule ───────────── */
+
+const MAX_RESOLVABLE_JOBS = 100;
+const RESOLVABLE_LOOKBACK_MS = 60 * 24 * HOUR_MS;
+const B2B_ARRIVAL_DEADLINE_HOUR = 16;
+
+function isValidWorkDate(workDate: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(workDate);
+  if (!match) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function requireWorkDate(workDate: string | undefined): string {
+  const value = workDate?.trim() ?? '';
+  if (!isValidWorkDate(value)) throw new Error('Choose a valid date (YYYY-MM-DD).');
+  return value;
+}
+
+async function loadReviewableUpdate(ctx: MutationCtx, updateId: Id<'workOrderUpdates'>) {
+  const update = await ctx.db.get(updateId);
+  if (!update) throw new Error('This work-order email no longer exists.');
+  if (update.state !== 'review' && update.state !== 'stale') {
+    const label = update.state === 'pending' ? 'awaiting a decision — approve it from its card instead'
+      : update.state === 'approved' ? 'already applied' : 'already handled';
+    throw new Error(`This email is ${label}. Only items that need review can be resolved here.`);
+  }
+  return update;
+}
+
+async function requireOpenProperty(ctx: QueryCtx | MutationCtx, propertyId: Id<'properties'>) {
+  const property = await ctx.db.get(propertyId);
+  if (!property || !property.isActive || property.isArchived) {
+    throw new Error('Choose an active property — this one is inactive or archived.');
+  }
+  return property;
+}
+
+async function requireOpenJob(ctx: MutationCtx, jobId: Id<'jobs'>) {
+  const job = await ctx.db.get(jobId);
+  if (!job) throw new Error('That job no longer exists. Refresh and pick another.');
+  if (job.status !== 'SCHEDULED') {
+    throw new Error(`Only scheduled jobs can be changed here — this one is ${job.status.toLowerCase().replace('_', ' ')}.`);
+  }
+  if (job.linkedInspectionId) {
+    throw new Error('This job already has a checklist started, so it can’t be changed from an email.');
+  }
+  const property = await requireOpenProperty(ctx, job.propertyId);
+  return { job, property, timezone: property.timezone ?? DEFAULT_TIMEZONE };
+}
+
+export const dismiss = mutation({
+  args: { updateId: v.id('workOrderUpdates') },
+  handler: async (ctx, { updateId }) => {
+    const actor = await requireAdmin(ctx);
+    await loadReviewableUpdate(ctx, updateId);
+    await ctx.db.patch(updateId, { state: 'ignored', reviewedBy: actor._id, reviewedAt: Date.now() });
+    return { status: 'ignored' as const };
+  },
+});
+
+export const listResolvableJobs = query({
+  args: { propertyId: v.id('properties') },
+  handler: async (ctx, { propertyId }) => {
+    await requireAdmin(ctx);
+    const property = await ctx.db.get(propertyId);
+    if (!property || !property.isActive || property.isArchived) return [];
+    const timezone = property.timezone ?? DEFAULT_TIMEZONE;
+    const jobs = (await ctx.db
+      .query('jobs')
+      .withIndex('by_property_start', index =>
+        index.eq('propertyId', propertyId).gte('scheduledStart', Date.now() - RESOLVABLE_LOOKBACK_MS),
+      )
+      .collect())
+      .filter(job => job.status === 'SCHEDULED' && !job.linkedInspectionId)
+      .sort((left, right) => left.scheduledStart - right.scheduledStart)
+      .slice(0, MAX_RESOLVABLE_JOBS);
+    const names = new Map<Id<'users'>, string | undefined>();
+    const nameOf = async (userId: Id<'users'>) => {
+      if (!names.has(userId)) names.set(userId, (await ctx.db.get(userId))?.name);
+      return names.get(userId);
+    };
+    return Promise.all(jobs.map(async job => ({
+      _id: job._id,
+      scheduledStart: job.scheduledStart,
+      scheduledEnd: job.scheduledEnd,
+      workDate: formatWorkDate(job.scheduledStart, timezone),
+      timezone,
+      jobType: job.jobType,
+      assigneeName: job.assigneeId ? await nameOf(job.assigneeId) : undefined,
+      additionalAssigneeNames: (await Promise.all((job.additionalAssigneeIds ?? []).map(nameOf)))
+        .filter((name): name is string => Boolean(name)),
+      isBackToBack: job.isBackToBack === true,
+      providerJobId: job.providerWorkOrder?.providerJobId,
+    })));
+  },
+});
+
+export const resolveReview = mutation({
+  args: {
+    updateId: v.id('workOrderUpdates'),
+    mode: v.union(v.literal('schedule'), v.literal('reschedule'), v.literal('cancel')),
+    propertyId: v.optional(v.id('properties')),
+    jobId: v.optional(v.id('jobs')),
+    workDate: v.optional(v.string()),
+    assigneeId: v.optional(v.id('users')),
+    isBackToBack: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const actor = await requireAdmin(ctx);
+    const update = await loadReviewableUpdate(ctx, args.updateId);
+    const now = Date.now();
+    const decision = { state: 'approved' as const, reviewedBy: actor._id, reviewedAt: now };
+    const source = { updateId: args.updateId, mailboxId: update.mailboxId, deliveryId: update.deliveryId };
+
+    if (args.mode === 'schedule') {
+      if (!args.propertyId) throw new Error('Choose a property to schedule the clean.');
+      const workDate = requireWorkDate(args.workDate);
+      const property = await requireOpenProperty(ctx, args.propertyId);
+      const timezone = property.timezone ?? DEFAULT_TIMEZONE;
+      let assignee: Doc<'users'> | null;
+      if (args.assigneeId) {
+        assignee = await ctx.db.get(args.assigneeId);
+        if (!assignee || !assignee.isActive || assignee.role !== 'CLEANER') {
+          throw new Error('Selected assignee must be an active cleaner.');
+        }
+        await ensureCleanerPropertyAssignment(ctx, property._id, assignee._id);
+      } else {
+        assignee = await resolveVictoriaAssignee(ctx, property._id);
+      }
+      const { scheduledStart, scheduledEnd } = buildPropertyLocalWindow(workDate, timezone, 10, 3);
+      const isBackToBack = args.isBackToBack === true;
+      const jobId = await ctx.db.insert('jobs', {
+        propertyId: property._id,
+        jobType: 'CLEANING',
+        scheduledStart,
+        scheduledEnd,
+        ...(assignee ? { assigneeId: assignee._id } : {}),
+        status: 'SCHEDULED',
+        priority: 'HIGH',
+        intakeSource: 'EMAIL',
+        ...(property.clientLabel ? { clientLabel: property.clientLabel } : {}),
+        ...(isBackToBack
+          ? {
+              isBackToBack: true,
+              arrivalDeadline: buildPropertyLocalWindow(workDate, timezone, B2B_ARRIVAL_DEADLINE_HOUR).scheduledStart,
+            }
+          : {}),
+        createdById: actor._id,
+      });
+      await ctx.db.insert('jobEvents', {
+        jobId,
+        actorId: actor._id,
+        eventType: 'JOB_CREATED',
+        metadata: JSON.stringify({ source: 'work_order_review_resolution', ...source, isBackToBack }),
+        createdAt: now,
+      });
+      await ctx.db.patch(args.updateId, { ...decision, action: 'schedule', propertyId: property._id, jobId, workDate });
+      return { status: 'approved' as const, action: 'schedule' as const, jobId };
+    }
+
+    if (!args.jobId) throw new Error('Choose the scheduled job this email refers to.');
+    const { job, timezone } = await requireOpenJob(ctx, args.jobId);
+    const previousWorkDate = formatWorkDate(job.scheduledStart, timezone);
+
+    if (args.mode === 'reschedule') {
+      const workDate = requireWorkDate(args.workDate);
+      const { scheduledStart, scheduledEnd } =
+        shiftWindowToWorkDate(workDate, timezone, job.scheduledStart, job.scheduledEnd);
+      const arrivalDeadline = job.isBackToBack && job.jobType === 'CLEANING'
+        ? buildPropertyLocalWindow(workDate, timezone, B2B_ARRIVAL_DEADLINE_HOUR).scheduledStart
+        : undefined;
+      // Crew (assigneeId + additionalAssigneeIds) is deliberately left untouched.
+      await ctx.db.patch(job._id, {
+        scheduledStart,
+        scheduledEnd,
+        ...(arrivalDeadline !== undefined ? { arrivalDeadline } : {}),
+        ...(job.providerWorkOrder
+          ? { providerWorkOrder: { ...job.providerWorkOrder, revision: (job.providerWorkOrder.revision ?? 1) + 1 } }
+          : {}),
+      });
+      await ctx.db.insert('jobEvents', {
+        jobId: job._id,
+        actorId: actor._id,
+        createdAt: now,
+        eventType: 'JOB_RESCHEDULED',
+        metadata: JSON.stringify({
+          previousScheduledStart: job.scheduledStart,
+          nextScheduledStart: scheduledStart,
+          previousScheduledEnd: job.scheduledEnd,
+          nextScheduledEnd: scheduledEnd,
+          ...(arrivalDeadline !== undefined ? { previousArrivalDeadline: job.arrivalDeadline ?? null, nextArrivalDeadline: arrivalDeadline } : {}),
+          source: 'work_order_review_resolution',
+          ...source,
+        }),
+      });
+      const updatedJob = await ctx.db.get(job._id);
+      if (updatedJob) {
+        const freshExpectedState = await snapshot(ctx, updatedJob, timezone);
+        const siblings = await ctx.db
+          .query('workOrderUpdates')
+          .withIndex('by_job', index => index.eq('jobId', job._id))
+          .collect();
+        for (const sibling of siblings) {
+          if (sibling._id !== args.updateId && sibling.state === 'pending' && sibling.action === 'schedule') {
+            await ctx.db.patch(sibling._id, { workDate, expectedState: freshExpectedState });
+          }
+        }
+      }
+      await ctx.db.patch(args.updateId, {
+        ...decision, action: 'reschedule', propertyId: job.propertyId, jobId: job._id, previousWorkDate, workDate,
+      });
+      return { status: 'approved' as const, action: 'reschedule' as const, jobId: job._id, previousWorkDate };
+    }
+
+    const change = describeJobStatusChange(job.status, 'CANCELLED');
+    await ctx.db.patch(job._id, change.patch);
+    await ctx.db.insert('jobEvents', {
+      jobId: job._id,
+      actorId: actor._id,
+      createdAt: now,
+      eventType: change.event.eventType,
+      metadata: JSON.stringify({ ...change.event.metadata, source: 'work_order_review_resolution', ...source }),
+    });
+    const siblings = await ctx.db
+      .query('workOrderUpdates')
+      .withIndex('by_job', index => index.eq('jobId', job._id))
+      .collect();
+    for (const sibling of siblings) {
+      if (sibling._id !== args.updateId && sibling.state === 'pending') {
+        await ctx.db.patch(sibling._id, { state: 'stale', reviewedBy: actor._id, reviewedAt: now });
+      }
+    }
+    await ctx.db.patch(args.updateId, {
+      ...decision, action: 'cancel', propertyId: job.propertyId, jobId: job._id, workDate: previousWorkDate,
+    });
+    return { status: 'approved' as const, action: 'cancel' as const, jobId: job._id };
+  },
+});
 
 export const gmailStatus = query({
   args: {},
