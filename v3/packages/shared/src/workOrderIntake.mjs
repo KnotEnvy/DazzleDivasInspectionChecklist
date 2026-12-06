@@ -3,7 +3,7 @@ const SAFE_UNIT_RE = /^[a-z0-9][a-z0-9-]{0,15}$/i;
 const SAFE_TOKEN_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const ISO_DATE_EXACT_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-const MAILBOX_ROUTES = new Map([
+const LEGACY_MAILBOX_ROUTES = new Map([
   [
     'great-ocean-gmail',
     Object.freeze({
@@ -11,6 +11,7 @@ const MAILBOX_ROUTES = new Map([
       clientId: 'great-ocean',
       provider: 'track',
       autoMatchCancel: true,
+      autoMatchEmailIntake: true,
     }),
   ],
   [
@@ -20,6 +21,7 @@ const MAILBOX_ROUTES = new Map([
       clientId: null,
       provider: null,
       autoMatchCancel: false,
+      autoMatchEmailIntake: true,
     }),
   ],
   [
@@ -452,7 +454,7 @@ export function matchDelivery(delivery, jobs) {
     );
   }
 
-  const route = MAILBOX_ROUTES.get(mailboxId);
+  const route = LEGACY_MAILBOX_ROUTES.get(mailboxId);
   if (!route) {
     return buildResult(
       mailboxId,
@@ -810,6 +812,16 @@ export function matchDelivery(delivery, jobs) {
 }
 
 const MAX_EMAIL_MESSAGE_LENGTH = 32000;
+const MAILBOX_ROUTES = new Map([
+  ...LEGACY_MAILBOX_ROUTES,
+  ['private-email', Object.freeze({
+    channel: 'privateemail',
+    clientId: null,
+    provider: null,
+    autoMatchCancel: false,
+    autoMatchEmailIntake: true,
+  })],
+]);
 
 const EMAIL_UNSUPPORTED_PROVIDER_RE = /\b(turno|operto|guesty|streamline|hostaway)\b/gi;
 const EMAIL_BREEZEWAY_RE = /\bbreezeway\b/i;
@@ -826,6 +838,9 @@ const EMAIL_RESCHEDULE_RE =
   /\b(?:reschedul(?:e|ed|ing)|moved?(?:\s+(?:to|from|back|up))?|date\s+changed?|shifted|postpon(?:e|ed|ing)|new\s+date)\b/i;
 const EMAIL_SCHEDULE_RE =
   /\b(?:scheduled|new\s+clean(?:ing)?|new\s+work\s*-?\s*order|new\s+task|departure\s+clean(?:ing)?|turnover\s+clean(?:ing)?|assigned|created|please\s+clean|clean(?:ing)?\s+needed)\b/i;
+const BUSINESS_CLEAN_RE = /\b(?:cancel|reschedule|move|schedule|book|arrange|request)(?:\s+\w+){0,4}\s+clean(?:ing)?\b|\bcleaning\s+(?:appointment|request|service|booking)\b/i;
+const BUSINESS_SCHEDULE_RE = /\b(?:schedule|book|arrange|request)(?:\s+\w+){0,4}\s+clean(?:ing)?\b|\bcleaning\s+request\b/i;
+const BUSINESS_SCHEDULE_NEGATION_RE = /\b(?:do\s+not|don['’]t|never|not)\s+(?:schedule|book|arrange|request|assign|clean)\b/i;
 
 const EMAIL_TASK_JOB_ID_RE =
   /\b(?:breezeway\s+)?task(?:\s+id)?\s*(?:#\s*|:\s*#?)((?:[a-z]{1,8}[\s-])?\d[a-z0-9_-]*)\b/gi;
@@ -1025,7 +1040,7 @@ function extractDatesAndTransitions(textParts, structuredWorkDates, structuredPr
   };
 }
 
-function classifyEmailKind(combinedText, structuredKinds) {
+function classifyEmailKind(combinedText, structuredKinds, isBusinessMailbox) {
   const kinds = new Set();
 
   for (const raw of structuredKinds) {
@@ -1041,10 +1056,11 @@ function classifyEmailKind(combinedText, structuredKinds) {
   if (EMAIL_WORK_ORDER_RE.test(combinedText)) return 'workOrder';
   if (ARRIVAL_TEXT_RE.test(combinedText)) return 'arrival';
   if (INSPECTION_TEXT_RE.test(combinedText)) return 'inspection';
+  if (isBusinessMailbox && BUSINESS_CLEAN_RE.test(combinedText)) return 'workOrder';
   return 'other';
 }
 
-function classifyEmailAction(combinedText, structuredActions, hasDateTransition) {
+function classifyEmailAction(combinedText, structuredActions, hasDateTransition, isBusinessMailbox) {
   const structuredSet = new Set();
   for (const raw of structuredActions) {
     if (typeof raw !== 'string') return 'ambiguous';
@@ -1076,9 +1092,11 @@ function classifyEmailAction(combinedText, structuredActions, hasDateTransition)
   const hasCancelNegation = EMAIL_CANCEL_NEGATION_RE.test(combinedText);
   const hasCancelText = EMAIL_CANCEL_RE.test(combinedText);
   const hasRescheduleText = EMAIL_RESCHEDULE_RE.test(combinedText) || hasDateTransition;
-  const hasScheduleText = EMAIL_SCHEDULE_RE.test(combinedText);
+  const hasScheduleText = EMAIL_SCHEDULE_RE.test(combinedText) ||
+    (isBusinessMailbox && BUSINESS_SCHEDULE_RE.test(combinedText));
 
   if (hasCancelNegation) return 'ambiguous';
+  if (isBusinessMailbox && BUSINESS_SCHEDULE_NEGATION_RE.test(combinedText)) return 'ambiguous';
   if (hasCancelText && hasRescheduleText) return 'ambiguous';
 
   let textIntent = 'other';
@@ -1112,7 +1130,7 @@ function classifyEmailAction(combinedText, structuredActions, hasDateTransition)
   return textIntent;
 }
 
-function detectGreatOceanProvider(combinedText, structuredProviders, providerJobId) {
+function detectEmailProvider(combinedText, structuredProviders, providerJobId, isBusinessMailbox) {
   const unsupportedMatches = matchAllGroup1(combinedText, EMAIL_UNSUPPORTED_PROVIDER_RE);
   if (unsupportedMatches.length > 0) {
     return { status: 'unsupported', provider: null };
@@ -1122,7 +1140,7 @@ function detectGreatOceanProvider(combinedText, structuredProviders, providerJob
   for (const raw of structuredProviders) {
     const norm = normalizeToken(raw);
     if (!norm) return { status: 'invalid', provider: null };
-    if (norm !== 'breezeway' && norm !== 'track') {
+    if (norm !== 'breezeway' && norm !== 'track' && !(isBusinessMailbox && norm === 'direct')) {
       return { status: 'unsupported', provider: null };
     }
     structuredValues.add(norm);
@@ -1146,6 +1164,10 @@ function detectGreatOceanProvider(combinedText, structuredProviders, providerJob
   }
   if (mentionsTrack && !mentionsBreezeway) {
     return { status: 'ok', provider: 'track' };
+  }
+  if (isBusinessMailbox) {
+    if (mentionsTrack && mentionsBreezeway) return { status: 'ambiguous', provider: null };
+    return { status: 'ok', provider: providerJobId?.startsWith('bw-') ? 'breezeway' : 'direct' };
   }
   if (mentionsBreezewayCue) {
     return { status: 'ok', provider: 'breezeway' };
@@ -1221,7 +1243,7 @@ function isGreatOceanProperty(property, jobsByPropertyId) {
   );
 }
 
-function matchPropertyFromEmail(combinedText, propertyKey, unit, properties, jobsByPropertyId) {
+function matchPropertyFromEmail(combinedText, propertyKey, unit, properties, jobsByPropertyId, preferGreatOcean) {
   if (properties.length === 0) return { status: 'missing', property: null };
 
   // 1. Match by explicit propertyKey
@@ -1261,7 +1283,8 @@ function matchPropertyFromEmail(combinedText, propertyKey, unit, properties, job
     const maxSpecificity = Math.max(...nameMatches.map(m => m.specificity));
     const topMatches = nameMatches.filter(m => m.specificity === maxSpecificity);
     if (topMatches.length === 1) return { status: 'ok', property: topMatches[0].property };
-    const goTop = topMatches.filter(m => isGreatOceanProperty(m.property, jobsByPropertyId));
+    const goTop = preferGreatOcean
+      ? topMatches.filter(m => isGreatOceanProperty(m.property, jobsByPropertyId)) : [];
     if (goTop.length === 1) return { status: 'ok', property: goTop[0].property };
     return { status: 'ambiguous', property: null };
   }
@@ -1276,9 +1299,8 @@ function matchPropertyFromEmail(combinedText, propertyKey, unit, properties, job
     const unitMatches = properties.filter(matchesUnit);
     if (unitMatches.length === 1) return { status: 'ok', property: unitMatches[0] };
     if (unitMatches.length > 1) {
-      const goUnitMatches = unitMatches.filter(prop =>
-        isGreatOceanProperty(prop, jobsByPropertyId),
-      );
+      const goUnitMatches = preferGreatOcean
+        ? unitMatches.filter(prop => isGreatOceanProperty(prop, jobsByPropertyId)) : [];
       if (goUnitMatches.length === 1) return { status: 'ok', property: goUnitMatches[0] };
       return { status: 'ambiguous', property: null };
     }
@@ -1307,7 +1329,7 @@ function buildEmailResult(
 }
 
 /**
- * Pure, fail-closed Great Ocean (Breezeway & Track) + Namecheap email matcher supporting
+ * Pure, fail-closed Great Ocean Gmail and Business Private Email matcher supporting
  * schedule, reschedule, and cancel intents. Never leaks raw email content into its return value.
  */
 export function matchWorkOrderEmail(delivery, context = {}) {
@@ -1392,14 +1414,17 @@ export function matchWorkOrderEmail(delivery, context = {}) {
     collectStructuredField(delivery, ['previousWorkDate']),
   );
 
-  const kind = classifyEmailKind(combinedText, structuredKinds);
+  const isBusinessMailbox = route.clientId === null;
+  const inboxLabel = isBusinessMailbox ? 'Business Private Email' : 'Great Ocean Gmail';
+  const kind = classifyEmailKind(combinedText, structuredKinds, isBusinessMailbox);
   const action = classifyEmailAction(
     combinedText,
     structuredActions,
     dateAnalysis.transitions.length > 0,
+    isBusinessMailbox,
   );
 
-  if (!route.autoMatchCancel) {
+  if (!route.autoMatchEmailIntake) {
     if (
       action === 'cancel' ||
       action === 'reschedule' ||
@@ -1434,7 +1459,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
       mailboxId,
       deliveryId,
       'ignored',
-      'Ignored Great Ocean Gmail guest arrival notice (not a work order).',
+      `Ignored ${inboxLabel} guest arrival notice (not a work order).`,
     );
   }
 
@@ -1451,7 +1476,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
       mailboxId,
       deliveryId,
       'ignored',
-      'Ignored Great Ocean Gmail inspection notice (not a work order).',
+      `Ignored ${inboxLabel} inspection notice (not a work order).`,
     );
   }
 
@@ -1468,7 +1493,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
       mailboxId,
       deliveryId,
       'ignored',
-      'Ignored non-work-order Great Ocean Gmail notice.',
+      `Ignored non-work-order ${inboxLabel} notice.`,
     );
   }
 
@@ -1486,7 +1511,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
       mailboxId,
       deliveryId,
       'ignored',
-      'Ignored informational Great Ocean work-order notification with no schedule change.',
+      `Ignored informational ${isBusinessMailbox ? inboxLabel : 'Great Ocean'} work-order notification with no schedule change.`,
     );
   }
 
@@ -1510,7 +1535,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
       'Held for review: conflicting or invalid client reference.',
     );
   }
-  if (clientInfo.status === 'ok' && clientInfo.value !== route.clientId) {
+  if (!isBusinessMailbox && clientInfo.status === 'ok' && clientInfo.value !== route.clientId) {
     return buildEmailResult(
       mailboxId,
       deliveryId,
@@ -1542,21 +1567,24 @@ export function matchWorkOrderEmail(delivery, context = {}) {
   }
   const providerJobId = providerJobInfo.status === 'ok' ? providerJobInfo.value : null;
 
-  const providerInfo = detectGreatOceanProvider(
+  const providerInfo = detectEmailProvider(
     combinedText,
     collectStructuredField(delivery, ['provider']),
     providerJobId,
+    isBusinessMailbox,
   );
   if (providerInfo.status !== 'ok' || !providerInfo.provider) {
     return buildEmailResult(
       mailboxId,
       deliveryId,
       'review',
-      'Held for review: provider is unsupported or conflicts with Great Ocean Breezeway/Track.',
+      isBusinessMailbox
+        ? 'Held for review: provider is unsupported or conflicting for Business Private Email.'
+        : 'Held for review: provider is unsupported or conflicts with Great Ocean Breezeway/Track.',
     );
   }
   const provider = providerInfo.provider;
-  const providerLabel = provider === 'track' ? 'Track' : 'Breezeway';
+  const sourceLabel = isBusinessMailbox ? inboxLabel : `Great Ocean ${provider === 'track' ? 'Track' : 'Breezeway'}`;
 
   const properties = Array.isArray(context?.properties)
     ? context.properties.map(normalizePropertyRecord).filter(Boolean)
@@ -1566,7 +1594,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
     : [];
 
   const otherClientIds = new Set(
-    jobs
+    (isBusinessMailbox ? [] : jobs)
       .map(job => job.clientId)
       .filter(id => id && id.length >= 3 && id !== route.clientId),
   );
@@ -1623,6 +1651,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
     extractedUnit,
     properties,
     jobsByPropertyId,
+    !isBusinessMailbox,
   );
   if (propertyMatch.status === 'ambiguous') {
     return buildEmailResult(
@@ -1674,7 +1703,11 @@ export function matchWorkOrderEmail(delivery, context = {}) {
 
   const isEligibleWorkOrderJob = job => {
     if (job.kind === 'inspection') return false;
-    if (job.clientId && job.clientId !== route.clientId) return false;
+    if (isBusinessMailbox) {
+      if (!properties.some(property => property.id === job.propertyId)) return false;
+      if (provider !== 'direct' && job.provider && job.provider !== provider) return false;
+      if (providerJobId && job.providerJobId && job.providerJobId !== providerJobId) return false;
+    } else if (job.clientId && job.clientId !== route.clientId) return false;
     return true;
   };
 
@@ -1741,7 +1774,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
         mailboxId,
         deliveryId,
         'review',
-        `Held for review: no matching Great Ocean ${providerLabel} work order found to cancel${workDate ? ` on ${workDate}` : ''}.`,
+        `Held for review: no matching ${sourceLabel} work order found to cancel${workDate ? ` on ${workDate}` : ''}.`,
         { action, provider },
       );
     }
@@ -1751,7 +1784,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
         mailboxId,
         deliveryId,
         'review',
-        `Held for review: multiple Great Ocean ${providerLabel} work orders match this cancellation notice.`,
+        `Held for review: multiple ${sourceLabel} work orders match this cancellation notice.`,
         { action, provider },
       );
     }
@@ -1777,7 +1810,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
         mailboxId,
         deliveryId,
         'ignored',
-        `Ignored cancellation: Great Ocean ${providerLabel} work order ${matched.id} is already cancelled.`,
+        `Ignored cancellation: ${sourceLabel} work order ${matched.id} is already cancelled.`,
         { action, provider },
       );
     }
@@ -1799,7 +1832,9 @@ export function matchWorkOrderEmail(delivery, context = {}) {
       mailboxId,
       deliveryId,
       'matched',
-      `Matched Great Ocean ${providerLabel} work-order cancellation for ${unitLabel} on ${matched.workDate} (${matched.id}).`,
+      isBusinessMailbox
+        ? `Matched ${sourceLabel} cancellation for ${matchedProperty?.name || matched.propertyName || unitLabel} on ${matched.workDate}.`
+        : `Matched ${sourceLabel} work-order cancellation for ${unitLabel} on ${matched.workDate} (${matched.id}).`,
       {
         action: 'cancel',
         provider,
@@ -1878,7 +1913,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
       if (previousWorkDate) {
         candidates = activeScheduled.filter(job => job.workDate === previousWorkDate);
       } else {
-        candidates = activeScheduled.filter(job => job.workDate !== targetWorkDate);
+        candidates = isBusinessMailbox ? activeScheduled : activeScheduled.filter(job => job.workDate !== targetWorkDate);
       }
     }
 
@@ -1896,7 +1931,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
         mailboxId,
         deliveryId,
         'review',
-        `Held for review: no matching scheduled Great Ocean ${providerLabel} job found to reschedule to ${targetWorkDate}.`,
+        `Held for review: no matching scheduled ${sourceLabel} job found to reschedule to ${targetWorkDate}.`,
         { action, provider },
       );
     }
@@ -1906,7 +1941,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
         mailboxId,
         deliveryId,
         'review',
-        `Held for review: multiple scheduled Great Ocean ${providerLabel} jobs could match this reschedule to ${targetWorkDate}.`,
+        `Held for review: multiple scheduled ${sourceLabel} jobs could match this reschedule to ${targetWorkDate}.`,
         { action, provider },
       );
     }
@@ -1927,7 +1962,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
         mailboxId,
         deliveryId,
         'ignored',
-        `Ignored reschedule: Great Ocean ${providerLabel} job ${matched.id} is already scheduled on ${targetWorkDate}.`,
+        `Ignored reschedule: ${sourceLabel} job ${matched.id} is already scheduled on ${targetWorkDate}.`,
         { action, provider },
       );
     }
@@ -1949,7 +1984,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
       mailboxId,
       deliveryId,
       'matched',
-      `Matched Great Ocean ${providerLabel} reschedule for ${targetLabel} from ${matched.workDate} to ${targetWorkDate}.`,
+      `Matched ${sourceLabel} reschedule for ${targetLabel} from ${matched.workDate} to ${targetWorkDate}.`,
       {
         action: 'reschedule',
         provider,
@@ -1983,7 +2018,7 @@ export function matchWorkOrderEmail(delivery, context = {}) {
       mailboxId,
       deliveryId,
       'review',
-      `Held for review: could not match an active property for Great Ocean ${providerLabel} clean on ${workDate}.`,
+      `Held for review: could not match an active property for ${sourceLabel} clean on ${workDate}.`,
       { action, provider },
     );
   }
@@ -1997,13 +2032,14 @@ export function matchWorkOrderEmail(delivery, context = {}) {
     if (existingByProviderId) {
       if (
         existingByProviderId.propertyId === matchedProperty.id &&
-        existingByProviderId.workDate === workDate
+        existingByProviderId.workDate === workDate &&
+        (!isBusinessMailbox || !existingByProviderId.provider || existingByProviderId.provider === provider)
       ) {
         return buildEmailResult(
           mailboxId,
           deliveryId,
           'ignored',
-          `Ignored duplicate schedule: Great Ocean ${providerLabel} job ${existingByProviderId.id} already exists for ${matchedProperty.name} on ${workDate}.`,
+          `Ignored duplicate schedule: ${sourceLabel} job ${existingByProviderId.id} already exists for ${matchedProperty.name} on ${workDate}.`,
           { action, provider },
         );
       }
@@ -2011,44 +2047,45 @@ export function matchWorkOrderEmail(delivery, context = {}) {
         mailboxId,
         deliveryId,
         'review',
-        `Held for review: provider job ${providerJobId} already exists on ${existingByProviderId.workDate} with conflicting details.`,
+        isBusinessMailbox
+          ? `Held for review: a job with this provider identifier already exists on ${existingByProviderId.workDate} with conflicting details.`
+          : `Held for review: provider job ${providerJobId} already exists on ${existingByProviderId.workDate} with conflicting details.`,
         { action, provider },
       );
     }
   }
 
-  const existingSameDateGreatOcean = activeJobs.find(
+  const existingSameDate = activeJobs.find(
     job =>
       job.status === 'SCHEDULED' &&
       job.propertyId === matchedProperty.id &&
       job.workDate === workDate &&
-      (job.intakeSource === 'EMAIL' ||
+      (isBusinessMailbox || job.intakeSource === 'EMAIL' ||
         job.clientId === route.clientId ||
         /great\s*ocean/i.test(job.clientLabel)),
   );
-  if (existingSameDateGreatOcean) {
+  if (existingSameDate) {
     return buildEmailResult(
       mailboxId,
       deliveryId,
       'ignored',
-      `Ignored duplicate schedule: Great Ocean ${providerLabel} job ${existingSameDateGreatOcean.id} is already scheduled for ${matchedProperty.name} on ${workDate}.`,
+      `Ignored duplicate schedule: ${sourceLabel} job ${existingSameDate.id} is already scheduled for ${matchedProperty.name} on ${workDate}.`,
       { action, provider },
     );
   }
 
   const resolvedUnit = effectiveUnit ?? 'MAIN';
   const resolvedPropertyKey =
-    extractedPropertyKey ??
-    matchedProperty.propertyKey ??
-    `go-${resolvedUnit.toLowerCase()}`;
+    extractedPropertyKey ?? matchedProperty.propertyKey ??
+    (isBusinessMailbox ? `business-${fnv1a64Hex(matchedProperty.id)}` : `go-${resolvedUnit.toLowerCase()}`);
   const resolvedProviderJobId =
-    providerJobId ?? `go-${provider}-${resolvedPropertyKey}-${workDate}`;
+    providerJobId ?? `${isBusinessMailbox ? 'dd' : 'go'}-${provider}-${resolvedPropertyKey}-${workDate}`;
 
   return buildEmailResult(
     mailboxId,
     deliveryId,
     'matched',
-    `Scheduled Great Ocean ${providerLabel} clean for ${matchedProperty.name} on ${workDate}.`,
+    `Scheduled ${sourceLabel} clean for ${matchedProperty.name} on ${workDate}.`,
     {
       action: 'schedule',
       provider,

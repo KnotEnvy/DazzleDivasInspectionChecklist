@@ -13,6 +13,7 @@ import type { Doc, Id } from './_generated/dataModel';
 import { internal } from './_generated/api';
 import { requireAdmin } from './lib/permissions';
 import { describeJobStatusChange } from './lib/jobStatusChange';
+import { getResendConfiguration } from './lib/resendService';
 import {
   fixtureDeliveries,
   matchDelivery,
@@ -26,6 +27,51 @@ import {
 const DEFAULT_TIMEZONE = 'America/New_York';
 const MAX_EMAIL_MESSAGE_LENGTH = 32_000;
 const HOUR_MS = 60 * 60 * 1000;
+const mailboxIdValidator = v.union(
+  v.literal('great-ocean-gmail'), v.literal('private-email'), v.literal('namecheap-mail'),
+);
+
+const PRIVATE_EMAIL_PROVIDER_DOMAINS = ['breezeway.io', 'trackhs.com'];
+const EMAIL_LOCAL_PART = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/;
+const EMAIL_DOMAIN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export function extractPrivateEmailSender(from: string): string {
+  const value = from.trim();
+  if (/[\r\n\0]/.test(value)) return '';
+  const named = /^(?:"(?:[^"\\]|\\.)*"[ \t]*|[^"<>,;:@]*)<([^<>]+)>$/.exec(value);
+  const email = (named?.[1] ?? value).trim().toLowerCase();
+  if (email.length > 254) return '';
+  const [local, domain, extra] = email.split('@');
+  return extra === undefined && EMAIL_LOCAL_PART.test(local) && domain && EMAIL_DOMAIN.test(domain) ? email : '';
+}
+
+async function isTrustedPrivateEmailSender(ctx: MutationCtx, senderEmail: string): Promise<boolean> {
+  if (!senderEmail) return false;
+  const domain = senderEmail.split('@')[1];
+  const matchesDomain = (suffix: string) => domain === suffix || domain.endsWith(`.${suffix}`);
+  if (PRIVATE_EMAIL_PROVIDER_DOMAINS.some(matchesDomain)) return true;
+  const entries = process.env.PRIVATE_EMAIL_ALLOWED_SENDERS?.split(',') ?? [];
+  if (entries.some(entry => {
+    const allowed = entry.trim().toLowerCase().replace(/^@/, '');
+    return allowed.includes('@') ? allowed === senderEmail : EMAIL_DOMAIN.test(allowed) && matchesDomain(allowed);
+  })) return true;
+
+  const admins = await ctx.db.query('users').withIndex('by_role', index => index.eq('role', 'ADMIN')).collect();
+  if (admins.some(admin => admin.isActive && admin.email.trim().toLowerCase() === senderEmail)) return true;
+  const clients = await ctx.db.query('invoiceClients').withIndex('by_active', index => index.eq('isActive', true)).collect();
+  return clients.some(client => client.billingEmail?.trim().toLowerCase() === senderEmail);
+}
+
+export function preparePrivateEmailWorkOrder(subject: string, body: string): string | null {
+  const message = [subject.trim(), body.trim()].filter(Boolean).join('\n');
+  if (!message || message.length > MAX_EMAIL_MESSAGE_LENGTH) return null;
+  const preview = matchWorkOrderEmail({ mailboxId: 'private-email', body: message });
+  if (preview.disposition === 'ignored') return null;
+  if (preview.action || /\b(?:breezeway|work\s*-?\s*orders?|clean(?:ing)?|housekeeping|turnover|go-wo-)\b/i.test(message)) {
+    return message;
+  }
+  return null;
+}
 
 function safeTimeZone(timezone?: string): string {
   if (!timezone) return DEFAULT_TIMEZONE;
@@ -280,12 +326,14 @@ async function ingestWorkOrderEmail(
   ctx: MutationCtx,
   params: {
     actorId: Id<'users'>;
-    mailboxId: 'great-ocean-gmail' | 'namecheap-mail';
+    mailboxId: 'great-ocean-gmail' | 'private-email' | 'namecheap-mail';
     deliveryId?: string;
     providerJobId?: string;
     message: string;
+    automated?: boolean;
+    senderEmail?: string;
   },
-): Promise<Id<'workOrderUpdates'>> {
+): Promise<{ id: Id<'workOrderUpdates'>; imported: boolean }> {
   const message = params.message;
   if (!message.trim() || message.length > MAX_EMAIL_MESSAGE_LENGTH) {
     throw new Error('Enter a valid work-order email message (up to 32,000 characters).');
@@ -305,7 +353,20 @@ async function ingestWorkOrderEmail(
     )
     .unique();
   if (previous) {
-    return previous._id;
+    return { id: previous._id, imported: false };
+  }
+  const insertUpdate = async (fields: Omit<Doc<'workOrderUpdates'>, '_id' | '_creationTime'>) => ({
+    id: await ctx.db.insert('workOrderUpdates', fields), imported: true,
+  });
+
+  if (params.automated && params.mailboxId !== 'great-ocean-gmail'
+    && !await isTrustedPrivateEmailSender(ctx, extractPrivateEmailSender(params.senderEmail ?? ''))) {
+    return await insertUpdate({
+      mailboxId: params.mailboxId,
+      deliveryId: normalizedDeliveryId,
+      summary: 'Business Private Email work-order notice (unverified sender — review required).',
+      state: 'review',
+    });
   }
 
   const rawProperties = await ctx.db
@@ -419,6 +480,7 @@ async function ingestWorkOrderEmail(
         );
         const victoria = await resolveVictoriaAssignee(ctx, property._id);
         const provider = match.provider ?? 'breezeway';
+        const isBusinessMailbox = params.mailboxId !== 'great-ocean-gmail';
         const now = Date.now();
 
         const newJobId = await ctx.db.insert('jobs', {
@@ -430,11 +492,12 @@ async function ingestWorkOrderEmail(
           status: 'SCHEDULED',
           priority: 'HIGH',
           intakeSource: 'EMAIL',
-          clientLabel: property.clientLabel ?? 'Great Ocean',
+          clientLabel: property.clientLabel ?? (isBusinessMailbox ? 'Direct Business' : 'Great Ocean'),
           createdById: params.actorId,
           providerWorkOrder: {
             provider,
-            clientId: 'great-ocean',
+            clientId: !isBusinessMailbox || /great\s*ocean/i.test(property.clientLabel ?? property.name)
+              ? 'great-ocean' : 'dazzle-direct',
             propertyKey: match.proposal.propertyKey,
             unit: match.proposal.unit,
             providerJobId: match.proposal.providerJobId,
@@ -461,7 +524,7 @@ async function ingestWorkOrderEmail(
           throw new Error('Failed to load newly scheduled work-order job.');
         }
 
-        return await ctx.db.insert('workOrderUpdates', {
+        return await insertUpdate({
           mailboxId: match.mailboxId,
           deliveryId: match.deliveryId,
           summary: match.summary,
@@ -480,7 +543,7 @@ async function ingestWorkOrderEmail(
       const proposal = match.proposal;
       const target = jobRecords.find(row => row.job._id === proposal.jobId);
       if (target) {
-        return await ctx.db.insert('workOrderUpdates', {
+        return await insertUpdate({
           mailboxId: match.mailboxId,
           deliveryId: match.deliveryId,
           summary: match.summary,
@@ -500,7 +563,7 @@ async function ingestWorkOrderEmail(
       const proposal = match.proposal;
       const target = jobRecords.find(row => row.job._id === proposal.jobId);
       if (target) {
-        return await ctx.db.insert('workOrderUpdates', {
+        return await insertUpdate({
           mailboxId: match.mailboxId,
           deliveryId: match.deliveryId,
           summary: match.summary,
@@ -518,7 +581,7 @@ async function ingestWorkOrderEmail(
     }
   }
 
-  return await ctx.db.insert('workOrderUpdates', {
+  return await insertUpdate({
     mailboxId: match.mailboxId,
     deliveryId: match.deliveryId,
     summary: match.summary,
@@ -530,33 +593,35 @@ async function ingestWorkOrderEmail(
 
 export const recordRequest = mutation({
   args: {
-    mailboxId: v.union(v.literal('great-ocean-gmail'), v.literal('namecheap-mail')),
+    mailboxId: mailboxIdValidator,
     deliveryId: v.optional(v.string()),
     providerJobId: v.optional(v.string()),
     message: v.string(),
   },
   handler: async (ctx, args) => {
     const admin = await requireAdmin(ctx);
-    return await ingestWorkOrderEmail(ctx, {
+    const update = await ingestWorkOrderEmail(ctx, {
       actorId: admin._id,
       mailboxId: args.mailboxId,
       deliveryId: args.deliveryId,
       providerJobId: args.providerJobId,
       message: args.message,
     });
+    return update.id;
   },
 });
 
 export const recordRequestInternal = internalMutation({
   args: {
     actorId: v.id('users'),
-    mailboxId: v.union(v.literal('great-ocean-gmail'), v.literal('namecheap-mail')),
+    mailboxId: mailboxIdValidator,
     deliveryId: v.optional(v.string()),
     providerJobId: v.optional(v.string()),
     message: v.string(),
+    senderEmail: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    return await ingestWorkOrderEmail(ctx, args);
+    return await ingestWorkOrderEmail(ctx, { ...args, automated: true });
   },
 });
 
@@ -823,6 +888,43 @@ export const gmailStatus = query({
       ),
       mailboxLabel: 'Great Ocean Gmail · Breezeway & Track',
       defaultAssigneeName: victoria?.name ?? 'Victoria',
+    };
+  },
+});
+
+function maskEmail(email?: string): string | null {
+  const parts = email?.split('@');
+  return parts?.length === 2 && parts[0] && parts[1] ? `${Array.from(parts[0])[0]}***@${parts[1]}` : null;
+}
+
+export const mailboxesStatus = query({
+  args: {},
+  handler: async ctx => {
+    await requireAdmin(ctx);
+    const victoria = await findVictoriaCleaner(ctx);
+    return {
+      defaultAssigneeName: victoria?.name ?? 'Victoria',
+      gmail: {
+        configured: Boolean(process.env.GMAIL_CLIENT_ID && process.env.GMAIL_CLIENT_SECRET && process.env.GMAIL_REFRESH_TOKEN),
+        mailboxId: 'great-ocean-gmail' as const,
+        label: 'Great Ocean Gmail',
+        detail: 'OAuth 2.0 · Breezeway & Track',
+      },
+      privateEmail: {
+        configured: Boolean(process.env.PRIVATE_EMAIL_USER?.trim() && process.env.PRIVATE_EMAIL_PASSWORD),
+        mailboxId: 'private-email' as const,
+        label: 'Business Private Email',
+        imapHost: process.env.PRIVATE_EMAIL_IMAP_HOST?.trim() || 'mail.privateemail.com',
+        imapPort: Number(process.env.PRIVATE_EMAIL_IMAP_PORT?.trim() || '993'),
+        encryption: 'SSL' as const,
+        smtpHost: process.env.PRIVATE_EMAIL_SMTP_HOST?.trim() || 'mail.privateemail.com',
+        smtpPort: Number(process.env.PRIVATE_EMAIL_SMTP_PORT?.trim() || '465'),
+        accountHint: maskEmail(process.env.PRIVATE_EMAIL_USER?.trim()),
+      },
+      resend: {
+        ...getResendConfiguration(),
+        webhookConfigured: Boolean(process.env.RESEND_WEBHOOK_SECRET?.trim()),
+      },
     };
   },
 });

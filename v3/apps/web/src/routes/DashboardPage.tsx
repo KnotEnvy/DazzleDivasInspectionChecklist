@@ -4,14 +4,11 @@ import { useEdition } from "@/editions/EditionContext";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 
 const adminViews = {
-  "edition-1": lazy(() =>
-    import("@/editions/edition1/AdminTodayView").then((module) => ({ default: module.Edition1AdminTodayView }))
-  ),
   "edition-2": lazy(() =>
     import("@/editions/edition2/AdminTodayView").then((module) => ({ default: module.Edition2AdminTodayView }))
   ),
-  "edition-3": lazy(() =>
-    import("@/editions/edition3/AdminTodayView").then((module) => ({ default: module.Edition3AdminTodayView }))
+  "edition-1": lazy(() =>
+    import("@/editions/edition1/AdminTodayView").then((module) => ({ default: module.Edition1AdminTodayView }))
   ),
 };
 
@@ -21,9 +18,6 @@ const workerViews = {
   ),
   "edition-2": lazy(() =>
     import("@/editions/edition2/WorkerViews").then((module) => ({ default: module.Edition2WorkerDashboard }))
-  ),
-  "edition-3": lazy(() =>
-    import("@/editions/edition3/WorkerViews").then((module) => ({ default: module.Edition3WorkerDashboard }))
   ),
 };
 

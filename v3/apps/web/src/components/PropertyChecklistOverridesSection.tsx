@@ -3,10 +3,30 @@ import { useMutation, useQuery } from "convex/react";
 import type { Id } from "convex/_generated/dataModel";
 import { api } from "convex/_generated/api";
 import toast from "react-hot-toast";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import {
+  AlertTriangle,
+  Bath,
+  BedDouble,
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCheck,
+  DoorOpen,
+  Layers,
+  ListChecks,
+  Minus,
+  Plus,
+  RotateCcw,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEdition } from "@/editions/EditionContext";
 
 type ChecklistType = "CLEANING" | "INSPECTION";
 type RoomGenerationMode = "SINGLE" | "PER_BEDROOM" | "PER_BATHROOM";
+type TaskListFilter = "ALL" | "CLEANING" | "INSPECTION";
 
 type EffectiveTask = {
   key: string;
@@ -60,21 +80,25 @@ const defaultRoomForm: RoomFormState = {
 const roomGenerationModeOptions: Array<{
   value: RoomGenerationMode;
   label: string;
+  shortLabel: string;
   hint: string;
 }> = [
   {
     value: "SINGLE",
     label: "One room per checklist",
+    shortLabel: "Single Room",
     hint: "Use one shared room like Kitchen, Living Room, or Entrance.",
   },
   {
     value: "PER_BEDROOM",
     label: "Repeat for each bedroom",
+    shortLabel: "Per Bedroom",
     hint: "Generates Bedroom 1, Bedroom 2, and so on from the property bedroom count.",
   },
   {
     value: "PER_BATHROOM",
     label: "Repeat for each bathroom",
+    shortLabel: "Per Bathroom",
     hint: "Generates Bathroom 1, Bathroom 2, and so on from the property bathroom count.",
   },
 ];
@@ -119,8 +143,20 @@ function deriveRoomNames(params: {
   return [params.room.name];
 }
 
-function generationModeLabel(mode: RoomGenerationMode) {
-  return roomGenerationModeOptions.find((option) => option.value === mode)?.label ?? mode;
+function generationModeShortLabel(mode: RoomGenerationMode) {
+  return roomGenerationModeOptions.find((option) => option.value === mode)?.shortLabel ?? mode;
+}
+
+function GenerationModeIcon({ mode }: { mode: RoomGenerationMode }) {
+  if (mode === "PER_BEDROOM") return <BedDouble aria-hidden className="h-3.5 w-3.5" />;
+  if (mode === "PER_BATHROOM") return <Bath aria-hidden className="h-3.5 w-3.5" />;
+  return <DoorOpen aria-hidden className="h-3.5 w-3.5" />;
+}
+
+function stepPhotoValue(raw: string, delta: number) {
+  const parsed = Number(raw);
+  const base = Number.isFinite(parsed) ? Math.floor(parsed) : 0;
+  return String(Math.max(0, base + delta));
 }
 
 export function PropertyChecklistOverridesSection(props: {
@@ -142,6 +178,9 @@ export function PropertyChecklistOverridesSection(props: {
     onBootstrapTemplates,
   } = props;
 
+  const { edition } = useEdition();
+  const isSpatialBento = edition === "edition-2";
+
   const library = useQuery(api.templates.listEffectiveForProperty, {
     propertyId,
     includeInactive: true,
@@ -156,7 +195,12 @@ export function PropertyChecklistOverridesSection(props: {
   const updatePropertyTask = useMutation(api.templates.updatePropertyOverrideTask);
   const removePropertyTask = useMutation(api.templates.removePropertyOverrideTask);
 
-  const [previewCollapsed, setPreviewCollapsed] = useState(false);
+  const [previewCollapsed, setPreviewCollapsed] = useState(true);
+  const [showAddRoomForm, setShowAddRoomForm] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<string | null>(null);
+  const [taskFilter, setTaskFilter] = useState<TaskListFilter>(
+    isSpatialBento ? "ALL" : "CLEANING"
+  );
   const [selectedRoomKey, setSelectedRoomKey] = useState<string | null>(null);
   const [creatingOverrideCopy, setCreatingOverrideCopy] = useState(false);
   const [resettingOverrides, setResettingOverrides] = useState(false);
@@ -177,6 +221,10 @@ export function PropertyChecklistOverridesSection(props: {
     requiredPhotoMin: "2",
   });
 
+  useEffect(() => {
+    setTaskFilter(isSpatialBento ? "ALL" : "CLEANING");
+  }, [isSpatialBento]);
+
   const selectedRoom = useMemo(
     () => library?.rooms.find((room) => room.key === selectedRoomKey) ?? null,
     [library?.rooms, selectedRoomKey]
@@ -194,6 +242,7 @@ export function PropertyChecklistOverridesSection(props: {
   }, [library?.hasOverrides, library?.rooms, selectedRoomKey]);
 
   useEffect(() => {
+    setConfirmAction(null);
     if (!selectedRoom) {
       setRoomForm(defaultRoomForm);
       setTaskDrafts({});
@@ -243,8 +292,14 @@ export function PropertyChecklistOverridesSection(props: {
     }
 
     return {
-      CLEANING: selectedRoom.tasks.filter((task) => task.checklistType === "CLEANING"),
-      INSPECTION: selectedRoom.tasks.filter((task) => task.checklistType === "INSPECTION"),
+      CLEANING: selectedRoom.tasks
+        .filter((task) => task.checklistType === "CLEANING")
+        .slice()
+        .sort((a, b) => a.sortOrder - b.sortOrder),
+      INSPECTION: selectedRoom.tasks
+        .filter((task) => task.checklistType === "INSPECTION")
+        .slice()
+        .sort((a, b) => a.sortOrder - b.sortOrder),
     };
   }, [selectedRoom]);
 
@@ -291,6 +346,7 @@ export function PropertyChecklistOverridesSection(props: {
     setResettingOverrides(true);
     try {
       await resetPropertyOverrides({ propertyId });
+      setConfirmAction(null);
       toast.success("Property checklist reset to the base template");
     } catch (error) {
       toast.error(
@@ -323,6 +379,7 @@ export function PropertyChecklistOverridesSection(props: {
         ...defaultRoomForm,
         sortOrder: String(sortOrder + 10),
       });
+      setShowAddRoomForm(false);
       toast.success("Property room created");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to create property room");
@@ -372,6 +429,7 @@ export function PropertyChecklistOverridesSection(props: {
         propertyId,
         roomKey: selectedRoom.key,
       });
+      setConfirmAction(null);
       toast.success("Property room removed");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to remove property room");
@@ -403,6 +461,9 @@ export function PropertyChecklistOverridesSection(props: {
         sortOrder,
         requiredPhotoMin,
       });
+      if (taskFilter !== "ALL" && taskFilter !== newTaskForm.checklistType) {
+        setTaskFilter(newTaskForm.checklistType);
+      }
       setNewTaskForm((current) => ({
         ...current,
         description: "",
@@ -463,6 +524,7 @@ export function PropertyChecklistOverridesSection(props: {
         roomKey: selectedRoom.key,
         taskKey,
       });
+      setConfirmAction(null);
       toast.success("Property task removed");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to remove property task");
@@ -473,6 +535,7 @@ export function PropertyChecklistOverridesSection(props: {
 
   const previewSourceLabel =
     library?.source === "PROPERTY_OVERRIDE" ? "Property-specific override" : "Base template";
+
   const editingLocked =
     isArchived ||
     creatingOverrideCopy ||
@@ -482,56 +545,69 @@ export function PropertyChecklistOverridesSection(props: {
     creatingTaskType !== null ||
     savingTaskKey !== null;
 
+  const visibleChecklistTypes: ChecklistType[] =
+    taskFilter === "ALL" ? ["CLEANING", "INSPECTION"] : [taskFilter];
+
+  const surfaceShell = isSpatialBento
+    ? "rounded-[24px] border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5"
+    : "rounded-[26px] border border-brand-100 bg-white p-4 shadow-sm sm:p-6";
+
   return (
     <div className="space-y-4">
-      <section className="rounded-2xl border border-border bg-white p-4">
+      {/* ── Live Effective Checklist Preview ── */}
+      <section className={surfaceShell}>
         <button
-          className="flex w-full flex-wrap items-start justify-between gap-3 text-left"
+          className="focus-ring flex min-h-[44px] w-full flex-wrap items-center justify-between gap-3 rounded-xl text-left"
           onClick={() => setPreviewCollapsed((prev) => !prev)}
           type="button"
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
+            <span
+              className={`grid size-10 shrink-0 place-items-center rounded-xl border ${
+                library?.hasOverrides
+                  ? "border-brand-200 bg-brand-50 text-brand-700"
+                  : "border-cyan-200 bg-cyan-50 text-cyan-800"
+              }`}
+            >
+              <ClipboardCheck aria-hidden className="h-5 w-5" />
+            </span>
             <div>
-              <h2 className="text-lg font-bold">Checklist Preview</h2>
-              {previewCollapsed && (
-                <p className="text-sm text-slate-500">
-                  {previewSourceLabel} &middot; {bedrooms ?? 1} bed / {bathrooms ?? 1} bath
-                </p>
-              )}
-              {!previewCollapsed && (
-                <p className="text-sm text-slate-600">
-                  This property now previews its effective checklist library, using property overrides
-                  when they exist and the shared base template otherwise.
-                </p>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-bold text-slate-900">Effective Checklist Preview</h2>
+                <span
+                  className={
+                    library?.hasOverrides ? "pill-badge" : "pill-badge accent"
+                  }
+                >
+                  {previewSourceLabel}
+                </span>
+              </div>
+              <p className="text-sm text-slate-600">
+                Using {bedrooms ?? 1} bedroom(s) and {bathrooms ?? 1} bathroom(s) to expand
+                worker checklists.
+              </p>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            {!previewCollapsed && (
-              <div className="text-right">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand-700">
-                  {previewSourceLabel}
-                </p>
-                <p className="text-xs font-semibold text-slate-500">
-                  Using {bedrooms ?? 1} bedroom(s) and {bathrooms ?? 1} bathroom(s)
-                </p>
-              </div>
-            )}
+          <span className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-extrabold uppercase tracking-wider text-slate-700">
+            {previewCollapsed ? "Expand Preview" : "Collapse"}
             {previewCollapsed ? (
-              <ChevronDown className="h-5 w-5 shrink-0 text-slate-400" />
+              <ChevronDown aria-hidden className="h-4 w-4 text-slate-500" />
             ) : (
-              <ChevronUp className="h-5 w-5 shrink-0 text-slate-400" />
+              <ChevronUp aria-hidden className="h-4 w-4 text-slate-500" />
             )}
-          </div>
+          </span>
         </button>
 
         {!previewCollapsed && (
-          <div className="mt-3">
+          <div className="mt-4 border-t border-slate-100 pt-4">
             {library === undefined || preview === null ? (
-              <p className="text-sm text-slate-500">Loading checklist preview...</p>
+              <div className="grid gap-3 lg:grid-cols-2">
+                <div className="skeleton h-36 rounded-2xl" />
+                <div className="skeleton h-36 rounded-2xl" />
+              </div>
             ) : library.rooms.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border bg-slate-50 p-4">
-                <p className="text-sm font-semibold text-slate-700">
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-5">
+                <p className="text-sm font-bold text-slate-800">
                   No checklist template rooms exist yet.
                 </p>
                 <p className="mt-1 text-sm text-slate-600">
@@ -539,269 +615,430 @@ export function PropertyChecklistOverridesSection(props: {
                   private override copy.
                 </p>
                 <button
-                  className="field-button primary mt-3 px-4"
+                  className="field-button primary mt-3 inline-flex min-h-[44px] items-center gap-2 px-4"
                   disabled={bootstrapDisabled}
-                  onClick={(e) => { e.stopPropagation(); void onBootstrapTemplates(); }}
+                  onClick={() => void onBootstrapTemplates()}
                   type="button"
                 >
+                  <Sparkles aria-hidden className="h-4 w-4" />
                   Create Starter Templates
                 </button>
               </div>
             ) : library.rooms.every((room) => room.isActive !== true) ? (
-              <div className="rounded-xl border border-dashed border-border bg-slate-50 p-4">
-                <p className="text-sm font-semibold text-slate-700">
+              <div className="rounded-2xl border border-dashed border-amber-300 bg-amber-50/70 p-4">
+                <p className="text-sm font-bold text-amber-900">
                   All effective rooms are inactive for this property.
                 </p>
-                <p className="mt-1 text-sm text-slate-600">
+                <p className="mt-1 text-sm text-amber-800">
                   Reactivate at least one room before workers start new checklists here.
                 </p>
               </div>
             ) : (
-              <div className="grid gap-3 lg:grid-cols-2">
-                {(["CLEANING", "INSPECTION"] as ChecklistType[]).map((checklistType) => (
-                  <div
-                    key={checklistType}
-                    className="rounded-xl border border-border bg-slate-50 p-3"
-                  >
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <h3 className="font-semibold">{checklistType} Checklist</h3>
-                      <span className="text-xs font-semibold text-slate-500">
-                        {preview[checklistType].length} rooms
-                      </span>
-                    </div>
-
-                    {preview[checklistType].length === 0 ? (
-                      <p className="text-sm text-slate-500">
-                        No {checklistType.toLowerCase()} rooms are active for this property.
-                      </p>
-                    ) : (
-                      <div className="grid gap-2 xl:grid-cols-2">
-                        {preview[checklistType].map((room) => {
-                          const tasks =
-                            checklistType === "CLEANING" ? room.cleaningTasks : room.inspectionTasks;
-
-                          return (
-                            <div
-                              key={`${checklistType}-${room.key}-${room.roomName}`}
-                              className="rounded-lg border border-border bg-white p-2"
-                            >
-                              <p className="text-sm font-semibold">{room.roomName}</p>
-                              <p className="text-xs text-slate-500">
-                                {tasks.length} tasks | Photos required:{" "}
-                                {Math.max(2, ...tasks.map((task) => task.requiredPhotoMin ?? 0))}
-                              </p>
-                              <ul className="mt-2 space-y-1 text-xs text-slate-600">
-                                {tasks.map((task) => (
-                                  <li key={task.key}>- {task.description}</li>
-                                ))}
-                              </ul>
-                            </div>
-                          );
-                        })}
+              <div className="grid gap-4 lg:grid-cols-2">
+                {(["CLEANING", "INSPECTION"] as ChecklistType[]).map((checklistType) => {
+                  const isCleaning = checklistType === "CLEANING";
+                  return (
+                    <div
+                      key={checklistType}
+                      className={`rounded-2xl border p-4 ${
+                        isCleaning
+                          ? "border-brand-200/90 bg-brand-50/35"
+                          : "border-cyan-200/90 bg-cyan-50/35"
+                      }`}
+                    >
+                      <div className="mb-3 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider ${
+                              isCleaning
+                                ? "bg-brand-100 text-brand-800"
+                                : "bg-cyan-100 text-cyan-800"
+                            }`}
+                          >
+                            {isCleaning ? "Cleaning" : "Inspection"}
+                          </span>
+                          <h3 className="font-bold text-slate-900">Checklist</h3>
+                        </div>
+                        <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-bold text-slate-600 shadow-2xs">
+                          {preview[checklistType].length} rooms
+                        </span>
                       </div>
-                    )}
-                  </div>
-                ))}
+
+                      {preview[checklistType].length === 0 ? (
+                        <p className="text-sm text-slate-500">
+                          No {checklistType.toLowerCase()} rooms are active for this property.
+                        </p>
+                      ) : (
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                          {preview[checklistType].map((room) => {
+                            const tasks =
+                              checklistType === "CLEANING"
+                                ? room.cleaningTasks
+                                : room.inspectionTasks;
+                            const maxPhotos = Math.max(
+                              2,
+                              ...tasks.map((task) => task.requiredPhotoMin ?? 0)
+                            );
+
+                            return (
+                              <div
+                                key={`${checklistType}-${room.key}-${room.roomName}`}
+                                className="rounded-xl border border-white bg-white p-3 shadow-xs"
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <p className="text-sm font-bold text-slate-900">
+                                    {room.roomName}
+                                  </p>
+                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                                    <Camera aria-hidden className="h-3 w-3 text-slate-500" />
+                                    {maxPhotos}
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-xs font-semibold text-slate-500">
+                                  {tasks.length} {tasks.length === 1 ? "task" : "tasks"}
+                                </p>
+                                <ul className="mt-2 space-y-1 text-xs text-slate-600">
+                                  {tasks.map((task) => (
+                                    <li key={task.key} className="flex items-start gap-1.5">
+                                      <span
+                                        aria-hidden
+                                        className={`mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full ${
+                                          isCleaning ? "bg-brand-400" : "bg-cyan-500"
+                                        }`}
+                                      />
+                                      <span>{task.description}</span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
         )}
       </section>
 
-      <section className="rounded-2xl border border-border bg-white p-4">
+      {/* ── Property Checklist Overrides Workbench ── */}
+      <section className={surfaceShell}>
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold">Property Checklist Overrides</h2>
-            <p className="text-sm text-slate-600">
-              Clone the shared template into a private copy for this property, then customize room
-              order, room generation, activation, and task content without affecting other homes.
-            </p>
+          <div className="flex items-start gap-3">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-brand-200 bg-brand-50 text-brand-700">
+              <Layers aria-hidden className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Property Checklist Overrides</h2>
+              <p className="text-sm text-slate-600">
+                Clone the shared template into a private copy for {propertyName}, then tailor room
+                rules and task standards without affecting other properties.
+              </p>
+            </div>
           </div>
+
           {library?.hasOverrides ? (
-            <button
-              className="field-button secondary px-4"
-              disabled={editingLocked}
-              onClick={() => void handleResetOverrides()}
-              type="button"
-            >
-              {resettingOverrides ? "Resetting..." : "Reset To Base Template"}
-            </button>
+            confirmAction === "resetOverrides" ? (
+              <div className="animate-slide-up flex flex-wrap items-center gap-2">
+                <button
+                  className="field-button danger inline-flex min-h-[44px] items-center gap-1.5 px-4"
+                  disabled={editingLocked}
+                  onClick={() => void handleResetOverrides()}
+                  type="button"
+                >
+                  <RotateCcw aria-hidden className="h-4 w-4" />
+                  {resettingOverrides ? "Resetting..." : "Confirm Reset to Base"}
+                </button>
+                <button
+                  className="field-button ghost min-h-[44px] px-4"
+                  onClick={() => setConfirmAction(null)}
+                  type="button"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                className="field-button secondary inline-flex min-h-[44px] items-center gap-2 px-4"
+                disabled={editingLocked}
+                onClick={() => setConfirmAction("resetOverrides")}
+                type="button"
+              >
+                <RotateCcw aria-hidden className="h-4 w-4" />
+                Reset To Base Template
+              </button>
+            )
           ) : null}
         </div>
 
         {isArchived && (
-          <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-            This property is archived. Override edits are disabled until it is restored.
+          <div className="mb-4 flex items-center gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-sm font-medium text-amber-900">
+            <AlertTriangle aria-hidden className="h-4 w-4 shrink-0 text-amber-600" />
+            <span>
+              This property is archived. Override edits are disabled until it is restored.
+            </span>
           </div>
         )}
 
         {library === undefined ? (
-          <p className="text-sm text-slate-500">Loading property override editor...</p>
+          <div className="grid gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
+            <div className="skeleton h-64 rounded-2xl" />
+            <div className="skeleton h-64 rounded-2xl" />
+          </div>
         ) : !library.hasOverrides ? (
-          <div className="rounded-2xl border border-dashed border-border bg-slate-50 p-4">
-            <p className="text-sm font-semibold text-slate-700">
+          <div className="rounded-2xl border border-dashed border-brand-200 bg-linear-to-br from-brand-50/60 via-white to-cyan-50/50 p-5 sm:p-6">
+            <p className="text-base font-bold text-slate-900">
               {library.rooms.length === 0
                 ? "No base checklist library exists yet."
-                : "This property is still following the shared base template."}
+                : "Following the shared base template"}
             </p>
-            <p className="mt-1 text-sm text-slate-600">
+            <p className="mt-1 max-w-2xl text-sm text-slate-600">
               {library.rooms.length === 0
                 ? "Create the starter room library first, then branch into property-specific standards."
-                : "Create a property override copy to customize one property without changing the global checklist manager."}
+                : "Create a private property override copy to customize rooms, photo minimums, or custom tasks for this home alone."}
             </p>
-            <div className="mt-3 flex flex-wrap gap-2">
+            <div className="mt-4 flex flex-wrap gap-2">
               {library.rooms.length === 0 ? (
                 <button
-                  className="field-button primary px-4"
+                  className="field-button primary inline-flex min-h-[44px] items-center gap-2 px-4"
                   disabled={bootstrapDisabled}
                   onClick={() => void onBootstrapTemplates()}
                   type="button"
                 >
+                  <Sparkles aria-hidden className="h-4 w-4" />
                   Create Starter Templates
                 </button>
               ) : (
                 <button
-                  className="field-button primary px-4"
+                  className="field-button primary inline-flex min-h-[44px] items-center gap-2 px-4"
                   disabled={editingLocked}
                   onClick={() => void handleCreateOverrideCopy()}
                   type="button"
                 >
-                  {creatingOverrideCopy ? "Creating..." : "Create Property Override Copy"}
+                  <Plus aria-hidden className="h-4 w-4" />
+                  {creatingOverrideCopy ? "Creating Copy..." : "Create Property Override Copy"}
                 </button>
               )}
             </div>
           </div>
         ) : (
-          <div className="grid gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
-            <aside className="space-y-4 rounded-2xl border border-border bg-slate-50 p-4">
-              <div>
-                <h3 className="text-lg font-bold">Override Rooms</h3>
-                <p className="text-sm text-slate-600">
-                  These rooms only affect {propertyName}.
-                </p>
+          <div
+            className={`grid gap-4 ${
+              isSpatialBento
+                ? "xl:grid-cols-[330px_minmax(0,1fr)]"
+                : "lg:grid-cols-[310px_minmax(0,1fr)]"
+            }`}
+          >
+            {/* ── Left Room Rail ── */}
+            <aside className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/75 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Override Rooms</h3>
+                  <p className="text-xs text-slate-500">
+                    {library.rooms.length} room{library.rooms.length === 1 ? "" : "s"} for{" "}
+                    {propertyName}
+                  </p>
+                </div>
+                <button
+                  className="field-button secondary inline-flex min-h-[44px] items-center gap-1.5 px-3 text-xs"
+                  disabled={editingLocked}
+                  onClick={() => setShowAddRoomForm((prev) => !prev)}
+                  type="button"
+                >
+                  {showAddRoomForm ? (
+                    <>
+                      <X aria-hidden className="h-3.5 w-3.5" />
+                      Close
+                    </>
+                  ) : (
+                    <>
+                      <Plus aria-hidden className="h-3.5 w-3.5" />
+                      Add Room
+                    </>
+                  )}
+                </button>
               </div>
 
-              <form
-                className="space-y-3 rounded-2xl border border-border bg-white p-3"
-                onSubmit={handleCreateRoom}
-              >
-                <h4 className="font-semibold">Add Property Room</h4>
-                <label className="block text-sm font-medium text-slate-700">
-                  Room name
-                  <input
-                    className="input mt-1"
-                    onChange={(event) =>
-                      setNewRoomForm((current) => ({ ...current, name: event.target.value }))
-                    }
-                    required
-                    value={newRoomForm.name}
-                  />
-                </label>
-                <label className="block text-sm font-medium text-slate-700">
-                  Description
-                  <textarea
-                    className="input mt-1 min-h-20"
-                    onChange={(event) =>
-                      setNewRoomForm((current) => ({
-                        ...current,
-                        description: event.target.value,
-                      }))
-                    }
-                    value={newRoomForm.description}
-                  />
-                </label>
-                <label className="block text-sm font-medium text-slate-700">
-                  Sort order
-                  <input
-                    className="input mt-1"
-                    onChange={(event) =>
-                      setNewRoomForm((current) => ({ ...current, sortOrder: event.target.value }))
-                    }
-                    type="number"
-                    value={newRoomForm.sortOrder}
-                  />
-                </label>
-                <label className="block text-sm font-medium text-slate-700">
-                  Generation mode
-                  <select
-                    className="input mt-1"
-                    onChange={(event) =>
-                      setNewRoomForm((current) => ({
-                        ...current,
-                        generationMode: event.target.value as RoomGenerationMode,
-                      }))
-                    }
-                    value={newRoomForm.generationMode}
-                  >
-                    {roomGenerationModeOptions.map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="mt-1 block text-xs text-slate-500">
+              {showAddRoomForm && (
+                <form
+                  className="animate-slide-up space-y-3 rounded-2xl border border-brand-200 bg-white p-3.5 shadow-xs"
+                  onSubmit={handleCreateRoom}
+                >
+                  <h4 className="text-sm font-bold text-slate-900">New Override Room</h4>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Room name
+                    <input
+                      className="input mt-1 font-normal normal-case tracking-normal"
+                      onChange={(event) =>
+                        setNewRoomForm((current) => ({ ...current, name: event.target.value }))
+                      }
+                      placeholder="e.g. Sunroom or Pool Deck"
+                      required
+                      value={newRoomForm.name}
+                    />
+                  </label>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Description
+                    <textarea
+                      className="input mt-1 min-h-16 font-normal normal-case tracking-normal"
+                      onChange={(event) =>
+                        setNewRoomForm((current) => ({
+                          ...current,
+                          description: event.target.value,
+                        }))
+                      }
+                      value={newRoomForm.description}
+                    />
+                  </label>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Sort order
+                      <input
+                        className="input mt-1 font-normal normal-case tracking-normal"
+                        onChange={(event) =>
+                          setNewRoomForm((current) => ({
+                            ...current,
+                            sortOrder: event.target.value,
+                          }))
+                        }
+                        type="number"
+                        value={newRoomForm.sortOrder}
+                      />
+                    </label>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                      Mode
+                      <select
+                        className="input mt-1 font-normal normal-case tracking-normal"
+                        onChange={(event) =>
+                          setNewRoomForm((current) => ({
+                            ...current,
+                            generationMode: event.target.value as RoomGenerationMode,
+                          }))
+                        }
+                        value={newRoomForm.generationMode}
+                      >
+                        {roomGenerationModeOptions.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.shortLabel}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <p className="text-xs text-slate-500">
                     {
                       roomGenerationModeOptions.find(
                         (option) => option.value === newRoomForm.generationMode
                       )?.hint
                     }
-                  </span>
-                </label>
-                <button
-                  className="field-button primary w-full px-4"
-                  disabled={editingLocked}
-                  type="submit"
-                >
-                  {creatingRoom ? "Creating..." : "Create Property Room"}
-                </button>
-              </form>
+                  </p>
+                  <button
+                    className="field-button primary inline-flex min-h-[44px] w-full items-center justify-center gap-2 px-4"
+                    disabled={editingLocked}
+                    type="submit"
+                  >
+                    <Plus aria-hidden className="h-4 w-4" />
+                    {creatingRoom ? "Creating..." : "Create Property Room"}
+                  </button>
+                </form>
+              )}
 
               <div className="space-y-2">
-                {library.rooms.map((room) => (
-                  <button
-                    key={room.key}
-                    className={`w-full rounded-2xl border p-3 text-left transition ${
-                      selectedRoomKey === room.key
-                        ? "border-brand-500 bg-brand-50"
-                        : "border-border bg-white hover:border-brand-300"
-                    }`}
-                    onClick={() => setSelectedRoomKey(room.key)}
-                    type="button"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="font-semibold">{room.name}</p>
-                        <p className="text-xs text-slate-500">
-                          Sort {room.sortOrder} | {generationModeLabel(room.generationMode ?? "SINGLE")} |{" "}
-                          {room.tasks.length} tasks
-                        </p>
+                {library.rooms.map((room) => {
+                  const selected = selectedRoomKey === room.key;
+                  const mode = inferRoomGenerationMode(room);
+                  const cleanCount = room.tasks.filter(
+                    (t) => t.checklistType === "CLEANING"
+                  ).length;
+                  const inspectCount = room.tasks.filter(
+                    (t) => t.checklistType === "INSPECTION"
+                  ).length;
+
+                  return (
+                    <button
+                      key={room.key}
+                      className={`focus-ring press-tactile min-h-[44px] w-full rounded-2xl border p-3 text-left transition ${
+                        selected
+                          ? "border-brand-500 bg-white ring-2 ring-brand-200/70 shadow-xs"
+                          : "border-slate-200 bg-white/90 hover:border-brand-300 hover:bg-white"
+                      }`}
+                      onClick={() => setSelectedRoomKey(room.key)}
+                      type="button"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex h-5 min-w-6 items-center justify-center rounded-md bg-slate-100 px-1.5 text-[11px] font-extrabold tabular-nums text-slate-700">
+                              #{room.sortOrder}
+                            </span>
+                            <p className="truncate text-sm font-bold text-slate-900">
+                              {room.name}
+                            </p>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                              <GenerationModeIcon mode={mode} />
+                              {generationModeShortLabel(mode)}
+                            </span>
+                            <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-bold text-brand-700">
+                              {cleanCount} clean
+                            </span>
+                            <span className="rounded-full bg-cyan-50 px-2 py-0.5 text-[10px] font-bold text-cyan-800">
+                              {inspectCount} inspect
+                            </span>
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                            room.isActive
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-slate-200 text-slate-600"
+                          }`}
+                        >
+                          {room.isActive ? "Active" : "Off"}
+                        </span>
                       </div>
-                      <span className="rounded-full border border-border px-2 py-1 text-[11px] font-semibold text-slate-600">
-                        {room.isActive ? "ACTIVE" : "INACTIVE"}
-                      </span>
-                    </div>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             </aside>
 
-            <section className="space-y-4">
+            {/* ── Right Room Override Studio ── */}
+            <div className="space-y-4">
               {!selectedRoom ? (
-                <div className="rounded-2xl border border-border bg-slate-50 p-6 text-sm text-slate-500">
-                  Select a property room to edit its room rules and tasks.
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-sm text-slate-600">
+                  Select a property room to edit its rules and task overrides.
                 </div>
               ) : (
                 <>
-                  <section className="rounded-2xl border border-border bg-slate-50 p-4">
-                    <div className="mb-3">
-                      <h3 className="text-lg font-bold">Room Override Detail</h3>
-                      <p className="text-sm text-slate-600">
-                        Update room metadata and activation for this property only.
-                      </p>
+                  {/* Room Metadata Card */}
+                  <section className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-base font-bold text-slate-900">
+                          {selectedRoom.name} · Room Rules
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Applies only to {propertyName} checklists.
+                        </p>
+                      </div>
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-[11px] font-extrabold uppercase ${
+                          roomForm.isActive
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {roomForm.isActive ? "Active in checklists" : "Inactive"}
+                      </span>
                     </div>
 
-                    <div className="grid gap-3 lg:grid-cols-2">
-                      <label className="block text-sm font-medium text-slate-700">
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <label className="block text-sm font-semibold text-slate-700">
                         Room name
                         <input
                           className="input mt-1"
@@ -811,7 +1048,7 @@ export function PropertyChecklistOverridesSection(props: {
                           value={roomForm.name}
                         />
                       </label>
-                      <label className="block text-sm font-medium text-slate-700">
+                      <label className="block text-sm font-semibold text-slate-700">
                         Sort order
                         <input
                           className="input mt-1"
@@ -825,7 +1062,7 @@ export function PropertyChecklistOverridesSection(props: {
                           value={roomForm.sortOrder}
                         />
                       </label>
-                      <label className="block text-sm font-medium text-slate-700 lg:col-span-2">
+                      <label className="block text-sm font-semibold text-slate-700">
                         Generation mode
                         <select
                           className="input mt-1"
@@ -843,19 +1080,13 @@ export function PropertyChecklistOverridesSection(props: {
                             </option>
                           ))}
                         </select>
-                        <span className="mt-1 block text-xs text-slate-500">
-                          {
-                            roomGenerationModeOptions.find(
-                              (option) => option.value === roomForm.generationMode
-                            )?.hint
-                          }
-                        </span>
                       </label>
                     </div>
-                    <label className="mt-3 block text-sm font-medium text-slate-700">
+
+                    <label className="mt-3 block text-sm font-semibold text-slate-700">
                       Description
                       <textarea
-                        className="input mt-1 min-h-24"
+                        className="input mt-1 min-h-20"
                         onChange={(event) =>
                           setRoomForm((current) => ({
                             ...current,
@@ -865,97 +1096,152 @@ export function PropertyChecklistOverridesSection(props: {
                         value={roomForm.description}
                       />
                     </label>
-                    <label className="mt-3 flex items-center gap-2 text-sm font-medium text-slate-700">
-                      <input
-                        checked={roomForm.isActive}
-                        onChange={(event) =>
-                          setRoomForm((current) => ({
-                            ...current,
-                            isActive: event.target.checked,
-                          }))
-                        }
-                        type="checkbox"
-                      />
-                      Room active in future checklists
-                    </label>
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      <button
-                        className="field-button primary px-4"
-                        disabled={editingLocked}
-                        onClick={() => void handleSaveRoom()}
-                        type="button"
-                      >
-                        {savingRoom ? "Saving..." : "Save Room"}
-                      </button>
-                      <button
-                        className="field-button secondary px-4"
-                        disabled={editingLocked}
-                        onClick={() => void handleRemoveRoom()}
-                        type="button"
-                      >
-                        {savingRoom ? "Removing..." : "Remove Room"}
-                      </button>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                      <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700">
+                        <input
+                          checked={roomForm.isActive}
+                          onChange={(event) =>
+                            setRoomForm((current) => ({
+                              ...current,
+                              isActive: event.target.checked,
+                            }))
+                          }
+                          type="checkbox"
+                        />
+                        Room active in future checklists
+                      </label>
+
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          className="field-button primary inline-flex min-h-[44px] items-center gap-2 px-4"
+                          disabled={editingLocked}
+                          onClick={() => void handleSaveRoom()}
+                          type="button"
+                        >
+                          <Check aria-hidden className="h-4 w-4" />
+                          {savingRoom ? "Saving..." : "Save Room"}
+                        </button>
+                        {confirmAction === "removeRoom" ? (
+                          <div className="animate-slide-up flex flex-wrap gap-2">
+                            <button
+                              className="field-button danger inline-flex min-h-[44px] items-center gap-1.5 px-4"
+                              disabled={editingLocked}
+                              onClick={() => void handleRemoveRoom()}
+                              type="button"
+                            >
+                              <Trash2 aria-hidden className="h-4 w-4" />
+                              Confirm Delete
+                            </button>
+                            <button
+                              className="field-button ghost min-h-[44px] px-3"
+                              onClick={() => setConfirmAction(null)}
+                              type="button"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            className="field-button danger inline-flex min-h-[44px] items-center gap-1.5 px-4"
+                            disabled={editingLocked}
+                            onClick={() => setConfirmAction("removeRoom")}
+                            type="button"
+                          >
+                            <Trash2 aria-hidden className="h-4 w-4" />
+                            Remove Room
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </section>
 
-                  <section className="rounded-2xl border border-border bg-slate-50 p-4">
-                    <div className="mb-3">
-                      <h3 className="text-lg font-bold">Add Property Task</h3>
-                      <p className="text-sm text-slate-600">
-                        Add tasks that only belong to this property's checklist standard.
-                      </p>
+                  {/* Quick + Add Property Task Bar */}
+                  <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-base font-bold text-slate-900">Add Property Task</h3>
+                        <p className="text-xs text-slate-500">
+                          Add a custom cleaning or inspection check to {selectedRoom.name}.
+                        </p>
+                      </div>
+                      <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1">
+                        {(["CLEANING", "INSPECTION"] as ChecklistType[]).map((type) => {
+                          const active = newTaskForm.checklistType === type;
+                          return (
+                            <button
+                              key={type}
+                              className={`min-h-[38px] rounded-lg px-3 text-xs font-extrabold uppercase tracking-wider transition ${
+                                active
+                                  ? type === "CLEANING"
+                                    ? "bg-brand-600 text-white shadow-xs"
+                                    : "bg-cyan-700 text-white shadow-xs"
+                                  : "text-slate-600 hover:text-slate-900"
+                              }`}
+                              onClick={() =>
+                                setNewTaskForm((current) => ({ ...current, checklistType: type }))
+                              }
+                              type="button"
+                            >
+                              {type === "CLEANING" ? "Cleaning" : "Inspection"}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
 
-                    <form className="grid gap-3 lg:grid-cols-4" onSubmit={handleCreateTask}>
-                      <label className="block text-sm font-medium text-slate-700">
-                        Checklist type
-                        <select
-                          className="input mt-1"
-                          onChange={(event) =>
-                            setNewTaskForm((current) => ({
-                              ...current,
-                              checklistType: event.target.value as ChecklistType,
-                            }))
-                          }
-                          value={newTaskForm.checklistType}
-                        >
-                          <option value="CLEANING">CLEANING</option>
-                          <option value="INSPECTION">INSPECTION</option>
-                        </select>
-                      </label>
-                      <label className="block text-sm font-medium text-slate-700 lg:col-span-2">
+                    <form className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_110px_170px_auto]" onSubmit={handleCreateTask}>
+                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
                         Task description
                         <input
-                          className="input mt-1"
+                          className="input mt-1 font-normal normal-case tracking-normal"
                           onChange={(event) =>
                             setNewTaskForm((current) => ({
                               ...current,
                               description: event.target.value,
                             }))
                           }
+                          placeholder={`Describe ${newTaskForm.checklistType.toLowerCase()} step...`}
                           required
                           value={newTaskForm.description}
                         />
                       </label>
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <label className="block text-sm font-medium text-slate-700">
-                          Sort
-                          <input
-                            className="input mt-1"
-                            onChange={(event) =>
+
+                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                        Sort
+                        <input
+                          className="input mt-1 font-normal normal-case tracking-normal"
+                          onChange={(event) =>
+                            setNewTaskForm((current) => ({
+                              ...current,
+                              sortOrder: event.target.value,
+                            }))
+                          }
+                          type="number"
+                          value={newTaskForm.sortOrder}
+                        />
+                      </label>
+
+                      <div className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                        <span>Min Photos</span>
+                        <div className="mt-1 flex items-center gap-1">
+                          <button
+                            aria-label="Decrease required photos"
+                            className="field-button secondary inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-2"
+                            onClick={() =>
                               setNewTaskForm((current) => ({
                                 ...current,
-                                sortOrder: event.target.value,
+                                requiredPhotoMin: stepPhotoValue(current.requiredPhotoMin, -1),
                               }))
                             }
-                            type="number"
-                            value={newTaskForm.sortOrder}
-                          />
-                        </label>
-                        <label className="block text-sm font-medium text-slate-700">
-                          Photos
+                            type="button"
+                          >
+                            <Minus aria-hidden className="h-4 w-4" />
+                          </button>
                           <input
-                            className="input mt-1"
+                            aria-label="Required photos minimum"
+                            className="input text-center font-bold tabular-nums"
+                            min="0"
                             onChange={(event) =>
                               setNewTaskForm((current) => ({
                                 ...current,
@@ -965,130 +1251,316 @@ export function PropertyChecklistOverridesSection(props: {
                             type="number"
                             value={newTaskForm.requiredPhotoMin}
                           />
-                        </label>
+                          <button
+                            aria-label="Increase required photos"
+                            className="field-button secondary inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-2"
+                            onClick={() =>
+                              setNewTaskForm((current) => ({
+                                ...current,
+                                requiredPhotoMin: stepPhotoValue(current.requiredPhotoMin, 1),
+                              }))
+                            }
+                            type="button"
+                          >
+                            <Plus aria-hidden className="h-4 w-4" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="lg:col-span-4">
+
+                      <div className="flex items-end">
                         <button
-                          className="field-button primary px-4"
+                          className="field-button primary inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 px-4 lg:w-auto"
                           disabled={editingLocked}
                           type="submit"
                         >
-                          {creatingTaskType
-                            ? `Adding ${creatingTaskType} Task...`
-                            : "Add Property Task"}
+                          <Plus aria-hidden className="h-4 w-4" />
+                          {creatingTaskType ? "Adding..." : "Add Task"}
                         </button>
                       </div>
                     </form>
                   </section>
 
-                  <div className="grid gap-4 xl:grid-cols-2">
-                    {(["CLEANING", "INSPECTION"] as ChecklistType[]).map((type) => (
-                      <section
-                        key={type}
-                        className="rounded-2xl border border-border bg-slate-50 p-4"
-                      >
-                        <div className="mb-3">
-                          <h3 className="text-lg font-bold">{type} Tasks</h3>
-                          <p className="text-sm text-slate-600">
-                            These tasks appear only for this property's {type.toLowerCase()}{" "}
-                            checklists in the selected room.
-                          </p>
-                        </div>
+                  {/* Segmented View Bar for Cleaning vs Inspection */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1">
+                      {(
+                        [
+                          {
+                            id: "CLEANING" as TaskListFilter,
+                            label: `Cleaning (${groupedTasks.CLEANING.length})`,
+                          },
+                          {
+                            id: "INSPECTION" as TaskListFilter,
+                            label: `Inspection (${groupedTasks.INSPECTION.length})`,
+                          },
+                          {
+                            id: "ALL" as TaskListFilter,
+                            label: "Both Side-by-Side",
+                          },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          className={`min-h-[40px] rounded-lg px-3 text-xs font-extrabold transition ${
+                            taskFilter === tab.id
+                              ? "bg-white text-slate-900 shadow-xs"
+                              : "text-slate-600 hover:text-slate-900"
+                          }`}
+                          onClick={() => setTaskFilter(tab.id)}
+                          type="button"
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-                        {groupedTasks[type].length === 0 ? (
-                          <p className="text-sm text-slate-500">
-                            No {type.toLowerCase()} tasks yet.
-                          </p>
-                        ) : (
-                          <div className="space-y-3">
-                            {groupedTasks[type].map((task) => {
-                              const draft = taskDrafts[task.key];
-                              return (
-                                <div
-                                  key={task.key}
-                                  className="rounded-2xl border border-border bg-white p-3"
-                                >
-                                  <label className="block text-sm font-medium text-slate-700">
-                                    Description
-                                    <input
-                                      className="input mt-1"
-                                      onChange={(event) =>
-                                        setTaskDrafts((current) => ({
-                                          ...current,
-                                          [task.key]: {
-                                            ...current[task.key],
-                                            description: event.target.value,
-                                          },
-                                        }))
-                                      }
-                                      value={draft?.description ?? ""}
-                                    />
-                                  </label>
-                                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                                    <label className="block text-sm font-medium text-slate-700">
-                                      Sort order
-                                      <input
-                                        className="input mt-1"
-                                        onChange={(event) =>
-                                          setTaskDrafts((current) => ({
-                                            ...current,
-                                            [task.key]: {
-                                              ...current[task.key],
-                                              sortOrder: event.target.value,
-                                            },
-                                          }))
-                                        }
-                                        type="number"
-                                        value={draft?.sortOrder ?? ""}
-                                      />
-                                    </label>
-                                    <label className="block text-sm font-medium text-slate-700">
-                                      Required photos
-                                      <input
-                                        className="input mt-1"
-                                        onChange={(event) =>
-                                          setTaskDrafts((current) => ({
-                                            ...current,
-                                            [task.key]: {
-                                              ...current[task.key],
-                                              requiredPhotoMin: event.target.value,
-                                            },
-                                          }))
-                                        }
-                                        type="number"
-                                        value={draft?.requiredPhotoMin ?? ""}
-                                      />
-                                    </label>
-                                  </div>
-                                  <div className="mt-3 flex flex-wrap gap-2">
-                                    <button
-                                      className="field-button primary px-4"
-                                      disabled={editingLocked}
-                                      onClick={() => void handleSaveTask(task.key)}
-                                      type="button"
-                                    >
-                                      {savingTaskKey === task.key ? "Saving..." : "Save Task"}
-                                    </button>
-                                    <button
-                                      className="field-button secondary px-4"
-                                      disabled={editingLocked}
-                                      onClick={() => void handleRemoveTask(task.key)}
-                                      type="button"
-                                    >
-                                      {savingTaskKey === task.key ? "Removing..." : "Remove Task"}
-                                    </button>
-                                  </div>
-                                </div>
-                              );
-                            })}
+                  {/* Jewel Task Cards Grid */}
+                  <div
+                    className={`grid gap-4 ${
+                      taskFilter === "ALL" ? "xl:grid-cols-2" : "grid-cols-1"
+                    }`}
+                  >
+                    {visibleChecklistTypes.map((type) => {
+                      const isCleaning = type === "CLEANING";
+                      const tasks = groupedTasks[type];
+
+                      return (
+                        <section
+                          key={type}
+                          className={`rounded-2xl border p-4 ${
+                            isCleaning
+                              ? "border-brand-200 bg-brand-50/30"
+                              : "border-cyan-200 bg-cyan-50/30"
+                          }`}
+                        >
+                          <div className="mb-3 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`rounded-full px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wider ${
+                                  isCleaning
+                                    ? "bg-brand-600 text-white"
+                                    : "bg-cyan-700 text-white"
+                                }`}
+                              >
+                                {isCleaning ? "Cleaning" : "Inspection"}
+                              </span>
+                              <h3 className="text-base font-bold text-slate-900">
+                                {isCleaning ? "Cleaning Tasks" : "Inspection Tasks"}
+                              </h3>
+                            </div>
+                            <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-bold text-slate-600 shadow-2xs">
+                              {tasks.length}
+                            </span>
                           </div>
-                        )}
-                      </section>
-                    ))}
+
+                          {tasks.length === 0 ? (
+                            <div className="rounded-2xl border border-dashed border-slate-300 bg-white/80 p-5 text-center">
+                              <ListChecks
+                                aria-hidden
+                                className="mx-auto h-6 w-6 text-slate-400"
+                              />
+                              <p className="mt-2 text-sm font-semibold text-slate-700">
+                                No {type.toLowerCase()} tasks in {selectedRoom.name}.
+                              </p>
+                              <p className="mt-0.5 text-xs text-slate-500">
+                                Use the Add Property Task bar above to create one.
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="space-y-3">
+                              {tasks.map((task) => {
+                                const draft = taskDrafts[task.key];
+                                const photoMinNum = Number(draft?.requiredPhotoMin ?? 0);
+                                const confirmKey = `removeTask:${task.key}`;
+
+                                return (
+                                  <div
+                                    key={task.key}
+                                    className={`rounded-2xl border bg-white p-3.5 shadow-xs transition ${
+                                      isCleaning
+                                        ? "border-brand-100 hover:border-brand-300"
+                                        : "border-cyan-100 hover:border-cyan-300"
+                                    }`}
+                                  >
+                                    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex items-center gap-2">
+                                        <span className="inline-flex h-6 items-center rounded-lg bg-slate-100 px-2 text-xs font-extrabold tabular-nums text-slate-700">
+                                          #{draft?.sortOrder || task.sortOrder}
+                                        </span>
+                                        <span
+                                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                                            isCleaning
+                                              ? "bg-brand-50 text-brand-700"
+                                              : "bg-cyan-50 text-cyan-800"
+                                          }`}
+                                        >
+                                          {isCleaning ? "Cleaning" : "Inspection"}
+                                        </span>
+                                      </div>
+                                      <span
+                                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                          photoMinNum > 0
+                                            ? "bg-amber-50 text-amber-800 border border-amber-200"
+                                            : "bg-slate-100 text-slate-600"
+                                        }`}
+                                      >
+                                        <Camera aria-hidden className="h-3 w-3" />
+                                        {Number.isFinite(photoMinNum) ? photoMinNum : 0} photo
+                                        {photoMinNum === 1 ? "" : "s"} min
+                                      </span>
+                                    </div>
+
+                                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                                      Description
+                                      <input
+                                        className="input mt-1 font-normal normal-case tracking-normal"
+                                        onChange={(event) =>
+                                          setTaskDrafts((current) => ({
+                                            ...current,
+                                            [task.key]: {
+                                              ...current[task.key],
+                                              description: event.target.value,
+                                            },
+                                          }))
+                                        }
+                                        value={draft?.description ?? ""}
+                                      />
+                                    </label>
+
+                                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                                      <label className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                                        Sort order
+                                        <input
+                                          className="input mt-1 font-normal normal-case tracking-normal"
+                                          onChange={(event) =>
+                                            setTaskDrafts((current) => ({
+                                              ...current,
+                                              [task.key]: {
+                                                ...current[task.key],
+                                                sortOrder: event.target.value,
+                                              },
+                                            }))
+                                          }
+                                          type="number"
+                                          value={draft?.sortOrder ?? ""}
+                                        />
+                                      </label>
+                                      <div className="block text-xs font-bold uppercase tracking-wider text-slate-600">
+                                        <span>Required photos</span>
+                                        <div className="mt-1 flex items-center gap-1">
+                                          <button
+                                            aria-label="Decrease required photos"
+                                            className="field-button secondary inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-2"
+                                            onClick={() =>
+                                              setTaskDrafts((current) => ({
+                                                ...current,
+                                                [task.key]: {
+                                                  ...current[task.key],
+                                                  requiredPhotoMin: stepPhotoValue(
+                                                    current[task.key]?.requiredPhotoMin ?? "0",
+                                                    -1
+                                                  ),
+                                                },
+                                              }))
+                                            }
+                                            type="button"
+                                          >
+                                            <Minus aria-hidden className="h-4 w-4" />
+                                          </button>
+                                          <input
+                                            aria-label="Required photos"
+                                            className="input text-center font-bold tabular-nums"
+                                            min="0"
+                                            onChange={(event) =>
+                                              setTaskDrafts((current) => ({
+                                                ...current,
+                                                [task.key]: {
+                                                  ...current[task.key],
+                                                  requiredPhotoMin: event.target.value,
+                                                },
+                                              }))
+                                            }
+                                            type="number"
+                                            value={draft?.requiredPhotoMin ?? ""}
+                                          />
+                                          <button
+                                            aria-label="Increase required photos"
+                                            className="field-button secondary inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-2"
+                                            onClick={() =>
+                                              setTaskDrafts((current) => ({
+                                                ...current,
+                                                [task.key]: {
+                                                  ...current[task.key],
+                                                  requiredPhotoMin: stepPhotoValue(
+                                                    current[task.key]?.requiredPhotoMin ?? "0",
+                                                    1
+                                                  ),
+                                                },
+                                              }))
+                                            }
+                                            type="button"
+                                          >
+                                            <Plus aria-hidden className="h-4 w-4" />
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    <div className="mt-3 flex flex-wrap gap-2">
+                                      <button
+                                        className="field-button primary inline-flex min-h-[44px] items-center gap-1.5 px-4"
+                                        disabled={editingLocked}
+                                        onClick={() => void handleSaveTask(task.key)}
+                                        type="button"
+                                      >
+                                        <Check aria-hidden className="h-4 w-4" />
+                                        {savingTaskKey === task.key ? "Saving..." : "Save Task"}
+                                      </button>
+
+                                      {confirmAction === confirmKey ? (
+                                        <div className="animate-slide-up flex flex-wrap gap-2">
+                                          <button
+                                            className="field-button danger inline-flex min-h-[44px] items-center gap-1.5 px-4"
+                                            disabled={editingLocked}
+                                            onClick={() => void handleRemoveTask(task.key)}
+                                            type="button"
+                                          >
+                                            <Trash2 aria-hidden className="h-4 w-4" />
+                                            Confirm Delete
+                                          </button>
+                                          <button
+                                            className="field-button ghost min-h-[44px] px-3"
+                                            onClick={() => setConfirmAction(null)}
+                                            type="button"
+                                          >
+                                            Cancel
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          className="field-button danger inline-flex min-h-[44px] items-center gap-1.5 px-4"
+                                          disabled={editingLocked}
+                                          onClick={() => setConfirmAction(confirmKey)}
+                                          type="button"
+                                        >
+                                          <Trash2 aria-hidden className="h-4 w-4" />
+                                          Remove Task
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </section>
+                      );
+                    })}
                   </div>
                 </>
               )}
-            </section>
+            </div>
           </div>
         )}
       </section>

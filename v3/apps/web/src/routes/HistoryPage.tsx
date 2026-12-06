@@ -4,9 +4,11 @@ import { useMutation, usePaginatedQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import toast from "react-hot-toast";
-import { AlertTriangle, Clock3, Trash2 } from "lucide-react";
-import { EmptyState } from "@/components/EmptyState";
+import { AlertTriangle, Camera, Search, Trash2 } from "lucide-react";
+import { ButterflyEmptyState } from "@/components/ButterflyEmptyState";
+import { DazzleButterfly } from "@/components/DazzleButterfly";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useEdition } from "@/editions/EditionContext";
 
 type CompletedInspection = {
   _id: string;
@@ -19,6 +21,16 @@ type CompletedInspection = {
   issueCount?: number;
   financialApproved?: boolean;
 };
+
+type HistoryFilter = "ALL" | "TODAY" | "FLAGGED" | "APPROVED" | "NEEDS_APPROVAL";
+
+const FILTER_OPTIONS: ReadonlyArray<{ value: HistoryFilter; label: string; adminOnly: boolean }> = [
+  { value: "ALL", label: "All", adminOnly: false },
+  { value: "TODAY", label: "Today", adminOnly: false },
+  { value: "FLAGGED", label: "Flagged Issues", adminOnly: false },
+  { value: "APPROVED", label: "Approved", adminOnly: true },
+  { value: "NEEDS_APPROVAL", label: "Needs Approval", adminOnly: true },
+];
 
 function isSameLocalDay(timestamp: number, referenceDate: Date) {
   const value = new Date(timestamp);
@@ -55,6 +67,30 @@ function formatCleanerLabel(item: CompletedInspection) {
   return item.assigneeName ? firstName(item.assigneeName) : "Unassigned";
 }
 
+function matchesFilter(item: CompletedInspection, filter: HistoryFilter, referenceDate: Date) {
+  switch (filter) {
+    case "TODAY":
+      return isSameLocalDay(item.completedAt ?? item._creationTime, referenceDate);
+    case "FLAGGED":
+      return (item.issueCount ?? 0) > 0;
+    case "APPROVED":
+      return item.financialApproved === true;
+    case "NEEDS_APPROVAL":
+      return item.financialApproved !== true;
+    default:
+      return true;
+  }
+}
+
+function matchesSearch(item: CompletedInspection, normalizedQuery: string) {
+  if (!normalizedQuery) {
+    return true;
+  }
+
+  const names = [item.propertyName, item.assigneeName ?? "", ...(item.assigneeNames ?? [])];
+  return names.some((name) => name.toLowerCase().includes(normalizedQuery));
+}
+
 function HistorySection({
   heading,
   description,
@@ -62,6 +98,7 @@ function HistorySection({
   referenceDate,
   deletingInspectionId,
   isAdmin,
+  isBento,
   onRequestDelete,
 }: {
   heading: string;
@@ -70,6 +107,7 @@ function HistorySection({
   referenceDate: Date;
   deletingInspectionId: string | null;
   isAdmin: boolean;
+  isBento: boolean;
   onRequestDelete: (item: CompletedInspection) => void;
 }) {
   return (
@@ -84,39 +122,41 @@ function HistorySection({
           No completed checklists in this section yet.
         </div>
       ) : (
-        <div className="space-y-2">
+        <div className={isBento ? "grid gap-3 md:grid-cols-2" : "space-y-3"}>
           {items.map((item) => {
             const completedAt = item.completedAt ?? item._creationTime;
+            const isDeleting = deletingInspectionId === item._id;
 
             return (
-              <div
+              <article
                 key={item._id}
-                className="rounded-2xl border border-border bg-white p-4 transition hover:border-brand-400"
+                className={
+                  isBento
+                    ? "rounded-3xl border border-brand-100 bg-white p-4 shadow-sm ring-1 ring-brand-50 transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md"
+                    : "rounded-2xl border-2 border-border bg-white p-5 shadow-2xs transition hover:border-brand-400"
+                }
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <Link className="group block" to={`/checklists/${item._id}`}>
-                      <p className="flex items-center gap-2 font-semibold group-hover:text-brand-700">
-                        {item.financialApproved ? (
-                          <span
-                            aria-label="Financials approved"
-                            className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-500"
-                            title="Financials approved"
-                          />
-                        ) : null}
-                        <span>{item.propertyName}</span>
-                      </p>
-                    </Link>
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-2 text-[15px] font-bold text-slate-900">
+                      {item.financialApproved ? (
+                        <span
+                          aria-label="Financials approved"
+                          className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500"
+                          title="Financials approved"
+                        />
+                      ) : null}
+                      <span className="truncate">{item.propertyName}</span>
+                    </p>
                     <p className="mt-1 text-sm text-slate-600">
                       {item.type} | Finished {formatCompletionTime(completedAt, referenceDate)}
                     </p>
-                    <p className="mt-1 text-sm text-slate-500">
-                      Cleaner: {formatCleanerLabel(item)}
-                    </p>
+                    <p className="mt-0.5 text-sm text-slate-500">Cleaner: {formatCleanerLabel(item)}</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {(item.issueCount ?? 0) > 0 ? (
-                      <span className="rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700">
+                        <AlertTriangle aria-hidden className="h-3 w-3" />
                         {item.issueCount} issue{item.issueCount === 1 ? "" : "s"}
                       </span>
                     ) : (
@@ -125,19 +165,41 @@ function HistorySection({
                       </span>
                     )}
                     {isAdmin ? (
-                      <button
-                        className="inline-flex min-h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-semibold text-rose-700 transition hover:border-rose-300 hover:bg-rose-100"
-                        disabled={deletingInspectionId === item._id}
-                        onClick={() => onRequestDelete(item)}
-                        type="button"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        {deletingInspectionId === item._id ? "Deleting" : "Delete"}
-                      </button>
+                      item.financialApproved ? (
+                        <span className="rounded-full border border-emerald-200 bg-white px-3 py-1 text-xs font-semibold text-emerald-700">
+                          Approved
+                        </span>
+                      ) : (
+                        <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
+                          Needs approval
+                        </span>
+                      )
                     ) : null}
                   </div>
                 </div>
-              </div>
+
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <Link
+                    aria-label={`Open review and photos for ${item.propertyName}`}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-brand-800 sm:flex-none"
+                    to={`/checklists/${item._id}`}
+                  >
+                    <Camera aria-hidden className="h-4 w-4" />
+                    Open Review & Photos
+                  </Link>
+                  {isAdmin ? (
+                    <button
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 text-sm font-semibold text-rose-700 transition hover:border-rose-300 hover:bg-rose-100 disabled:opacity-60"
+                      disabled={isDeleting}
+                      onClick={() => onRequestDelete(item)}
+                      type="button"
+                    >
+                      <Trash2 aria-hidden className="h-4 w-4" />
+                      {isDeleting ? "Deleting" : "Delete"}
+                    </button>
+                  ) : null}
+                </div>
+              </article>
             );
           })}
         </div>
@@ -148,10 +210,14 @@ function HistorySection({
 
 export function HistoryPage() {
   const { isAdmin } = useCurrentUser();
+  const { edition } = useEdition();
+  const isBento = edition === "edition-2";
   const deleteCompletedFromHistory = useMutation(api.inspections.deleteCompletedFromHistory);
   const [deleteTarget, setDeleteTarget] = useState<CompletedInspection | null>(null);
   const [deleteReason, setDeleteReason] = useState("");
   const [deletingInspectionId, setDeletingInspectionId] = useState<string | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const [activeFilter, setActiveFilter] = useState<HistoryFilter>("ALL");
   const { results: items, status, loadMore } = usePaginatedQuery(
     api.inspections.listCompletedPaginated,
     {},
@@ -168,10 +234,24 @@ export function HistoryPage() {
     day: "numeric",
   });
 
-  const todayItems =
-    items?.filter((item) => isSameLocalDay(item.completedAt ?? item._creationTime, referenceDate)) ?? [];
-  const earlierItems =
-    items?.filter((item) => !isSameLocalDay(item.completedAt ?? item._creationTime, referenceDate)) ?? [];
+  // Admin-only filters fall back to All if the viewer is not an admin.
+  const effectiveFilter: HistoryFilter =
+    !isAdmin && (activeFilter === "APPROVED" || activeFilter === "NEEDS_APPROVAL") ? "ALL" : activeFilter;
+  const normalizedQuery = searchText.trim().toLowerCase();
+  const isFiltered = effectiveFilter !== "ALL" || normalizedQuery.length > 0;
+
+  const todayCount = items.filter((item) =>
+    isSameLocalDay(item.completedAt ?? item._creationTime, referenceDate)
+  ).length;
+  const visibleItems = items.filter(
+    (item) => matchesFilter(item, effectiveFilter, referenceDate) && matchesSearch(item, normalizedQuery)
+  );
+  const todayItems = visibleItems.filter((item) =>
+    isSameLocalDay(item.completedAt ?? item._creationTime, referenceDate)
+  );
+  const earlierItems = visibleItems.filter(
+    (item) => !isSameLocalDay(item.completedAt ?? item._creationTime, referenceDate)
+  );
 
   async function handleDeleteFromHistory() {
     if (!deleteTarget) {
@@ -205,19 +285,27 @@ export function HistoryPage() {
     setDeleteReason("");
   }
 
+  function resetFilters() {
+    setSearchText("");
+    setActiveFilter("ALL");
+  }
+
   return (
     <div className="animate-fade-in space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Completed Checklists</h1>
-          <p className="text-sm text-slate-600">
-            Start with today&apos;s finished jobs so admin can review photos quickly.
-          </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <DazzleButterfly interactive mood="idle" size="sm" />
+          <div>
+            <h1 className="text-2xl font-bold">Completed Checklists</h1>
+            <p className="text-sm text-slate-600">
+              Start with today&apos;s finished jobs so admin can review photos quickly.
+            </p>
+          </div>
         </div>
         {status !== "LoadingFirstPage" ? (
-          <div className="rounded-2xl border border-border bg-white px-4 py-3 text-sm text-slate-600">
+          <div className="rounded-2xl border border-border bg-white px-4 py-3 text-sm text-slate-600 shadow-2xs">
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Today</p>
-            <p className="mt-1 text-2xl font-bold text-slate-900">{todayItems.length}</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{todayCount}</p>
             <p>Finished on {todayLabel}</p>
           </div>
         ) : null}
@@ -225,45 +313,107 @@ export function HistoryPage() {
 
       {status === "LoadingFirstPage" ? (
         <div className="space-y-3">
-          <div className="skeleton h-16 rounded-xl" />
-          <div className="skeleton h-16 rounded-xl" />
-          <div className="skeleton h-16 rounded-xl" />
+          <div className="skeleton h-12 rounded-2xl" />
+          <div className="skeleton h-24 rounded-2xl" />
+          <div className="skeleton h-24 rounded-2xl" />
         </div>
       ) : items.length === 0 ? (
-        <EmptyState
-          icon={<Clock3 className="h-8 w-8" />}
-          heading="No completed checklists yet"
+        <ButterflyEmptyState
           description="Checklists you finish will appear here for review."
+          heading="No completed checklists yet"
         />
       ) : (
         <>
-          <HistorySection
-            heading="Finished Today"
-            description="Open any job here to review notes and save the completed photos."
-            items={todayItems}
-            referenceDate={referenceDate}
-            deletingInspectionId={deletingInspectionId}
-            isAdmin={isAdmin}
-            onRequestDelete={requestDelete}
-          />
-          <HistorySection
-            heading="Earlier Jobs"
-            description="Older completed jobs stay here for follow-up review."
-            items={earlierItems}
-            referenceDate={referenceDate}
-            deletingInspectionId={deletingInspectionId}
-            isAdmin={isAdmin}
-            onRequestDelete={requestDelete}
-          />
+          <div className="space-y-3 rounded-2xl border border-border bg-white p-3 shadow-2xs sm:p-4">
+            <div className="relative">
+              <Search
+                aria-hidden
+                className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-slate-400"
+              />
+              <input
+                aria-label="Search completed checklists"
+                className="input min-h-[48px] pl-11"
+                onChange={(event) => setSearchText(event.target.value)}
+                placeholder="Search by property or cleaner name"
+                type="search"
+                value={searchText}
+              />
+            </div>
+            <div aria-label="Filter completed checklists" className="flex flex-wrap gap-2" role="group">
+              {FILTER_OPTIONS.filter((option) => !option.adminOnly || isAdmin).map((option) => {
+                const selected = effectiveFilter === option.value;
+                return (
+                  <button
+                    aria-pressed={selected}
+                    className={`min-h-[44px] rounded-full border px-4 text-sm font-bold transition ${
+                      selected
+                        ? "border-brand-600 bg-brand-700 text-white shadow-sm"
+                        : "border-slate-200 bg-white text-slate-700 hover:border-brand-300 hover:text-brand-700"
+                    }`}
+                    key={option.value}
+                    onClick={() => setActiveFilter(option.value)}
+                    type="button"
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {visibleItems.length === 0 ? (
+            <ButterflyEmptyState
+              action={
+                <button
+                  className="field-button secondary inline-flex min-h-[44px] items-center px-5"
+                  onClick={resetFilters}
+                  type="button"
+                >
+                  Clear search and filters
+                </button>
+              }
+              description="Try another property, cleaner name or filter to find the job you need."
+              heading="No jobs match this view"
+            />
+          ) : (
+            <>
+              {isFiltered ? (
+                <p className="text-sm font-semibold text-slate-500">
+                  Showing {visibleItems.length} of {items.length} loaded jobs
+                </p>
+              ) : null}
+              <HistorySection
+                description="Open any job here to review notes and save the completed photos."
+                deletingInspectionId={deletingInspectionId}
+                heading="Finished Today"
+                isAdmin={isAdmin}
+                isBento={isBento}
+                items={todayItems}
+                onRequestDelete={requestDelete}
+                referenceDate={referenceDate}
+              />
+              <HistorySection
+                description="Older completed jobs stay here for follow-up review."
+                deletingInspectionId={deletingInspectionId}
+                heading="Earlier Jobs"
+                isAdmin={isAdmin}
+                isBento={isBento}
+                items={earlierItems}
+                onRequestDelete={requestDelete}
+                referenceDate={referenceDate}
+              />
+            </>
+          )}
+
           {status !== "Exhausted" ? (
             <div className="flex justify-center pt-2">
               <button
-                className="field-button secondary px-4"
+                className="field-button secondary min-h-[44px] px-5"
                 disabled={status !== "CanLoadMore"}
                 onClick={() => loadMore(30)}
                 type="button"
               >
-                {status === "LoadingMore" ? "Loading Older Jobs..." : "Load Older Jobs"}
+                {status === "LoadingMore" ? "Loading More..." : "Load More"}
               </button>
             </div>
           ) : null}
@@ -271,14 +421,21 @@ export function HistoryPage() {
       )}
 
       {deleteTarget ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+        <div
+          aria-labelledby="delete-completed-title"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          role="dialog"
+        >
           <div className="w-full max-w-lg rounded-2xl border border-rose-200 bg-white p-5 shadow-2xl">
             <div className="flex items-start gap-3">
               <div className="rounded-full bg-rose-100 p-2 text-rose-700">
-                <AlertTriangle className="h-5 w-5" />
+                <AlertTriangle aria-hidden className="h-5 w-5" />
               </div>
               <div>
-                <h2 className="text-lg font-bold">Delete Completed Job</h2>
+                <h2 className="text-lg font-bold" id="delete-completed-title">
+                  Delete Completed Job
+                </h2>
                 <p className="mt-1 text-sm text-slate-600">
                   This removes the completed checklist, linked job, photos, finance record, and cleaner history entry. An admin audit note will remain.
                 </p>
@@ -304,7 +461,7 @@ export function HistoryPage() {
 
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               <button
-                className="field-button ghost px-4"
+                className="field-button ghost min-h-[44px] px-4"
                 disabled={deletingInspectionId === deleteTarget._id}
                 onClick={() => {
                   setDeleteTarget(null);
@@ -315,7 +472,7 @@ export function HistoryPage() {
                 Keep Job
               </button>
               <button
-                className="field-button danger px-4"
+                className="field-button danger min-h-[44px] px-4"
                 disabled={deletingInspectionId === deleteTarget._id}
                 onClick={() => void handleDeleteFromHistory()}
                 type="button"

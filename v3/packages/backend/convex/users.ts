@@ -5,6 +5,7 @@ import { v } from "convex/values";
 import { createAccount, getAuthUserId } from "@convex-dev/auth/server";
 import { api, internal } from "./_generated/api";
 import { requireAuth, requireAdmin } from "./lib/permissions";
+import { buildResendTestEmail, buildStaffScheduleBriefEmail, getResendConfiguration, sendResendEmail } from "./lib/resendService";
 import { userRoleValidator } from "./lib/validators";
 import {
   buildPasswordSetupRedirectPath,
@@ -24,6 +25,7 @@ const passwordSetupStatusValidator = v.union(
 type AssignmentRole = "CLEANER" | "INSPECTOR";
 type AdminActor = {
   _id: Id<"users">;
+  email: string;
   role: UserRole;
   isActive: boolean;
 };
@@ -306,6 +308,44 @@ export const getByIdInternal = internalQuery({
   args: { userId: v.id("users") },
   handler: async (ctx, args) => {
     return await ctx.db.get(args.userId);
+  },
+});
+
+export const getActiveIntakeAdmin = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const admin = await ctx.db.query("users")
+      .withIndex("by_role", index => index.eq("role", "ADMIN"))
+      .filter(row => row.eq(row.field("isActive"), true))
+      .first();
+    return admin?._id ?? null;
+  },
+});
+
+export const getStaffScheduleBrief = internalQuery({
+  args: { userId: v.id("users"), from: v.number(), to: v.number() },
+  handler: async (ctx, { userId, from, to }) => {
+    const user = await ctx.db.get(userId);
+    if (!user?.isActive || (user.role !== "CLEANER" && user.role !== "INSPECTOR")) return null;
+    const jobs = await ctx.db.query("jobs")
+      .withIndex("by_scheduled_start", index => index.gte("scheduledStart", from).lt("scheduledStart", to))
+      .collect();
+    const assigned = jobs.filter(job =>
+      job.status !== "CANCELLED" && job.status !== "COMPLETED" &&
+      (job.assigneeId === userId || job.additionalAssigneeIds?.includes(userId)),
+    );
+    const properties = new Map(await Promise.all([...new Set(assigned.map(job => job.propertyId))]
+      .map(async propertyId => [propertyId, await ctx.db.get(propertyId)] as const)));
+    return {
+      email: user.email, name: user.name,
+      jobs: assigned.map(job => {
+        const property = properties.get(job.propertyId);
+        return {
+          propertyName: property?.name ?? "Assigned property", timezone: property?.timezone ?? "America/New_York",
+          jobType: job.jobType, scheduledStart: job.scheduledStart, scheduledEnd: job.scheduledEnd,
+        };
+      }),
+    };
   },
 });
 
@@ -798,6 +838,45 @@ export const resendStaffInvite = action({
       inviteSentAt: inviteResult.inviteSentAt,
       inviteError: inviteResult.inviteError,
     };
+  },
+});
+
+export const sendStaffScheduleBrief = action({
+  args: { userId: v.id("users") },
+  handler: async (ctx, { userId }): Promise<{ ok: boolean; emailId: string; recipientEmail: string; jobCount: number; message: string }> => {
+    await requireAdminActorForAction(ctx);
+    const from = Date.now();
+    const brief = await ctx.runQuery(internal.users.getStaffScheduleBrief, { userId, from, to: from + 7 * 24 * 60 * 60 * 1000 });
+    if (!brief) throw new Error("Schedule briefs can only be sent to active cleaners and inspectors.");
+    const email = buildStaffScheduleBriefEmail({ recipientName: brief.name, jobs: brief.jobs });
+    const { emailId } = await sendResendEmail({
+      ...email, to: brief.email, category: "staff_schedule_brief",
+    });
+    return { ok: true, emailId, recipientEmail: brief.email, jobCount: brief.jobs.length, message: "Staff schedule brief sent." };
+  },
+});
+
+export const sendResendTestEmail = action({
+  args: { toEmail: v.optional(v.string()) },
+  handler: async (ctx, { toEmail }) => {
+    const admin = await requireAdminActorForAction(ctx);
+    const recipientEmail = normalizeEmail(toEmail?.trim() || admin.email);
+    const config = getResendConfiguration();
+    if (!config.configured) {
+      return { ...config, ok: false, recipientEmail, emailId: null,
+        message: "Resend is not configured yet. Set RESEND_API_KEY and RESEND_FROM_EMAIL on this deployment." };
+    }
+    if (!/^[^@\s,<>]+@[^@\s,<>]+\.[^@\s,<>]+$/.test(recipientEmail)) {
+      return { ...config, ok: false, recipientEmail, emailId: null, message: "Enter a valid recipient email address." };
+    }
+    try {
+      const { emailId } = await sendResendEmail({ ...buildResendTestEmail(), to: recipientEmail, category: "diagnostic" });
+      return { ...config, ok: true, recipientEmail, emailId, message: "Resend test email sent." };
+    } catch (error) {
+      return { ...config, ok: false, recipientEmail, emailId: null,
+        message: error instanceof Error && /^Resend (?:request failed|did not return)/.test(error.message)
+          ? error.message : "Resend test email failed. Check the deployment settings and try again." };
+    }
   },
 });
 

@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "convex/_generated/dataModel";
 import {
+  DEFAULT_EDITION,
   EDITION_STORAGE_KEY,
+  EDITIONS,
+  getEditionMeta,
+  getRouteModeCopy,
+  nextEdition,
   parseEditionParam,
   readInitialEdition,
 } from "@/editions/EditionContext";
@@ -68,25 +73,37 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("EDITIONS", () => {
+  it("lists exactly the two winning modes with Spatial Bento first and as the default", () => {
+    expect(EDITIONS.map((item) => item.id)).toEqual(["edition-2", "edition-1"]);
+    expect(EDITIONS.map((item) => item.shortLabel)).toEqual(["Spatial Bento", "Focus Deck"]);
+    expect(DEFAULT_EDITION).toBe("edition-2");
+    expect(getEditionMeta("edition-1").shortLabel).toBe("Focus Deck");
+    expect(getEditionMeta("edition-2").shortLabel).toBe("Spatial Bento");
+  });
+});
+
 describe("parseEditionParam", () => {
-  it("parses numeric, full, and alias edition identifiers", () => {
-    expect(parseEditionParam("1")).toBe("edition-1");
-    expect(parseEditionParam("2")).toBe("edition-2");
-    expect(parseEditionParam("3")).toBe("edition-3");
+  it("parses numeric, full, and alias identifiers for both modes", () => {
+    for (const raw of ["2", "edition-2", "bento", "spatial"]) {
+      expect(parseEditionParam(raw)).toBe("edition-2");
+    }
+    for (const raw of ["1", "edition-1", "focus", "deck"]) {
+      expect(parseEditionParam(raw)).toBe("edition-1");
+    }
+  });
 
-    expect(parseEditionParam("edition-1")).toBe("edition-1");
-    expect(parseEditionParam("edition-2")).toBe("edition-2");
-    expect(parseEditionParam("edition-3")).toBe("edition-3");
-
-    expect(parseEditionParam("focus")).toBe("edition-1");
-    expect(parseEditionParam("bento")).toBe("edition-2");
-    expect(parseEditionParam("story")).toBe("edition-3");
+  it("maps the retired Butterfly Story edition to Spatial Bento", () => {
+    expect(parseEditionParam("3")).toBe("edition-2");
+    expect(parseEditionParam("edition-3")).toBe("edition-2");
+    expect(parseEditionParam("story")).toBe("edition-2");
   });
 
   it("normalizes surrounding whitespace and letter casing", () => {
     expect(parseEditionParam("  FOCUS ")).toBe("edition-1");
     expect(parseEditionParam("Edition-2")).toBe("edition-2");
-    expect(parseEditionParam("  StOrY\n")).toBe("edition-3");
+    expect(parseEditionParam(" DeCk\t")).toBe("edition-1");
+    expect(parseEditionParam("  StOrY\n")).toBe("edition-2");
   });
 
   it("returns null for invalid, empty, null, or undefined values", () => {
@@ -101,9 +118,53 @@ describe("parseEditionParam", () => {
   });
 });
 
+describe("nextEdition", () => {
+  it("toggles cleanly between Spatial Bento and Focus Deck", () => {
+    expect(nextEdition("edition-2")).toBe("edition-1");
+    expect(nextEdition("edition-1")).toBe("edition-2");
+    expect(nextEdition(nextEdition("edition-2"))).toBe("edition-2");
+  });
+});
+
 describe("readInitialEdition", () => {
-  it("gives URL ?edition=2 precedence over localStorage and persists the URL choice", () => {
-    const { store, localStorage } = stubBrowserWindow("?edition=2", {
+  it("gives URL ?edition=1 precedence over localStorage and persists the URL choice", () => {
+    const { store, localStorage } = stubBrowserWindow("?edition=1", {
+      [EDITION_STORAGE_KEY]: "edition-2",
+    });
+
+    expect(readInitialEdition()).toBe("edition-1");
+    expect(localStorage.setItem).toHaveBeenCalledWith(EDITION_STORAGE_KEY, "edition-1");
+    expect(store.get(EDITION_STORAGE_KEY)).toBe("edition-1");
+  });
+
+  it("supports mode aliases in URL params", () => {
+    const { store } = stubBrowserWindow("?edition=spatial", {
+      [EDITION_STORAGE_KEY]: "edition-1",
+    });
+
+    expect(readInitialEdition()).toBe("edition-2");
+    expect(store.get(EDITION_STORAGE_KEY)).toBe("edition-2");
+  });
+
+  it("maps a legacy ?edition=3 bookmark to Spatial Bento", () => {
+    const { store } = stubBrowserWindow("?edition=3", {
+      [EDITION_STORAGE_KEY]: "edition-1",
+    });
+
+    expect(readInitialEdition()).toBe("edition-2");
+    expect(store.get(EDITION_STORAGE_KEY)).toBe("edition-2");
+  });
+
+  it("falls back to localStorage when the URL param is absent or invalid", () => {
+    stubBrowserWindow("", { [EDITION_STORAGE_KEY]: "edition-1" });
+    expect(readInitialEdition()).toBe("edition-1");
+
+    stubBrowserWindow("?edition=unknown", { [EDITION_STORAGE_KEY]: "focus" });
+    expect(readInitialEdition()).toBe("edition-1");
+  });
+
+  it("rewrites a legacy stored edition-3 preference to edition-2", () => {
+    const { store, localStorage } = stubBrowserWindow("", {
       [EDITION_STORAGE_KEY]: "edition-3",
     });
 
@@ -112,33 +173,22 @@ describe("readInitialEdition", () => {
     expect(store.get(EDITION_STORAGE_KEY)).toBe("edition-2");
   });
 
-  it("supports edition aliases in URL params", () => {
-    const { store } = stubBrowserWindow("?edition=story", {
-      [EDITION_STORAGE_KEY]: "edition-1",
-    });
-
-    expect(readInitialEdition()).toBe("edition-3");
-    expect(store.get(EDITION_STORAGE_KEY)).toBe("edition-3");
+  it("does not rewrite storage when the stored value is already canonical", () => {
+    const { localStorage } = stubBrowserWindow("", { [EDITION_STORAGE_KEY]: "edition-1" });
+    expect(readInitialEdition()).toBe("edition-1");
+    expect(localStorage.setItem).not.toHaveBeenCalled();
   });
 
-  it("falls back to localStorage when URL param is absent or invalid", () => {
-    stubBrowserWindow("", { [EDITION_STORAGE_KEY]: "edition-3" });
-    expect(readInitialEdition()).toBe("edition-3");
+  it("defaults to edition-2 when neither URL nor localStorage has a valid edition", () => {
+    stubBrowserWindow("");
+    expect(readInitialEdition()).toBe("edition-2");
 
-    stubBrowserWindow("?edition=unknown", { [EDITION_STORAGE_KEY]: "bento" });
+    stubBrowserWindow("?edition=99", { [EDITION_STORAGE_KEY]: "not-an-edition" });
     expect(readInitialEdition()).toBe("edition-2");
   });
 
-  it("falls back to edition-1 when neither URL nor localStorage has a valid edition", () => {
-    stubBrowserWindow("");
-    expect(readInitialEdition()).toBe("edition-1");
-
-    stubBrowserWindow("?edition=99", { [EDITION_STORAGE_KEY]: "not-an-edition" });
-    expect(readInitialEdition()).toBe("edition-1");
-  });
-
-  it("returns edition-1 safely when window is unavailable or localStorage throws", () => {
-    expect(readInitialEdition()).toBe("edition-1");
+  it("returns edition-2 safely when window is unavailable or localStorage throws", () => {
+    expect(readInitialEdition()).toBe("edition-2");
 
     vi.stubGlobal("window", {
       location: { search: "" },
@@ -151,7 +201,41 @@ describe("readInitialEdition", () => {
         },
       },
     });
-    expect(readInitialEdition()).toBe("edition-1");
+    expect(readInitialEdition()).toBe("edition-2");
+  });
+});
+
+describe("getRouteModeCopy", () => {
+  it("names the two modes for dispatch, finance, and checklist screens", () => {
+    expect(getRouteModeCopy("/schedule").modes["edition-2"].name).toBe("Dispatch Cockpit");
+    expect(getRouteModeCopy("/schedule/").modes["edition-1"].name).toBe("Guided List");
+    expect(getRouteModeCopy("/finance").modes["edition-2"].name).toBe("Executive Bento");
+    expect(getRouteModeCopy("/finance").modes["edition-1"].name).toBe("Guided Ledger");
+    expect(getRouteModeCopy("/checklists/abc123").modes["edition-2"].name).toBe("House Map");
+    expect(getRouteModeCopy("/checklists/abc123").modes["edition-1"].name).toBe("One-Thumb Deck");
+  });
+
+  it("distinguishes the checklist list from a single checklist", () => {
+    expect(getRouteModeCopy("/checklists/active").area).toBe("Checklists");
+    expect(getRouteModeCopy("/checklists/xyz").area).toBe("Checklist");
+  });
+
+  it("matches admin sub-routes before the generic admin copy", () => {
+    expect(getRouteModeCopy("/admin/inbox").area).toBe("Work Orders");
+    expect(getRouteModeCopy("/admin/properties").area).toBe("Properties");
+    expect(getRouteModeCopy("/admin").area).toBe("Admin");
+  });
+
+  it("uses role-specific copy on the Today dashboard", () => {
+    expect(getRouteModeCopy("/", true).modes["edition-2"].name).toBe("Live Ops Cockpit");
+    expect(getRouteModeCopy("/", false).modes["edition-2"].name).toBe("Jewel Runway");
+  });
+
+  it("falls back to generic mode names on unknown routes", () => {
+    const copy = getRouteModeCopy("/history");
+    expect(copy.area).toBe("Workspace");
+    expect(copy.modes["edition-2"].name).toBe("Spatial Bento");
+    expect(copy.modes["edition-1"].name).toBe("Focus Deck");
   });
 });
 

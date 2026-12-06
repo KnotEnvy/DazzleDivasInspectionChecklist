@@ -474,8 +474,8 @@ function ActiveResumeStrip({ ctrl }: { ctrl: WorkerController }) {
         <h3 className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-cyan-700">
           Pick up where you left off
         </h3>
-        <Link className="text-xs font-bold text-brand-700 hover:underline" to="/checklists/active">
-          All active →
+        <Link className="inline-flex items-center gap-1 text-xs font-bold text-brand-700 hover:underline" to="/checklists/active">
+          All active <ArrowRight className="h-3.5 w-3.5" aria-hidden />
         </Link>
       </div>
       <div className="scrollbar-none -mx-1 flex snap-x gap-2 overflow-x-auto px-1 pb-1">

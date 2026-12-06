@@ -541,7 +541,7 @@ function RoomFocusCard({ controller, room, locked }: { controller: Controller; r
   let ctaLabel: string;
   if (completing) ctaLabel = "Saving room…";
   else if (controller.canCompleteSelectedRoom)
-    ctaLabel = isLastPending ? `Complete ${room.roomName} & Finish →` : `Complete ${room.roomName} & Next Room →`;
+    ctaLabel = isLastPending ? `Complete ${room.roomName} & Finish` : `Complete ${room.roomName} & Next Room`;
   else if (controller.roomFailuresCount > 0) ctaLabel = "Retry unsaved photos first";
   else if (controller.savingSelectedRoomPhotoCount > 0) ctaLabel = "Saving photos…";
   else {
@@ -654,6 +654,7 @@ function RoomFocusCard({ controller, room, locked }: { controller: Controller; r
         >
           {completing ? <LoaderCircle aria-hidden className="h-5 w-5 motion-safe:animate-spin" /> : null}
           {ctaLabel}
+          {!completing && controller.canCompleteSelectedRoom ? <ArrowRight aria-hidden className="h-5 w-5" /> : null}
         </button>
       )}
     </article>

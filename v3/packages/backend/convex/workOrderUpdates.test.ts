@@ -16,13 +16,16 @@
  * - All data is synthetic (`*.invalid` / `*.test` emails, fixture deliveries from
  *   `@dazzle/shared` workOrderIntake). No secrets, network, or deploy.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { syncPrivateEmail } from './privateEmailSync';
 import {
   approve,
   buildPropertyLocalWindow,
   gmailStatus,
+  mailboxesStatus,
   list,
   recordRequest,
+  recordRequestInternal,
   seedLocalExample,
   syncGmail,
 } from './workOrderUpdates';
@@ -481,6 +484,155 @@ describe('workOrderUpdates native handlers (synthetic, in-memory ctx)', () => {
     });
     await expect(call(approve, adminId, { updateId: cancelId })).resolves.toBe('approved');
     expect(await db.get(schedId)).toMatchObject({ state: 'stale' });
+  });
+
+  it.each(['private-email', 'namecheap-mail'])('schedules direct %s work for Victoria without persisting the raw message', async (mailboxId) => {
+    const propertyId = await db.insert('properties', { name: 'Oceanview House', isActive: true, timezone: 'America/New_York' });
+    const args = { actorId: adminId, mailboxId, deliveryId: '<direct-sched@synthetic.invalid>',
+      senderEmail: 'dispatch@breezeway.io',
+      message: 'Can you schedule a clean at Oceanview House on 2026-12-14?\nGuest: Synthetic Guest\nDoor code: PRIVATE-4821' };
+    const result = await call<{ id: string; imported: boolean }>(recordRequestInternal, null, args);
+    expect(result.imported).toBe(true);
+    const update = await db.get(result.id);
+    expect(update).toMatchObject({ action: 'schedule', provider: 'direct', state: 'pending', propertyId,
+      summary: 'Scheduled Business Private Email clean for Oceanview House on 2026-12-14.' });
+    expect(await db.get(String(update?.jobId))).toMatchObject({ propertyId, assigneeId: victoriaId, intakeSource: 'EMAIL',
+      clientLabel: 'Direct Business', providerWorkOrder: { provider: 'direct', clientId: 'dazzle-direct' } });
+    expect(db.dump()).not.toMatch(/PRIVATE-4821|Synthetic Guest/);
+    await expect(call(recordRequestInternal, null, args)).resolves.toEqual({ id: result.id, imported: false });
+  });
+
+  it.each([
+    '"Breezeway, Dispatch" <Notice@Breezeway.IO>',
+    'notices@automation.trackhs.com',
+    'dispatch@billing.example.test',
+    'ADMIN@SYNTHETIC.INVALID',
+    'one@outside.example.test',
+    'orders@alerts.partner.example.test',
+    'orders@vendor.example.test',
+  ])('automates Private Email intake for trusted sender %s', async (senderEmail) => {
+    vi.stubEnv('PRIVATE_EMAIL_ALLOWED_SENDERS', ' One@Outside.Example.Test, @Partner.Example.Test, vendor.example.test ');
+    await db.insert('invoiceClients', { isActive: true, billingEmail: ' Dispatch@Billing.Example.Test ' });
+    try {
+      const { id } = await call<{ id: string }>(recordRequestInternal, null, {
+        actorId: adminId, mailboxId: 'private-email', senderEmail, deliveryId: 'trusted-schedule',
+        message: 'Please schedule a clean at Atlantic Villa 101 on 2026-12-14.',
+      });
+      const update = await db.get(id);
+      expect(update).toMatchObject({ state: 'pending', action: 'schedule' });
+      expect(await db.get(String(update?.jobId))).toMatchObject({ status: 'SCHEDULED', assigneeId: victoriaId });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    [undefined, 'Please schedule a clean at Atlantic Villa 101 on 2026-12-14.'],
+    ['notice@breezeway.io.attacker.test', 'Please schedule a clean at Atlantic Villa 101 on 2026-12-14.'],
+    ['notice@fakebreezeway.io', 'Please schedule a clean at Atlantic Villa 101 on 2026-12-14.'],
+    ['Notice <notice@breezeway.io>, other@outside.test', 'Please schedule a clean at Atlantic Villa 101 on 2026-12-14.'],
+    ['"notice@breezeway.io" <other@outside.test>', 'Please schedule a clean at Atlantic Villa 101 on 2026-12-14.'],
+    ['other@outside.example.test', 'Please schedule a clean at Atlantic Villa 101 on 2026-12-14.'],
+    ['other@fakepartner.example.test', 'Please schedule a clean at Atlantic Villa 101 on 2026-12-14.'],
+    ['cleaner@synthetic.invalid', 'Reschedule the clean at Unit 507 from 2026-12-06 to 2026-12-07.'],
+    ['inactive-admin@synthetic.invalid', 'Cancel the clean at Unit 507 on 2026-12-06.'],
+    ['inactive-client@synthetic.invalid', 'Cancel the clean at Unit 507 on 2026-12-06.'],
+  ])('holds automated Private Email from %s in review without job changes or actionable proposals', async (senderEmail, text) => {
+    vi.stubEnv('PRIVATE_EMAIL_ALLOWED_SENDERS', 'one@outside.example.test, @partner.example.test');
+    await db.insert('users', { isActive: false, role: 'ADMIN', email: 'inactive-admin@synthetic.invalid' });
+    await db.insert('invoiceClients', { isActive: false, billingEmail: 'inactive-client@synthetic.invalid' });
+    const jobsBefore = db.rows('jobs');
+    const args = { actorId: adminId, mailboxId: 'private-email', senderEmail, deliveryId: 'unverified-delivery',
+      message: `${text}\nDoor code: PRIVATE-4821` };
+    try {
+      const result = await call<{ id: string; imported: boolean }>(recordRequestInternal, null, args);
+      expect(result.imported).toBe(true);
+      await expect(call(recordRequestInternal, null, { ...args, senderEmail: 'dispatch@breezeway.io' }))
+        .resolves.toEqual({ id: result.id, imported: false });
+      expect(db.rows('workOrderUpdates')).toEqual([{
+        _id: result.id, _creationTime: expect.any(Number), mailboxId: 'private-email', deliveryId: 'unverified-delivery',
+        state: 'review', summary: 'Business Private Email work-order notice (unverified sender — review required).',
+      }]);
+      expect(db.rows('jobs')).toEqual(jobsBefore);
+      expect(db.rows('jobEvents')).toEqual([]);
+      expect(db.dump()).not.toContain('PRIVATE-4821');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('proposes a Private Email reschedule and cancellation for a non-Great Ocean property', async () => {
+    const propertyId = await db.insert('properties', { name: 'Harbor Cottage', clientLabel: 'Harbor Homes', isActive: true });
+    const send = (deliveryId: string, message: string) => call<string>(recordRequest, adminId, { mailboxId: 'private-email', deliveryId, message });
+    const scheduleId = await send('harbor-schedule', 'Breezeway departure clean scheduled for Harbor Cottage on 2026-12-10. Task #BW-102.');
+    const jobId = String((await db.get(scheduleId))?.jobId);
+    expect(await db.get(jobId)).toMatchObject({ propertyId, clientLabel: 'Harbor Homes', providerWorkOrder: { clientId: 'dazzle-direct' } });
+    const rescheduleId = await send('harbor-move', 'Breezeway work order for Harbor Cottage rescheduled from 2026-12-10 to 2026-12-12. Task #BW-102.');
+    expect(await db.get(rescheduleId)).toMatchObject({ action: 'reschedule', state: 'pending', jobId, previousWorkDate: '2026-12-10', workDate: '2026-12-12' });
+    await expect(call(approve, adminId, { updateId: rescheduleId })).resolves.toBe('approved');
+    const cancelId = await send('harbor-cancel', 'Cancel the clean at Harbor Cottage on 2026-12-12.');
+    expect(await db.get(cancelId)).toMatchObject({ action: 'cancel', provider: 'direct', state: 'pending', jobId,
+      summary: 'Matched Business Private Email cancellation for Harbor Cottage on 2026-12-12.' });
+    await expect(call(approve, adminId, { updateId: cancelId })).resolves.toBe('approved');
+    expect(await db.get(jobId)).toMatchObject({ status: 'CANCELLED' });
+  });
+
+  it('accepts Track work on Private Email and retains the property’s Great Ocean client', async () => {
+    const updateId = await call<string>(recordRequest, adminId, { mailboxId: 'private-email', deliveryId: 'private-track',
+      message: 'Track new work order scheduled for Atlantic Villa 101 on 2026-12-15. Work order GO-WO-550.' });
+    const update = await db.get(updateId);
+    expect(update).toMatchObject({ action: 'schedule', provider: 'track', propertyId: atlanticPropId });
+    expect(await db.get(String(update?.jobId))).toMatchObject({ clientLabel: 'Great Ocean', providerWorkOrder: { clientId: 'great-ocean' } });
+  });
+
+  it('does not auto-schedule a negated business cleaning request', async () => {
+    const before = db.rows('jobs');
+    const updateId = await call<string>(recordRequest, adminId, { mailboxId: 'private-email', deliveryId: 'negated-schedule',
+      message: 'Do not schedule a clean at Atlantic Villa 101 on 2026-12-16.' });
+    expect(await db.get(updateId)).toMatchObject({ state: 'review' });
+    expect(db.rows('jobs')).toEqual(before);
+  });
+
+  it('returns the unconfigured Private Email status without opening a mailbox and still requires Admin', async () => {
+    vi.stubEnv('PRIVATE_EMAIL_USER', undefined);
+    vi.stubEnv('PRIVATE_EMAIL_PASSWORD', undefined);
+    vi.stubEnv('PRIVATE_EMAIL_IMAP_HOST', undefined);
+    vi.stubEnv('PRIVATE_EMAIL_IMAP_PORT', undefined);
+    try {
+      await expect(call(syncPrivateEmail, adminId, {})).resolves.toMatchObject({
+        ok: false, configured: false, imported: 0, scanned: 0, host: 'mail.privateemail.com', port: 993,
+        message: expect.stringContaining('credentials (PRIVATE_EMAIL_USER, PRIVATE_EMAIL_PASSWORD) are not set'),
+      });
+      await expect(call(syncPrivateEmail, workerId, {})).rejects.toThrow('Admin access required');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('reports both mailboxes, Resend readiness, and only a masked Private Email account hint', async () => {
+    vi.stubEnv('GMAIL_CLIENT_ID', undefined);
+    vi.stubEnv('PRIVATE_EMAIL_USER', ' jayne@dazzledivas.test ');
+    vi.stubEnv('PRIVATE_EMAIL_PASSWORD', 'synthetic-test-password');
+    vi.stubEnv('PRIVATE_EMAIL_IMAP_HOST', undefined);
+    vi.stubEnv('PRIVATE_EMAIL_IMAP_PORT', undefined);
+    vi.stubEnv('PRIVATE_EMAIL_SMTP_HOST', undefined);
+    vi.stubEnv('PRIVATE_EMAIL_SMTP_PORT', undefined);
+    vi.stubEnv('RESEND_API_KEY', 'synthetic-test-key');
+    vi.stubEnv('RESEND_FROM_EMAIL', 'Dazzle Divas <mailer@dazzledivas.test>');
+    vi.stubEnv('RESEND_REPLY_TO_EMAIL', 'dispatch@dazzledivas.test');
+    vi.stubEnv('RESEND_WEBHOOK_SECRET', undefined);
+    try {
+      await expect(call(mailboxesStatus, adminId, {})).resolves.toEqual({
+        defaultAssigneeName: 'Victoria Morales',
+        gmail: { configured: false, mailboxId: 'great-ocean-gmail', label: 'Great Ocean Gmail', detail: 'OAuth 2.0 · Breezeway & Track' },
+        privateEmail: { configured: true, mailboxId: 'private-email', label: 'Business Private Email', imapHost: 'mail.privateemail.com',
+          imapPort: 993, encryption: 'SSL', smtpHost: 'mail.privateemail.com', smtpPort: 465, accountHint: 'j***@dazzledivas.test' },
+        resend: { configured: true, fromEmail: 'Dazzle Divas <mailer@dazzledivas.test>', replyToEmail: 'dispatch@dazzledivas.test', webhookConfigured: false },
+      });
+      await expect(call(mailboxesStatus, workerId, {})).rejects.toThrow('Admin access required');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('reports gmailStatus and returns a clean unconfigured response from syncGmail without throwing', async () => {

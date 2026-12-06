@@ -317,8 +317,8 @@ function DispatchDeck({ ctrl, now }: { ctrl: AdminController; now: number }) {
             {ctrl.pulseFilter === "HOLDER" ? `${ctrl.holderFirst}'s holding queue · 7 days` : ctrl.selectedDayLabel}
           </h2>
         </div>
-        <Link className="text-sm font-bold text-brand-700 hover:underline" to={`/schedule?on=${ctrl.selectedDayIso}`}>
-          Full board →
+        <Link className="inline-flex items-center gap-1 text-sm font-bold text-brand-700 hover:underline" to={`/schedule?on=${ctrl.selectedDayIso}`}>
+          Full board <ArrowRight className="h-3.5 w-3.5" aria-hidden />
         </Link>
       </div>
 
@@ -435,8 +435,8 @@ function CrewLoad({ ctrl }: { ctrl: AdminController }) {
         <h2 className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-slate-500" id="e1-crew-title">
           Crew load · {ctrl.selectedDayLabel}
         </h2>
-        <Link className="text-xs font-bold text-brand-700 hover:underline" to="/admin">
-          Manage team →
+        <Link className="inline-flex items-center gap-1 text-xs font-bold text-brand-700 hover:underline" to="/admin">
+          Manage team <ArrowRight className="h-3.5 w-3.5" aria-hidden />
         </Link>
       </div>
       {ctrl.allStaff === undefined ? (
@@ -802,8 +802,8 @@ export function Edition1AdminTodayView({
                   Work order decisions
                 </h2>
               </div>
-              <Link className="text-sm font-bold text-brand-700 hover:underline" to="/admin/inbox">
-                Inbox →
+              <Link className="inline-flex items-center gap-1 text-sm font-bold text-brand-700 hover:underline" to="/admin/inbox">
+                Inbox <ArrowRight className="h-3.5 w-3.5" aria-hidden />
               </Link>
             </div>
             <WorkOrderDesk view="today" />

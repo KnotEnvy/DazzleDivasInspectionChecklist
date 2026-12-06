@@ -6,17 +6,25 @@ import type { Id } from "convex/_generated/dataModel";
 import toast from "react-hot-toast";
 import {
   ArrowLeft,
+  CalendarDays,
   CheckCircle2,
+  ClipboardCheck,
   FileDown,
+  History,
+  Info,
   Link2,
+  Lock,
   Plus,
   ReceiptText,
   Save,
+  Sparkles,
   Trash2,
   Undo2,
   XCircle,
 } from "lucide-react";
+import { DazzleButterfly } from "@/components/DazzleButterfly";
 import { InvoiceDocument, type InvoiceDocumentData } from "@/components/InvoiceDocument";
+import { useEdition } from "@/editions/EditionContext";
 
 type EditableLine = {
   key: string;
@@ -159,12 +167,29 @@ function formatCurrency(value: number) {
   }).format(value);
 }
 
+function statusPillTone(status: InvoiceDetail["displayStatus"]) {
+  if (status === "PAID") return "border-emerald-200 bg-emerald-50 text-emerald-700";
+  if (status === "OVERDUE") return "border-rose-200 bg-rose-50 text-rose-700";
+  if (status === "OPEN") return "border-sky-200 bg-sky-50 text-sky-700";
+  if (status === "VOID") return "border-slate-300 bg-slate-100 text-slate-600";
+  return "border-amber-200 bg-amber-50 text-amber-800";
+}
+
+function statusPillLabel(status: InvoiceDetail["displayStatus"]) {
+  if (status === "OPEN") return "OPEN · Issued, Awaiting Payment";
+  return status;
+}
+
 export function InvoiceEditorPage() {
+  const { edition } = useEdition();
+  const isSpatialBento = edition === "edition-2";
+
   const { invoiceId: invoiceIdParam } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const invoiceId = invoiceIdParam as Id<"invoices"> | undefined;
   const requestedJobId = searchParams.get("jobId");
+
   const invoice = useQuery(
     api.invoices.getInvoice,
     invoiceId ? { invoiceId } : "skip"
@@ -175,6 +200,7 @@ export function InvoiceEditorPage() {
     api.invoices.getJobInvoiceStarter,
     requestedJobId ? { jobId: requestedJobId as Id<"jobs"> } : "skip"
   ) as JobInvoiceStarter | null | undefined;
+
   const createInvoice = useMutation(api.invoices.createInvoice);
   const updateInvoice = useMutation(api.invoices.updateInvoice);
   const issueInvoice = useMutation(api.invoices.issueInvoice);
@@ -195,7 +221,6 @@ export function InvoiceEditorPage() {
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [termsUrl, setTermsUrl] = useState("");
   const [lines, setLines] = useState<EditableLine[]>([makeLine()]);
-  const [selectedJobId, setSelectedJobId] = useState("");
   const [saving, setSaving] = useState(false);
   const [acting, setActing] = useState(false);
   const [paidDate, setPaidDate] = useState(today);
@@ -204,9 +229,12 @@ export function InvoiceEditorPage() {
   const [paymentReference, setPaymentReference] = useState("");
   const [correctionReason, setCorrectionReason] = useState("");
   const [voidReason, setVoidReason] = useState("");
+  const [celebrateTick, setCelebrateTick] = useState(0);
+
   const initializedInvoiceRef = useRef<string | null>(null);
   const defaultsSeededRef = useRef(false);
   const requestedJobSeededRef = useRef(false);
+
   const eligibleJobsQuery = useQuery(
     api.invoices.listEligibleJobs,
     clientId
@@ -322,16 +350,15 @@ export function InvoiceEditorPage() {
       amount: Math.round(quantity * rate * 100) / 100,
     };
   });
-  const subtotal = Math.round(
-    calculatedLines.reduce((sum, line) => sum + line.amount, 0) * 100
-  ) / 100;
+  const subtotal =
+    Math.round(calculatedLines.reduce((sum, line) => sum + line.amount, 0) * 100) / 100;
   const taxAmount = Math.round(subtotal * ((Number(taxRatePercent) || 0) / 100) * 100) / 100;
   const total = Math.round((subtotal + taxAmount) * 100) / 100;
   const locked = invoice?.status === "PAID" || invoice?.status === "VOID";
 
   const previewInvoice: InvoiceDocumentData = {
     invoiceNumber: invoiceNumber || "AUTO",
-    clientName: selectedClient?.name ?? "Select an invoice client",
+    clientName: selectedClient?.name ?? "Select a billing client",
     billingContactName: selectedClient?.billingContactName,
     billingEmail: selectedClient?.billingEmail,
     billingAddress: selectedClient?.billingAddress ?? "Billing address",
@@ -379,9 +406,7 @@ export function InvoiceEditorPage() {
     });
   }
 
-  function attachSelectedJob() {
-    const job = eligibleJobs.find((candidate) => candidate.jobId === selectedJobId);
-    if (!job) return;
+  function importJob(job: EligibleJob) {
     setLines((current) => [
       ...current.filter((line) => line.description.trim() || line.jobId),
       makeLine({
@@ -392,7 +417,26 @@ export function InvoiceEditorPage() {
         rate: String(job.revenueAmount),
       }),
     ]);
-    setSelectedJobId("");
+    toast.success(`Imported ${job.propertyName}`);
+  }
+
+  function importAllEligibleJobs() {
+    if (eligibleJobs.length === 0) return;
+    setLines((current) => [
+      ...current.filter((line) => line.description.trim() || line.jobId),
+      ...eligibleJobs.map((job) =>
+        makeLine({
+          jobId: job.jobId,
+          description: job.description,
+          serviceDate: toDateInput(job.serviceDate),
+          quantity: "1",
+          rate: String(job.revenueAmount),
+        })
+      ),
+    ]);
+    toast.success(
+      `Imported ${eligibleJobs.length} completed job${eligibleJobs.length === 1 ? "" : "s"}`
+    );
   }
 
   function updateLine(key: string, patch: Partial<EditableLine>) {
@@ -409,7 +453,7 @@ export function InvoiceEditorPage() {
   }
 
   function buildPayload() {
-    if (!clientId) throw new Error("Select an invoice client");
+    if (!clientId) throw new Error("Select a billing client");
     if (!issueDate || !dueDate) throw new Error("Invoice and due dates are required");
     const normalizedLines = calculatedLines.map((line) => {
       if (!line.description.trim()) throw new Error("Every line item needs a description");
@@ -465,11 +509,18 @@ export function InvoiceEditorPage() {
     }
   }
 
-  async function runAction(action: () => Promise<unknown>, successMessage: string) {
+  async function runAction(
+    action: () => Promise<unknown>,
+    successMessage: string,
+    shouldCelebrate = false
+  ) {
     setActing(true);
     try {
       await action();
       toast.success(successMessage);
+      if (shouldCelebrate) {
+        setCelebrateTick((count) => count + 1);
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Invoice action failed");
     } finally {
@@ -480,373 +531,164 @@ export function InvoiceEditorPage() {
   if (invoiceId && invoice === undefined) {
     return (
       <div className="space-y-4">
-        <div className="skeleton h-8 w-56 rounded" />
-        <div className="skeleton h-80 rounded-2xl" />
+        <div className="skeleton h-12 w-64 rounded-2xl" />
+        <div className="skeleton h-80 rounded-3xl" />
       </div>
     );
   }
 
   if (invoiceId && invoice === null) {
-    return <p className="text-slate-600">Invoice not found.</p>;
+    return (
+      <div className="rounded-3xl border border-border bg-white p-6 text-center">
+        <p className="font-bold text-slate-800">Invoice not found.</p>
+        <Link className="field-button secondary mt-4 inline-flex items-center px-4" to="/invoices">
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          Back to Invoices
+        </Link>
+      </div>
+    );
   }
 
-  return (
-    <div className="animate-fade-in space-y-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <Link className="text-sm font-semibold text-brand-700 hover:underline" to="/invoices">
-            <ArrowLeft className="mr-1 inline-block h-4 w-4" />
-            Back to Invoices
-          </Link>
-          <h1 className="mt-1 text-2xl font-bold">
-            {invoiceId ? `Invoice #${invoice?.invoiceNumber}` : "New Invoice"}
-          </h1>
-          <p className="text-sm text-slate-600">
-            Attach one or more approved jobs, or enter every line manually.
-          </p>
+  const currentDisplayStatus = invoice?.displayStatus ?? "DRAFT";
+  const linkedJobCount = lines.filter((line) => Boolean(line.jobId)).length;
+
+  // Live Summary Ledger + Lifecycle Dock (reused in Spatial Bento sticky right rail & Focus Deck stacked section)
+  const summaryAndLifecyclePanel = (
+    <div className="space-y-4">
+      {/* Live Ledger Summary Card */}
+      <section className="rounded-3xl border border-brand-200/80 bg-white p-4 shadow-2xs sm:p-5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-brand-700">
+              Live Ledger
+            </p>
+            <h2 className="mt-0.5 font-display text-lg font-extrabold text-slate-900">
+              Invoice Summary
+            </h2>
+          </div>
+          <span
+            className={`rounded-full border px-2.5 py-1 text-[11px] font-bold ${statusPillTone(
+              currentDisplayStatus
+            )}`}
+          >
+            {statusPillLabel(currentDisplayStatus)}
+          </span>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {invoiceId ? (
-            <Link
-              className="field-button secondary px-4"
-              target="_blank"
-              to={`/invoices/${invoiceId}/print`}
-            >
-              <FileDown className="mr-2 h-4 w-4" />
-              Print / Save PDF
-            </Link>
-          ) : null}
+
+        <dl className="mt-4 space-y-2.5 rounded-2xl border border-border bg-slate-50/80 p-3.5 text-sm">
+          <div className="flex items-center justify-between">
+            <dt className="font-medium text-slate-600">
+              Items ({lines.length}
+              {linkedJobCount > 0 ? ` · ${linkedJobCount} job-linked` : ""})
+            </dt>
+            <dd className="font-bold tabular-nums text-slate-900">{formatCurrency(subtotal)}</dd>
+          </div>
+          <div className="flex items-center justify-between">
+            <dt className="font-medium text-slate-600">
+              Tax ({Number(taxRatePercent) || 0}%)
+            </dt>
+            <dd className="font-bold tabular-nums text-slate-900">{formatCurrency(taxAmount)}</dd>
+          </div>
+          <div className="flex items-center justify-between border-t border-slate-200 pt-2.5">
+            <dt className="text-base font-black text-slate-900">Total Due</dt>
+            <dd className="text-2xl font-black tabular-nums text-slate-900">
+              {formatCurrency(total)}
+            </dd>
+          </div>
+        </dl>
+
+        {/* Primary Action Stack */}
+        <div className="mt-4 flex flex-col gap-2">
           {!locked ? (
             <button
-              className="field-button primary px-4"
+              className="field-button primary inline-flex w-full items-center justify-center gap-2 px-4 text-sm"
               disabled={saving}
               onClick={() => void handleSave()}
               type="button"
             >
-              <Save className="mr-2 h-4 w-4" />
-              {saving ? "Saving..." : "Save Draft"}
+              <Save className="h-4 w-4" />
+              {saving ? "Saving..." : invoiceId ? "Save Draft Changes" : "Save Draft"}
             </button>
           ) : null}
-        </div>
-      </div>
 
-      {locked ? (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          This invoice is {invoice?.status.toLowerCase()} and locked against editing. Payment
-          corrections remain available below.
-        </div>
-      ) : null}
-
-      <section className="rounded-2xl border border-border bg-white p-4">
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <label className="text-sm font-medium text-slate-700 xl:col-span-2">
-            Invoice Client
-            <select
-              className="input mt-1"
-              disabled={locked}
-              onChange={(event) => handleClientChange(event.target.value)}
-              value={clientId}
-            >
-              <option value="">Select client...</option>
-              {clients?.filter((client) => client.isActive).map((client) => (
-                <option key={client._id} value={client._id}>
-                  {client.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            Invoice Number
-            <input
-              className="input mt-1"
-              disabled={locked}
-              onChange={(event) => setInvoiceNumber(event.target.value)}
-              placeholder="Auto (starts at 1017)"
-              value={invoiceNumber}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            Tax Rate (%)
-            <input
-              className="input mt-1"
-              disabled={locked}
-              min="0"
-              onChange={(event) => setTaxRatePercent(event.target.value)}
-              step="0.01"
-              type="number"
-              value={taxRatePercent}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            Invoice Date
-            <input
-              className="input mt-1"
-              disabled={locked}
-              onChange={(event) => setIssueDate(event.target.value)}
-              type="date"
-              value={issueDate}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            Due Date
-            <input
-              className="input mt-1"
-              disabled={locked}
-              onChange={(event) => setDueDate(event.target.value)}
-              type="date"
-              value={dueDate}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700 xl:col-span-2">
-            Payment Terms
-            <input
-              className="input mt-1"
-              disabled={locked}
-              onChange={(event) => setPaymentTerms(event.target.value)}
-              value={paymentTerms}
-            />
-          </label>
-        </div>
-        {selectedClient ? (
-          <div className="mt-4 rounded-2xl border border-border bg-slate-50 p-3 text-sm">
-            <p className="font-bold">Bill To: {selectedClient.name}</p>
-            {selectedClient.billingContactName ? <p>{selectedClient.billingContactName}</p> : null}
-            <p className="whitespace-pre-line text-slate-600">{selectedClient.billingAddress}</p>
-            {selectedClient.billingEmail ? (
-              <p className="text-brand-700">{selectedClient.billingEmail}</p>
-            ) : null}
-          </div>
-        ) : null}
-      </section>
-
-      <section className="rounded-2xl border border-border bg-white p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold">Invoice Items</h2>
-            <p className="text-sm text-slate-600">
-              Job-backed items keep a permanent link to approved work; manual items remain fully
-              editable.
-            </p>
-          </div>
-          {!locked ? (
+          {invoiceId && invoice?.status === "DRAFT" ? (
             <button
-              className="field-button secondary px-3"
-              onClick={() => setLines((current) => [...current, makeLine()])}
-              type="button"
-            >
-              <Plus className="mr-1 h-4 w-4" />
-              Manual Item
-            </button>
-          ) : null}
-        </div>
-
-        {!locked && clientId ? (
-          <div className="mt-4 flex flex-col gap-2 rounded-2xl bg-brand-50 p-3 sm:flex-row">
-            <select
-              className="input flex-1 bg-white"
-              onChange={(event) => setSelectedJobId(event.target.value)}
-              value={selectedJobId}
-            >
-              <option value="">Attach an approved, uninvoiced job...</option>
-              {eligibleJobs.map((job) => (
-                <option key={job.jobId} value={job.jobId}>
-                  {job.propertyName} · {toDateInput(job.serviceDate)} ·{" "}
-                  {formatCurrency(job.revenueAmount)}
-                </option>
-              ))}
-            </select>
-            <button
-              className="field-button secondary px-4"
-              disabled={!selectedJobId}
-              onClick={attachSelectedJob}
-              type="button"
-            >
-              <Link2 className="mr-2 h-4 w-4" />
-              Attach Job
-            </button>
-          </div>
-        ) : null}
-
-        <div className="mt-4 space-y-3">
-          {lines.map((line) => (
-            <div className="rounded-2xl border border-border p-3" key={line.key}>
-              <div className="grid gap-3 md:grid-cols-12">
-                <label className="text-sm font-medium text-slate-700 md:col-span-5">
-                  Description
-                  <textarea
-                    className="input mt-1 min-h-24 resize-y"
-                    disabled={locked}
-                    onChange={(event) => updateLine(line.key, { description: event.target.value })}
-                    rows={3}
-                    value={line.description}
-                  />
-                </label>
-                <label className="text-sm font-medium text-slate-700 md:col-span-3">
-                  Service Date
-                  <input
-                    className="input mt-1"
-                    disabled={locked}
-                    onChange={(event) => updateLine(line.key, { serviceDate: event.target.value })}
-                    type="date"
-                    value={line.serviceDate}
-                  />
-                </label>
-                <label className="text-sm font-medium text-slate-700 md:col-span-1">
-                  Qty
-                  <input
-                    className="input mt-1"
-                    disabled={locked}
-                    min="0.01"
-                    onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
-                    step="0.01"
-                    type="number"
-                    value={line.quantity}
-                  />
-                </label>
-                <label className="text-sm font-medium text-slate-700 md:col-span-2">
-                  Rate
-                  <input
-                    className="input mt-1"
-                    disabled={locked}
-                    min="0"
-                    onChange={(event) => updateLine(line.key, { rate: event.target.value })}
-                    step="0.01"
-                    type="number"
-                    value={line.rate}
-                  />
-                </label>
-                <div className="flex items-end justify-end md:col-span-1">
-                  {!locked ? (
-                    <button
-                      aria-label="Remove invoice item"
-                      className="rounded-xl border border-rose-200 p-2.5 text-rose-700 hover:bg-rose-50"
-                      onClick={() => removeLine(line.key)}
-                      type="button"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-              <div className="mt-2 flex items-center justify-between text-xs">
-                <span className={line.jobId ? "font-semibold text-brand-700" : "text-slate-500"}>
-                  {line.jobId ? "Linked to approved job" : "Manual line item"}
-                </span>
-                <span className="font-bold">
-                  {formatCurrency(
-                    (Number(line.quantity) || 0) * (Number(line.rate) || 0)
-                  )}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <dl className="mt-4 ml-auto grid max-w-sm grid-cols-[1fr_auto] gap-x-5 gap-y-2 text-sm">
-          <dt>Subtotal</dt>
-          <dd className="text-right font-semibold">{formatCurrency(subtotal)}</dd>
-          <dt>Tax</dt>
-          <dd className="text-right font-semibold">{formatCurrency(taxAmount)}</dd>
-          <dt className="border-t border-slate-300 pt-2 font-black">Total</dt>
-          <dd className="border-t border-slate-300 pt-2 text-right text-lg font-black">
-            {formatCurrency(total)}
-          </dd>
-        </dl>
-      </section>
-
-      <section className="rounded-2xl border border-border bg-white p-4">
-        <h2 className="text-lg font-bold">Notes, Payment, and Terms</h2>
-        <div className="mt-3 grid gap-3 lg:grid-cols-2">
-          <label className="text-sm font-medium text-slate-700">
-            Client Notes
-            <textarea
-              className="input mt-1 min-h-28"
-              disabled={locked}
-              onChange={(event) => setNotes(event.target.value)}
-              placeholder="Property/unit, service detail, or client-facing note"
-              value={notes}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            Payment Instructions
-            <textarea
-              className="input mt-1 min-h-28"
-              disabled={locked}
-              onChange={(event) => setPaymentInstructions(event.target.value)}
-              value={paymentInstructions}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700 lg:col-span-2">
-            Invoice Terms
-            <textarea
-              className="input mt-1 min-h-48"
-              disabled={locked}
-              onChange={(event) => setTermsText(event.target.value)}
-              value={termsText}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            Website URL
-            <input
-              className="input mt-1"
-              disabled={locked}
-              onChange={(event) => setWebsiteUrl(event.target.value)}
-              value={websiteUrl}
-            />
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            Terms URL
-            <input
-              className="input mt-1"
-              disabled={locked}
-              onChange={(event) => setTermsUrl(event.target.value)}
-              value={termsUrl}
-            />
-          </label>
-        </div>
-      </section>
-
-      {invoiceId && invoice ? (
-        <section className="rounded-2xl border border-border bg-white p-4">
-          <h2 className="text-lg font-bold">Invoice Status</h2>
-          <p className="text-sm text-slate-600">
-            Current status: <span className="font-bold">{invoice.displayStatus}</span>
-          </p>
-
-          {invoice.status === "DRAFT" ? (
-            <button
-              className="field-button primary mt-4 px-4"
+              className="field-button go inline-flex w-full items-center justify-center gap-2 px-4 text-sm"
               disabled={acting}
               onClick={() =>
                 void runAction(
                   () => issueInvoice({ invoiceId }),
-                  "Invoice issued and added to outstanding receivables"
+                  "Invoice marked OPEN (issued and awaiting payment)",
+                  true
                 )
               }
               type="button"
             >
-              <ReceiptText className="mr-2 h-4 w-4" />
-              {acting ? "Working..." : "Issue Invoice"}
+              <ReceiptText className="h-4 w-4" />
+              {acting ? "Working..." : "Issue Invoice (Mark Open)"}
             </button>
           ) : null}
 
+          {invoiceId ? (
+            <Link
+              className="field-button secondary inline-flex w-full items-center justify-center gap-2 px-4 text-sm"
+              rel="noreferrer"
+              target="_blank"
+              to={`/invoices/${invoiceId}/print`}
+            >
+              <FileDown className="h-4 w-4" />
+              Print / Save PDF
+            </Link>
+          ) : null}
+        </div>
+
+        {/* Preserved Domain Guardrail Notice */}
+        <div className="mt-4 flex items-start gap-2 rounded-2xl border border-sky-200/80 bg-sky-50/70 p-3 text-xs font-semibold leading-relaxed text-sky-950">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
+          <span>
+            <strong>OPEN</strong> means issued and awaiting payment. Nothing is emailed, sent, or
+            charged automatically from here — payments recorded below simply apply to this invoice
+            record.
+          </span>
+        </div>
+      </section>
+
+      {/* Lifecycle Operations (Record Payment / Correction / Void / Audit) */}
+      {invoiceId && invoice ? (
+        <section className="rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
+          <h2 className="font-display text-base font-extrabold text-slate-900">
+            Status &amp; Payment Lifecycle
+          </h2>
+          <p className="mt-1 text-xs text-slate-600">
+            Current status:{" "}
+            <span className="font-extrabold text-slate-900">
+              {statusPillLabel(invoice.displayStatus)}
+            </span>
+          </p>
+
           {invoice.status === "OPEN" ? (
-            <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
-              <p className="font-bold text-emerald-900">Record Payment</p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <label className="text-sm font-medium text-slate-700">
+            <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4">
+              <p className="flex items-center gap-1.5 font-extrabold text-emerald-950">
+                <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+                Record Payment
+              </p>
+              <p className="mt-1 text-xs text-emerald-900">
+                Applies the received payment to this invoice. No automatic receipt email is sent.
+              </p>
+              <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                <label className="text-xs font-bold text-slate-700">
                   Paid Date
                   <input
-                    className="input mt-1 bg-white"
+                    className="input mt-1 bg-white text-sm"
                     onChange={(event) => setPaidDate(event.target.value)}
                     type="date"
                     value={paidDate}
                   />
                 </label>
-                <label className="text-sm font-medium text-slate-700">
-                  Amount
+                <label className="text-xs font-bold text-slate-700">
+                  Amount ($)
                   <input
-                    className="input mt-1 bg-white"
+                    className="input mt-1 bg-white text-sm"
                     onChange={(event) => setPaidAmount(event.target.value)}
                     placeholder={String(invoice.total)}
                     step="0.01"
@@ -854,19 +696,19 @@ export function InvoiceEditorPage() {
                     value={paidAmount}
                   />
                 </label>
-                <label className="text-sm font-medium text-slate-700">
+                <label className="text-xs font-bold text-slate-700">
                   Method
                   <input
-                    className="input mt-1 bg-white"
+                    className="input mt-1 bg-white text-sm"
                     onChange={(event) => setPaymentMethod(event.target.value)}
                     placeholder="Zelle, check, cash..."
                     value={paymentMethod}
                   />
                 </label>
-                <label className="text-sm font-medium text-slate-700">
+                <label className="text-xs font-bold text-slate-700">
                   Reference
                   <input
-                    className="input mt-1 bg-white"
+                    className="input mt-1 bg-white text-sm"
                     onChange={(event) => setPaymentReference(event.target.value)}
                     placeholder="Confirmation or check #"
                     value={paymentReference}
@@ -874,7 +716,7 @@ export function InvoiceEditorPage() {
                 </label>
               </div>
               <button
-                className="field-button primary mt-3 px-4"
+                className="field-button go mt-3 inline-flex w-full items-center justify-center gap-2 px-4 text-sm"
                 disabled={acting}
                 onClick={() =>
                   void runAction(
@@ -886,65 +728,75 @@ export function InvoiceEditorPage() {
                         paymentMethod: paymentMethod || undefined,
                         paymentReference: paymentReference || undefined,
                       }),
-                    "Invoice marked paid"
+                    "Payment recorded on invoice",
+                    true
                   )
                 }
                 type="button"
               >
-                <CheckCircle2 className="mr-2 h-4 w-4" />
-                Mark Paid
+                <CheckCircle2 className="h-4 w-4" />
+                {acting ? "Recording..." : "Record Payment (Mark Paid)"}
               </button>
             </div>
           ) : null}
 
           {invoice.status === "PAID" ? (
-            <div className="mt-4 rounded-2xl border border-border bg-slate-50 p-4">
-              <p className="font-semibold">
+            <div className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
+              <p className="flex items-center gap-1.5 font-extrabold text-emerald-950">
+                <CheckCircle2 className="h-4 w-4 text-emerald-700" />
                 Paid {invoice.paidAt ? new Date(invoice.paidAt).toLocaleDateString() : ""}
                 {invoice.paidAmount !== undefined
                   ? ` · ${formatCurrency(invoice.paidAmount)}`
                   : ""}
               </p>
-              <label className="mt-3 block text-sm font-medium text-slate-700">
+              {invoice.paymentMethod || invoice.paymentReference ? (
+                <p className="mt-1 text-xs font-medium text-emerald-900">
+                  {[invoice.paymentMethod, invoice.paymentReference].filter(Boolean).join(" · ")}
+                </p>
+              ) : null}
+              <label className="mt-3 block text-xs font-bold text-slate-700">
                 Payment Correction Reason
                 <textarea
-                  className="input mt-1 min-h-20 bg-white"
+                  className="input mt-1 min-h-20 bg-white text-sm"
                   onChange={(event) => setCorrectionReason(event.target.value)}
+                  placeholder="Explain why this payment is being reversed..."
                   value={correctionReason}
                 />
               </label>
               <button
-                className="field-button secondary mt-3 px-4"
+                className="field-button secondary mt-3 inline-flex w-full items-center justify-center gap-2 px-4 text-sm"
                 disabled={acting || !correctionReason.trim()}
                 onClick={() =>
                   void runAction(
                     () => markUnpaid({ invoiceId, reason: correctionReason }),
-                    "Invoice returned to open"
+                    "Invoice returned to OPEN (awaiting payment)"
                   )
                 }
                 type="button"
               >
-                <Undo2 className="mr-2 h-4 w-4" />
+                <Undo2 className="h-4 w-4" />
                 Correct Payment / Mark Unpaid
               </button>
             </div>
           ) : null}
 
-          {(invoice.status === "DRAFT" || invoice.status === "OPEN") ? (
-            <div className="mt-4 rounded-2xl border border-rose-200 bg-rose-50 p-4">
-              <p className="font-bold text-rose-900">Void Invoice</p>
-              <p className="text-sm text-rose-800">
-                Voiding preserves the audit trail and releases linked jobs for a replacement
-                invoice.
+          {invoice.status === "DRAFT" || invoice.status === "OPEN" ? (
+            <details className="mt-4 rounded-2xl border border-rose-200 bg-rose-50/70 p-3.5">
+              <summary className="cursor-pointer py-1 text-sm font-extrabold text-rose-900">
+                Void Invoice
+              </summary>
+              <p className="mt-2 text-xs leading-relaxed text-rose-800">
+                Voiding preserves the audit trail and releases linked jobs so they can be attached
+                to a replacement invoice.
               </p>
               <textarea
-                className="input mt-3 min-h-20 bg-white"
+                className="input mt-2.5 min-h-20 bg-white text-sm"
                 onChange={(event) => setVoidReason(event.target.value)}
-                placeholder="Reason for voiding"
+                placeholder="Reason for voiding..."
                 value={voidReason}
               />
               <button
-                className="field-button danger mt-3 px-4"
+                className="field-button danger mt-3 inline-flex w-full items-center justify-center gap-2 px-4 text-sm"
                 disabled={acting || !voidReason.trim()}
                 onClick={() =>
                   void runAction(
@@ -954,22 +806,27 @@ export function InvoiceEditorPage() {
                 }
                 type="button"
               >
-                <XCircle className="mr-2 h-4 w-4" />
+                <XCircle className="h-4 w-4" />
                 Void Invoice
               </button>
-            </div>
+            </details>
           ) : null}
 
           {invoice.events.length > 0 ? (
-            <details className="mt-4 rounded-2xl border border-border p-3">
-              <summary className="cursor-pointer text-sm font-bold">Invoice Audit Trail</summary>
-              <div className="mt-3 space-y-2 text-xs text-slate-600">
+            <details className="mt-4 rounded-2xl border border-border bg-slate-50/70 p-3.5">
+              <summary className="flex cursor-pointer items-center gap-2 py-1 text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                <History className="h-3.5 w-3.5 text-brand-700" />
+                Invoice Audit Trail ({invoice.events.length})
+              </summary>
+              <div className="mt-3 space-y-2 border-t border-border pt-2.5 text-xs text-slate-600">
                 {invoice.events.map((event) => (
                   <div className="flex flex-wrap justify-between gap-2" key={event._id}>
-                    <span>
-                      {event.eventType.replaceAll("_", " ")} · {event.actorName}
+                    <span className="font-semibold text-slate-800">
+                      {event.eventType.replaceAll("_", " ")} &middot; {event.actorName}
                     </span>
-                    <span>{new Date(event.createdAt).toLocaleString()}</span>
+                    <span className="tabular-nums text-slate-500">
+                      {new Date(event.createdAt).toLocaleString()}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -977,14 +834,490 @@ export function InvoiceEditorPage() {
           ) : null}
         </section>
       ) : null}
+    </div>
+  );
 
-      <section className="overflow-x-auto rounded-2xl border border-border bg-slate-100 p-3 sm:p-5">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <div>
-            <h2 className="font-bold">Invoice Preview</h2>
-            <p className="text-xs text-slate-500">The PDF/print view uses this same document layout.</p>
+  return (
+    <div className="animate-fade-in space-y-5">
+      {/* ── Studio Header ── */}
+      <section
+        className={`relative overflow-hidden rounded-3xl border p-5 shadow-sm sm:p-6 ${
+          isSpatialBento
+            ? "border-cyan-200/80 bg-[linear-gradient(135deg,#ffffff_0%,#fdf2f8_45%,#ecfeff_100%)]"
+            : "border-brand-200/80 bg-gradient-to-br from-white via-brand-50/45 to-cyan-50/45"
+        }`}
+      >
+        <div className="relative flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3.5 sm:gap-4">
+            <DazzleButterfly
+              celebrateKey={celebrateTick || (invoice?.status === "PAID" ? invoice._id : null)}
+              interactive
+              mood={invoice?.status === "PAID" ? "celebrate" : "idle"}
+              size="md"
+              whisper={invoice?.status === "PAID" ? "Payment recorded!" : undefined}
+            />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-border bg-white/90 px-3.5 text-xs font-bold text-slate-700 transition hover:border-brand-300 hover:text-brand-700"
+                  to="/invoices"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Invoices
+                </Link>
+                <span className="pill-badge">
+                  <Sparkles className="h-3 w-3" />
+                  Invoice Studio
+                </span>
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusPillTone(
+                    currentDisplayStatus
+                  )}`}
+                >
+                  {statusPillLabel(currentDisplayStatus)}
+                </span>
+              </div>
+              <h1 className="mt-2 font-display text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
+                {invoiceId ? `Invoice #${invoice?.invoiceNumber}` : "New Invoice Draft"}
+              </h1>
+              <p className="mt-1 text-sm text-slate-600">
+                Import approved completed jobs in one tap or add custom manual line items.
+              </p>
+            </div>
           </div>
-          <span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-slate-600">
+
+          <div className="flex flex-wrap items-center gap-2">
+            {invoiceId ? (
+              <Link
+                className="field-button secondary inline-flex items-center gap-2 px-4 text-sm"
+                rel="noreferrer"
+                target="_blank"
+                to={`/invoices/${invoiceId}/print`}
+              >
+                <FileDown className="h-4 w-4" />
+                Print / Save PDF
+              </Link>
+            ) : null}
+            {!locked ? (
+              <button
+                className="field-button primary inline-flex items-center gap-2 px-5 text-sm"
+                disabled={saving}
+                onClick={() => void handleSave()}
+                type="button"
+              >
+                <Save className="h-4 w-4" />
+                {saving ? "Saving..." : invoiceId ? "Save Changes" : "Save Draft"}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </section>
+
+      {locked ? (
+        <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-semibold text-amber-950">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <span>
+            This invoice is {invoice?.status.toLowerCase()} and locked against editing.{" "}
+            {invoice?.status === "PAID"
+              ? "Payment corrections remain available in the Status & Payment Lifecycle panel."
+              : "Voided invoices are preserved for audit history."}
+          </span>
+        </div>
+      ) : null}
+
+      {/* ── Two-Zone Studio Grid (Spatial Bento side-by-side vs Focus Deck stepped flow) ── */}
+      <div className={isSpatialBento ? "grid items-start gap-5 lg:grid-cols-12" : "space-y-5"}>
+        {/* Builder Column */}
+        <div className={`space-y-5 ${isSpatialBento ? "lg:col-span-8" : ""}`}>
+          {/* Step 1: Client & Dates Card */}
+          <section className="rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-brand-100 text-xs font-black text-brand-800">
+                1
+              </span>
+              <div>
+                <h2 className="font-display text-lg font-extrabold text-slate-900">
+                  Client &amp; Dates
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Choose the billing client, invoice number, dates, and payment terms.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+              <label className="text-sm font-semibold text-slate-700 xl:col-span-2">
+                Billing Client
+                <select
+                  className="input mt-1"
+                  disabled={locked}
+                  onChange={(event) => handleClientChange(event.target.value)}
+                  value={clientId}
+                >
+                  <option value="">Select client...</option>
+                  {clients
+                    ?.filter((client) => client.isActive)
+                    .map((client) => (
+                      <option key={client._id} value={client._id}>
+                        {client.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="text-sm font-semibold text-slate-700">
+                Invoice Number
+                <input
+                  className="input mt-1"
+                  disabled={locked}
+                  onChange={(event) => setInvoiceNumber(event.target.value)}
+                  placeholder="Auto (starts at 1017)"
+                  value={invoiceNumber}
+                />
+              </label>
+              <label className="text-sm font-semibold text-slate-700">
+                Tax Rate (%)
+                <input
+                  className="input mt-1"
+                  disabled={locked}
+                  min="0"
+                  onChange={(event) => setTaxRatePercent(event.target.value)}
+                  step="0.01"
+                  type="number"
+                  value={taxRatePercent}
+                />
+              </label>
+              <label className="text-sm font-semibold text-slate-700">
+                Invoice Date
+                <input
+                  className="input mt-1"
+                  disabled={locked}
+                  onChange={(event) => setIssueDate(event.target.value)}
+                  type="date"
+                  value={issueDate}
+                />
+              </label>
+              <label className="text-sm font-semibold text-slate-700">
+                Due Date
+                <input
+                  className="input mt-1"
+                  disabled={locked}
+                  onChange={(event) => setDueDate(event.target.value)}
+                  type="date"
+                  value={dueDate}
+                />
+              </label>
+              <label className="text-sm font-semibold text-slate-700 xl:col-span-2">
+                Payment Terms
+                <input
+                  className="input mt-1"
+                  disabled={locked}
+                  onChange={(event) => setPaymentTerms(event.target.value)}
+                  value={paymentTerms}
+                />
+              </label>
+            </div>
+
+            {selectedClient ? (
+              <div className="mt-4 rounded-2xl border border-brand-100 bg-brand-50/40 p-3.5 text-sm">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-brand-700">
+                  Bill-To Snapshot
+                </p>
+                <p className="mt-1 font-extrabold text-slate-900">{selectedClient.name}</p>
+                {selectedClient.billingContactName ? (
+                  <p className="text-slate-700">{selectedClient.billingContactName}</p>
+                ) : null}
+                <p className="mt-0.5 whitespace-pre-line text-slate-600">
+                  {selectedClient.billingAddress}
+                </p>
+                {selectedClient.billingEmail ? (
+                  <p className="mt-1 text-xs font-bold text-brand-700">
+                    {selectedClient.billingEmail}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+
+          {/* Step 2: 1-Tap Import Completed Jobs & Line Items */}
+          <section className="rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-brand-100 text-xs font-black text-brand-800">
+                  2
+                </span>
+                <div>
+                  <h2 className="font-display text-lg font-extrabold text-slate-900">
+                    Line Items &amp; Completed Job Import
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Job-backed lines stay linked to approved work; manual lines remain freely
+                    editable.
+                  </p>
+                </div>
+              </div>
+              {!locked ? (
+                <button
+                  className="field-button secondary inline-flex items-center gap-1.5 px-3.5 text-xs"
+                  onClick={() => setLines((current) => [...current, makeLine()])}
+                  type="button"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Manual Item
+                </button>
+              ) : null}
+            </div>
+
+            {/* 1-Tap Import Completed Jobs Picker */}
+            {!locked && clientId ? (
+              <div className="mt-4 rounded-2xl border border-cyan-200/80 bg-cyan-50/55 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ClipboardCheck className="h-4 w-4 text-cyan-700" />
+                    <p className="text-sm font-extrabold text-slate-900">
+                      Import Completed Jobs
+                    </p>
+                    <span className="rounded-full bg-white px-2 py-0.5 text-xs font-extrabold tabular-nums text-cyan-800">
+                      {eligibleJobs.length} available
+                    </span>
+                  </div>
+                  {eligibleJobs.length > 1 ? (
+                    <button
+                      className="field-button secondary inline-flex items-center gap-1.5 px-3 text-xs"
+                      onClick={importAllEligibleJobs}
+                      type="button"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      Import All ({eligibleJobs.length})
+                    </button>
+                  ) : null}
+                </div>
+
+                {eligibleJobsQuery === undefined ? (
+                  <div className="mt-3 skeleton h-14 rounded-xl" />
+                ) : eligibleJobs.length === 0 ? (
+                  <p className="mt-2 text-xs font-medium text-slate-600">
+                    No uninvoiced, approved cleaning jobs are waiting for this client right now.
+                  </p>
+                ) : (
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    {eligibleJobs.map((job) => (
+                      <button
+                        key={job.jobId}
+                        className="group flex min-h-[48px] items-center justify-between gap-3 rounded-xl border border-cyan-200 bg-white px-3.5 py-2.5 text-left transition hover:border-brand-400 hover:bg-brand-50/40 hover:shadow-2xs"
+                        onClick={() => importJob(job)}
+                        type="button"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold text-slate-900">
+                            {job.propertyName}
+                          </p>
+                          <p className="inline-flex items-center gap-1 text-xs text-slate-500">
+                            <CalendarDays className="h-3 w-3" />
+                            {toDateInput(job.serviceDate)}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="font-extrabold tabular-nums text-slate-900">
+                            {formatCurrency(job.revenueAmount)}
+                          </span>
+                          <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-700 transition group-hover:bg-brand-700 group-hover:text-white">
+                            <Plus className="h-4 w-4" />
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            {/* Tactile Line Item Rows */}
+            <div className="mt-4 space-y-3">
+              {lines.map((line, index) => {
+                const rowTotal =
+                  Math.round((Number(line.quantity) || 0) * (Number(line.rate) || 0) * 100) / 100;
+                return (
+                  <div
+                    className="rounded-2xl border border-border bg-slate-50/70 p-3.5 transition focus-within:border-brand-300 focus-within:bg-white"
+                    key={line.key}
+                  >
+                    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="rounded-lg bg-slate-200/80 px-2 py-0.5 text-[11px] font-extrabold tabular-nums text-slate-700">
+                          #{index + 1}
+                        </span>
+                        {line.jobId ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-brand-200 bg-brand-50 px-2.5 py-0.5 text-[11px] font-bold text-brand-700">
+                            <Link2 className="h-3 w-3" />
+                            Linked to approved job
+                          </span>
+                        ) : (
+                          <span className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
+                            Manual line item
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-black tabular-nums text-slate-900">
+                          {formatCurrency(rowTotal)}
+                        </span>
+                        {!locked ? (
+                          <button
+                            aria-label="Remove invoice item"
+                            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-rose-200 bg-white text-rose-700 transition hover:bg-rose-50"
+                            onClick={() => removeLine(line.key)}
+                            type="button"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="grid gap-3 md:grid-cols-12">
+                      <label className="text-xs font-bold text-slate-700 md:col-span-6">
+                        Description
+                        <textarea
+                          className="input mt-1 min-h-20 resize-y bg-white text-sm"
+                          disabled={locked}
+                          onChange={(event) =>
+                            updateLine(line.key, { description: event.target.value })
+                          }
+                          placeholder="Turnover cleaning, deep clean, linen service..."
+                          rows={2}
+                          value={line.description}
+                        />
+                      </label>
+                      <label className="text-xs font-bold text-slate-700 md:col-span-3">
+                        Service Date
+                        <input
+                          className="input mt-1 bg-white text-sm"
+                          disabled={locked}
+                          onChange={(event) =>
+                            updateLine(line.key, { serviceDate: event.target.value })
+                          }
+                          type="date"
+                          value={line.serviceDate}
+                        />
+                      </label>
+                      <label className="text-xs font-bold text-slate-700 md:col-span-1">
+                        Qty
+                        <input
+                          className="input mt-1 bg-white text-sm"
+                          disabled={locked}
+                          min="0.01"
+                          onChange={(event) =>
+                            updateLine(line.key, { quantity: event.target.value })
+                          }
+                          step="0.01"
+                          type="number"
+                          value={line.quantity}
+                        />
+                      </label>
+                      <label className="text-xs font-bold text-slate-700 md:col-span-2">
+                        Rate ($)
+                        <input
+                          className="input mt-1 bg-white text-sm"
+                          disabled={locked}
+                          min="0"
+                          onChange={(event) => updateLine(line.key, { rate: event.target.value })}
+                          step="0.01"
+                          type="number"
+                          value={line.rate}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Step 3: Notes, Payment Instructions & Terms */}
+          <section className="rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-brand-100 text-xs font-black text-brand-800">
+                3
+              </span>
+              <div>
+                <h2 className="font-display text-lg font-extrabold text-slate-900">
+                  Notes, Payment Instructions &amp; Terms
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Printed directly onto the client invoice and PDF layout.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 grid gap-3 lg:grid-cols-2">
+              <label className="text-sm font-semibold text-slate-700">
+                Client Notes
+                <textarea
+                  className="input mt-1 min-h-28"
+                  disabled={locked}
+                  onChange={(event) => setNotes(event.target.value)}
+                  placeholder="Property/unit, service detail, or client-facing note"
+                  value={notes}
+                />
+              </label>
+              <label className="text-sm font-semibold text-slate-700">
+                Payment Instructions
+                <textarea
+                  className="input mt-1 min-h-28"
+                  disabled={locked}
+                  onChange={(event) => setPaymentInstructions(event.target.value)}
+                  value={paymentInstructions}
+                />
+              </label>
+              <label className="text-sm font-semibold text-slate-700 lg:col-span-2">
+                Invoice Terms
+                <textarea
+                  className="input mt-1 min-h-40"
+                  disabled={locked}
+                  onChange={(event) => setTermsText(event.target.value)}
+                  value={termsText}
+                />
+              </label>
+              <label className="text-sm font-semibold text-slate-700">
+                Website URL
+                <input
+                  className="input mt-1"
+                  disabled={locked}
+                  onChange={(event) => setWebsiteUrl(event.target.value)}
+                  value={websiteUrl}
+                />
+              </label>
+              <label className="text-sm font-semibold text-slate-700">
+                Terms URL
+                <input
+                  className="input mt-1"
+                  disabled={locked}
+                  onChange={(event) => setTermsUrl(event.target.value)}
+                  value={termsUrl}
+                />
+              </label>
+            </div>
+          </section>
+        </div>
+
+        {/* Sticky Dock Column (Spatial Bento right column / Focus Deck stepped section 4) */}
+        <aside className={isSpatialBento ? "lg:sticky lg:top-4 lg:col-span-4" : ""}>
+          {summaryAndLifecyclePanel}
+        </aside>
+      </div>
+
+      {/* ── Live Document Preview ── */}
+      <section className="overflow-x-auto rounded-3xl border border-border bg-slate-100/90 p-3 sm:p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-lg font-extrabold text-slate-900">
+              Live Invoice Document Preview
+            </h2>
+            <p className="text-xs text-slate-600">
+              The Print / Save PDF view uses this exact layout.
+            </p>
+          </div>
+          <span className="rounded-full border border-border bg-white px-3.5 py-1.5 text-xs font-extrabold tabular-nums text-slate-800 shadow-2xs">
             {formatCurrency(total)}
           </span>
         </div>

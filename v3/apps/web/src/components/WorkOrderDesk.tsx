@@ -19,6 +19,8 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { ButterflyEmptyState } from '@/components/ButterflyEmptyState';
+import { DazzleButterfly } from '@/components/DazzleButterfly';
+import { useEdition } from '@/editions/EditionContext';
 
 type UpdateState = 'pending' | 'approved' | 'stale' | 'review' | 'ignored';
 type UpdateAction = 'schedule' | 'reschedule' | 'cancel';
@@ -48,9 +50,18 @@ type Update = {
   } | null;
 };
 type View = 'today' | 'inbox' | 'pending' | 'history';
-type Mailbox = 'great-ocean-gmail' | 'namecheap-mail';
-type GmailStatus = { configured: boolean; mailboxLabel: string; defaultAssigneeName: string | null };
-type GmailSyncResult = { ok: boolean; configured: boolean; imported: number; message: string };
+type Mailbox = 'great-ocean-gmail' | 'private-email';
+export type MailboxesStatus = {
+  defaultAssigneeName: string;
+  gmail: { configured: boolean; mailboxId: 'great-ocean-gmail'; label: string; detail: string };
+  privateEmail: { configured: boolean; mailboxId: 'private-email'; label: string; imapHost: string; imapPort: number; encryption: 'SSL'; smtpHost: string; smtpPort: number; accountHint: string | null };
+  resend: { configured: boolean; fromEmail: string | null; replyToEmail: string | null; webhookConfigured: boolean };
+};
+const decisionFilters = ['All', 'Pending Decisions', 'Needs Review', 'Applied', 'Ignored'] as const;
+type DecisionFilter = typeof decisionFilters[number];
+function matchesFilter(state: UpdateState, filter: DecisionFilter) {
+  return filter === 'All' || (filter === 'Pending Decisions' && state === 'pending') || (filter === 'Needs Review' && (state === 'review' || state === 'stale')) || (filter === 'Applied' && state === 'approved') || (filter === 'Ignored' && state === 'ignored');
+}
 type StaffMember = { _id: string; name: string; role: 'CLEANER' | 'INSPECTOR'; isActive: boolean };
 type Feedback = { tone: 'success' | 'info' | 'warning'; message: string; row?: Update };
 
@@ -89,7 +100,9 @@ function providerLabel(provider?: string) {
 }
 
 function mailboxLabel(mailboxId: string) {
-  return mailboxId === 'great-ocean-gmail' ? 'Great Ocean Gmail' : mailboxId === 'namecheap-mail' ? 'Namecheap' : mailboxId;
+  if (mailboxId === 'great-ocean-gmail') return 'Great Ocean Gmail';
+  if (mailboxId === 'private-email' || mailboxId === 'namecheap-mail') return 'Business Private Email';
+  return mailboxId;
 }
 
 /** Formats a property-local YYYY-MM-DD without shifting it through the browser timezone. */
@@ -219,11 +232,11 @@ function DecisionCard({ row, holder, cleaners, busy, onApprove, compact }: {
           </select>
         </label>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="field-button primary inline-flex items-center justify-center gap-2 px-4" disabled={disabled || !cleanerId}
+          <button type="button" className="field-button !min-h-[48px] primary inline-flex items-center justify-center gap-2 px-4" disabled={disabled || !cleanerId}
             onClick={() => onApprove(row, { mode: 'assign', assigneeId: cleanerId, assigneeName: chosen?.name })}>
             {working ? <Spinner /> : <UserCheck className="h-4 w-4" aria-hidden />}{working ? 'Assigning…' : 'Assign Cleaner'}
           </button>
-          <button type="button" className="field-button secondary px-4" disabled={disabled} onClick={() => onApprove(row, { mode: 'keep' })}>
+          <button type="button" className="field-button !min-h-[48px] secondary px-4" disabled={disabled} onClick={() => onApprove(row, { mode: 'keep' })}>
             Keep {holder}
           </button>
         </div>
@@ -237,7 +250,7 @@ function DecisionCard({ row, holder, cleaners, busy, onApprove, compact }: {
         <div className="rounded-xl border border-violet-200 bg-violet-50/70 p-3"><p className="text-[11px] font-semibold uppercase tracking-wide text-violet-700">To</p><p className="mt-0.5 font-bold text-slate-900">{formatWorkDate(row.workDate)}</p></div>
       </div>
       <p className="text-sm text-slate-600">Assigned to <span className="font-semibold text-slate-800">{assignee}</span>. Approving moves only this clean; the assignee stays the same.</p>
-      <button type="button" className="field-button primary inline-flex items-center justify-center gap-2 px-4" disabled={disabled} onClick={() => onApprove(row, { mode: 'approve' })}
+      <button type="button" className="field-button !min-h-[48px] primary inline-flex items-center justify-center gap-2 px-4" disabled={disabled} onClick={() => onApprove(row, { mode: 'approve' })}
         aria-label={`Approve date move for ${place} from ${formatWorkDate(row.previousWorkDate)} to ${formatWorkDate(row.workDate)}`}>
         {working ? <Spinner /> : <CalendarClock className="h-4 w-4" aria-hidden />}{working ? 'Moving…' : 'Approve Date Move'}
       </button>
@@ -249,7 +262,7 @@ function DecisionCard({ row, holder, cleaners, busy, onApprove, compact }: {
         <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3"><dt className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">Requested change</dt><dd className="mt-0.5 font-bold text-rose-900">Cancel &amp; remove from schedule</dd></div>
       </dl>
       <p className="text-sm text-slate-600">Nothing changes until you approve. Only this date is cancelled; other dates remain untouched.</p>
-      <button type="button" className="field-button inline-flex items-center justify-center gap-2 bg-rose-600 px-4 text-white hover:bg-rose-700" disabled={disabled} onClick={() => onApprove(row, { mode: 'approve' })}
+      <button type="button" className="field-button !min-h-[48px] inline-flex items-center justify-center gap-2 bg-rose-600 px-4 text-white hover:bg-rose-700" disabled={disabled} onClick={() => onApprove(row, { mode: 'approve' })}
         aria-label={`Approve cancellation for ${place} on ${formatWorkDate(row.workDate)}`}>
         {working ? <Spinner /> : <CalendarX2 className="h-4 w-4" aria-hidden />}{working ? 'Cancelling…' : 'Approve Cancellation'}
       </button>
@@ -272,7 +285,7 @@ function RecordCard({ row }: { row: Update }) {
           : action === 'reschedule' ? `Moved from ${formatWorkDate(row.previousWorkDate)} to ${formatWorkDate(row.workDate)}.`
             : `Cancelled and removed from the active schedule. Other dates remain untouched.`
         : row.summary;
-  return <article className="animate-fade-in rounded-2xl border border-border bg-white p-4">
+  return <article className={`animate-fade-in relative overflow-hidden rounded-2xl border bg-white p-4 pl-5 shadow-sm before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-gradient-to-b ${actionAccent[action]}`}>
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-1.5"><ProviderPill provider={row.provider} /><p className="text-xs font-medium text-slate-500">{mailboxLabel(row.mailboxId)} · {formatReceived(row.receivedAt)}</p></div>
@@ -289,51 +302,51 @@ function RecordCard({ row }: { row: Update }) {
   </article>;
 }
 
-/* ───────────────────────── Gmail connector ───────────────────────── */
-
-function GmailConnectorBar({ status, holder }: { status: GmailStatus | undefined; holder: string }) {
+function MailboxCommandBar({ status, holder, celebration, onImport }: { status?: MailboxesStatus; holder: string; celebration: number; onImport: () => void }) {
+  const { edition } = useEdition();
+  const spatial = edition === 'edition-2';
   const syncGmail = useAction(api.workOrderUpdates.syncGmail);
-  const [checking, setChecking] = useState(false);
-  const [result, setResult] = useState<(Feedback & { detail?: string }) | null>(null);
-  async function check() {
-    setChecking(true);
+  const syncPrivate = useAction(api.privateEmailSync.syncPrivateEmail);
+  const syncBoth = useAction(api.privateEmailSync.syncAllMailboxes);
+  const [checking, setChecking] = useState<Mailbox | 'both' | null>(null);
+  const [result, setResult] = useState<Feedback | null>(null);
+  async function check(channel: Mailbox | 'both') {
+    setChecking(channel);
     setResult(null);
     try {
-      const outcome = await syncGmail({}) as GmailSyncResult;
-      if (!outcome.configured) {
-        setResult({ tone: 'info', message: 'Gmail isn’t connected on this deployment yet. Use the Quick Test buttons or paste an email below — approvals work exactly the same.', detail: outcome.message });
-      } else if (!outcome.ok) {
-        setResult({ tone: 'warning', message: 'Gmail couldn’t be reached just now. Nothing was changed — try again in a minute, or paste the email below.', detail: outcome.message });
-      } else {
-        setResult({ tone: 'success', message: outcome.message || (outcome.imported > 0 ? `Imported ${outcome.imported} new message${outcome.imported === 1 ? '' : 's'}.` : 'Gmail is up to date — no new work orders.') });
-      }
-    } catch {
-      setResult({ tone: 'warning', message: 'Gmail didn’t answer this time. Nothing was changed — try again in a minute, or paste the email below.' });
-    } finally { setChecking(false); }
+      const sync = channel === 'both' ? syncBoth : channel === 'private-email' ? syncPrivate : syncGmail;
+      const outcome = await sync({}) as { ok: boolean; imported: number; message: string };
+      if (outcome.imported > 0) onImport();
+      setResult({ tone: outcome.ok ? 'success' : 'warning', message: outcome.message });
+    } catch (error) {
+      setResult({ tone: 'warning', message: friendlyError(error, 'Mailbox check failed. Try again or record an email below.') });
+    } finally { setChecking(null); }
   }
-  const configured = status?.configured;
-  return <section aria-label="Great Ocean Gmail connector" className="overflow-hidden rounded-2xl border border-cyan-200 bg-gradient-to-br from-cyan-50 via-white to-brand-50 p-4 shadow-sm sm:p-5">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white text-cyan-600 shadow-sm ring-1 ring-cyan-100">{configured ? <MailCheck className="h-5 w-5" aria-hidden /> : <Mail className="h-5 w-5" aria-hidden />}</span>
-        <div className="min-w-0">
-          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-700">Email intake · auto-detects Breezeway &amp; Track</p>
-          <p className="truncate font-bold text-slate-900">{status?.mailboxLabel ?? 'Great Ocean Gmail'}</p>
-          <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-600">
-            <span className={`inline-block h-2 w-2 rounded-full ${status === undefined ? 'bg-slate-300' : configured ? 'bg-emerald-500' : 'bg-amber-400'}`} aria-hidden />
-            {status === undefined ? 'Checking connection…' : configured ? 'Connected — ready to check for new emails' : 'Not connected yet — paste or record emails below'}
-          </p>
-        </div>
+  const privateEmail = status?.privateEmail;
+  return <section aria-label="Mailbox intake" className={spatial ? 'rounded-3xl border border-cyan-200 bg-gradient-to-br from-cyan-50 via-white to-brand-50 p-5 shadow-sm' : 'rounded-2xl border border-brand-200 bg-white p-4 shadow-sm'}>
+    <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex items-center gap-3">
+        <DazzleButterfly interactive size={spatial ? 'lg' : 'md'} celebrateKey={celebration} />
+        <div><p className="text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-700">Email operations</p><h3 className="text-xl font-bold text-slate-900">Mailbox intake</h3></div>
       </div>
-      <button type="button" className="field-button primary inline-flex items-center justify-center gap-2 px-5" onClick={() => void check()} disabled={checking}>
-        {checking ? <Spinner /> : <RefreshCw className="h-4 w-4" aria-hidden />}{checking ? 'Checking Gmail…' : 'Check Gmail'}
+      <button type="button" className="field-button primary inline-flex items-center justify-center gap-2 px-5" disabled={!!checking || !status} onClick={() => void check('both')}>
+        {checking === 'both' ? <Spinner /> : <RefreshCw className="h-4 w-4" aria-hidden />}{checking === 'both' ? 'Syncing mailboxes…' : 'Sync Both Mailboxes'}
       </button>
     </div>
-    <p className="mt-3 flex items-start gap-2 rounded-xl bg-white/70 px-3 py-2 text-xs text-slate-600 ring-1 ring-cyan-100">
-      <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-500" aria-hidden />
-      <span>New cleans auto-schedule to <span className="font-semibold text-slate-800">{holder}</span> so the turnover is reserved. Date moves and cancellations wait here for your one-tap approval.</span>
-    </p>
-    <div role="status" aria-live="polite">{result && <div className={`animate-fade-in mt-3 rounded-xl border px-3 py-2 text-sm font-medium ${feedbackTones[result.tone]}`}><p>{result.message}</p>{result.detail && <details className="mt-1 text-xs font-normal opacity-80"><summary className="cursor-pointer">Setup details</summary><p className="mt-1 break-words">{result.detail}</p></details>}</div>}</div>
+    <div className="mt-4 grid gap-3 md:grid-cols-2">
+      {(['great-ocean-gmail', 'private-email'] as const).map(channel => {
+        const gmail = channel === 'great-ocean-gmail';
+        const connector = gmail ? status?.gmail : privateEmail;
+        return <article key={channel} className={spatial ? 'flex min-w-0 flex-col items-start rounded-2xl border border-white bg-white/85 p-4 shadow-sm ring-1 ring-cyan-100' : 'flex min-w-0 flex-col items-start rounded-xl border border-slate-200 bg-slate-50 p-3'}>
+          <p className="flex items-center gap-2 text-xs font-semibold text-slate-600"><span aria-hidden className={`h-2 w-2 rounded-full ${!connector ? 'bg-slate-300' : connector.configured ? 'bg-emerald-500' : 'bg-amber-400'}`} />{!connector ? 'Checking configuration…' : connector.configured ? 'Configured' : 'Setup needed'}</p>
+          <h4 className="mt-2 flex items-center gap-2 font-bold text-slate-900">{gmail ? <MailCheck className="h-5 w-5 text-cyan-700" aria-hidden /> : <Mail className="h-5 w-5 text-brand-700" aria-hidden />}{connector?.label ?? mailboxLabel(channel)}</h4>
+          <div className="mb-3 mt-1 flex-1 break-words text-sm text-slate-600">{gmail ? status?.gmail.detail ?? 'OAuth 2.0 · Breezeway & Track' : <><p>IMAP: {privateEmail?.imapHost ?? 'mail.privateemail.com'} · Port {privateEmail?.imapPort ?? 993} · {privateEmail?.encryption ?? 'SSL'}</p><p>SMTP: {privateEmail?.smtpHost ?? 'mail.privateemail.com'}</p>{privateEmail?.accountHint && <p>{privateEmail.accountHint}</p>}</>}</div>
+          <button className="field-button secondary px-4 text-sm" type="button" disabled={!!checking || !connector} onClick={() => void check(channel)}>{checking === channel ? 'Checking…' : gmail ? 'Check Gmail' : 'Check Private Email'}</button>
+        </article>;
+      })}
+    </div>
+    <p className="mt-3 flex items-start gap-2 text-sm text-slate-600"><Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" aria-hidden /><span>New cleans are held by <strong>{holder}</strong>. Date moves and cancellations wait for your approval.</span></p>
+    <div role="status">{result && <p className={`mt-3 break-words rounded-xl border p-3 text-sm ${feedbackTones[result.tone]}`}>{result.message}</p>}</div>
   </section>;
 }
 
@@ -346,22 +359,23 @@ function newRunSuffix() {
   return Math.random().toString(36).slice(2, 6).toUpperCase();
 }
 
-function lifecycleEmails(suffix: string): { key: string; label: string; icon: ReactNode; tone: string; draft: DraftEmail }[] {
+function lifecycleEmails(suffix: string, mailboxId: Mailbox): { key: string; label: string; icon: ReactNode; tone: string; draft: DraftEmail }[] {
   const ref = suffix.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 12);
-  const task = ref ? `BW-101-DEC12-${ref}` : 'BW-101-DEC12';
-  const header = (subject: string) => `From: Breezeway <notifications@breezeway.io>\nTo: Great Ocean Operations\nSubject: ${subject}\n\n`;
+  const task = `BW-101-DEC12${mailboxId === 'private-email' ? '-PE' : ''}${ref ? `-${ref}` : ''}`;
+  const header = (subject: string) => `From: Breezeway <notifications@breezeway.io>\nTo: ${mailboxLabel(mailboxId)}\nSubject: ${subject}\n\n`;
+  const sampleDraft = { ...emptyDraft, mailboxId, providerJobId: task };
   return [
     {
-      key: 'schedule', label: '1. Email: Schedule Clean (→ Victoria)', tone: 'from-emerald-500 to-cyan-500', icon: <CalendarPlus className="h-4 w-4" aria-hidden />,
-      draft: { ...emptyDraft, providerJobId: task, message: `${header(`New task scheduled: Departure Clean – Atlantic Villa 101 (${task})`)}A new Departure Clean has been scheduled.\n\nTask ID: ${task}\nProperty: Atlantic Villa 101\nUnit: 101\nTask type: Departure Clean\nScheduled date: 2026-12-12\nProvider: Breezeway\n\nPlease schedule a cleaner for this turnover.` },
+      key: 'schedule', label: '1. Email: Schedule Clean (to Victoria)', tone: 'from-emerald-500 to-cyan-500', icon: <CalendarPlus className="h-4 w-4" aria-hidden />,
+      draft: { ...sampleDraft, message: `${header(`New task scheduled: Departure Clean – Atlantic Villa 101 (${task})`)}A new Departure Clean has been scheduled.\n\nTask ID: ${task}\nProperty: Atlantic Villa 101\nUnit: 101\nTask type: Departure Clean\nScheduled date: 2026-12-12\nProvider: Breezeway\n\nPlease schedule a cleaner for this turnover.` },
     },
     {
-      key: 'reschedule', label: '2. Email: Move Clean Date (Dec 12 → Dec 15)', tone: 'from-amber-500 to-violet-500', icon: <CalendarClock className="h-4 w-4" aria-hidden />,
-      draft: { ...emptyDraft, providerJobId: task, message: `${header(`Task rescheduled: Departure Clean – Atlantic Villa 101 (${task})`)}This task has been rescheduled to a new date.\n\nTask ID: ${task}\nProperty: Atlantic Villa 101\nUnit: 101\nTask type: Departure Clean\nPrevious date: 2026-12-12\nNew date: 2026-12-15\nProvider: Breezeway\n\nPlease move the clean from 2026-12-12 to 2026-12-15.` },
+      key: 'reschedule', label: '2. Email: Move Clean Date (Dec 12 to Dec 15)', tone: 'from-amber-500 to-violet-500', icon: <CalendarClock className="h-4 w-4" aria-hidden />,
+      draft: { ...sampleDraft, message: `${header(`Task rescheduled: Departure Clean – Atlantic Villa 101 (${task})`)}This task has been rescheduled to a new date.\n\nTask ID: ${task}\nProperty: Atlantic Villa 101\nUnit: 101\nTask type: Departure Clean\nPrevious date: 2026-12-12\nNew date: 2026-12-15\nProvider: Breezeway\n\nPlease move the clean from 2026-12-12 to 2026-12-15.` },
     },
     {
       key: 'cancel', label: '3. Email: Cancel Clean', tone: 'from-rose-500 to-pink-500', icon: <CalendarX2 className="h-4 w-4" aria-hidden />,
-      draft: { ...emptyDraft, providerJobId: task, message: `${header(`Task cancelled: Departure Clean – Atlantic Villa 101 (${task})`)}This task has been cancelled.\n\nTask ID: ${task}\nProperty: Atlantic Villa 101\nUnit: 101\nTask type: Departure Clean\nScheduled date: 2026-12-15\nProvider: Breezeway\n\nPlease cancel the clean on 2026-12-15.` },
+      draft: { ...sampleDraft, message: `${header(`Task cancelled: Departure Clean – Atlantic Villa 101 (${task})`)}This task has been cancelled.\n\nTask ID: ${task}\nProperty: Atlantic Villa 101\nUnit: 101\nTask type: Departure Clean\nScheduled date: 2026-12-15\nProvider: Breezeway\n\nPlease cancel the clean on 2026-12-15.` },
     },
   ];
 }
@@ -382,22 +396,26 @@ function useRecordRequest() {
   };
 }
 
-function IntakeStudio() {
+type GuidedRun = { waitingFor: string; remaining: DraftEmail[] };
+
+function IntakeStudio({ guided, onGuide, onImport }: { guided: GuidedRun | null; onGuide: (run: GuidedRun | null) => void; onImport: () => void }) {
   const submitRequest = useRecordRequest();
   const [draft, setDraft] = useState<DraftEmail>(emptyDraft);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<Feedback | null>(null);
   const [suffix, setSuffix] = useState(newRunSuffix);
-  const steps = useMemo(() => lifecycleEmails(suffix), [suffix]);
+  const [testMailbox, setTestMailbox] = useState<Mailbox>('great-ocean-gmail');
+  const steps = useMemo(() => lifecycleEmails(suffix, testMailbox), [suffix, testMailbox]);
 
-  async function send(key: string, payload: DraftEmail, after?: () => void) {
+  async function send(key: string, payload: DraftEmail, after?: (id: string) => void) {
     if (!payload.message.trim()) { setNotice({ tone: 'warning', message: 'Paste the email text first — the rest is optional.' }); return; }
     setBusy(key);
     setNotice(null);
     try {
-      await submitRequest(payload);
-      after?.();
-      setNotice({ tone: 'success', message: 'Email recorded. If it matches a Great Ocean clean, the decision card appears below in a moment.' });
+      const id = await submitRequest(payload);
+      after?.(id);
+      onImport();
+      setNotice({ tone: 'success', message: `Email recorded from ${mailboxLabel(payload.mailboxId)}. Check the decision or review card below.` });
     } catch (error) {
       setNotice({ tone: 'warning', message: friendlyError(error, 'That email couldn’t be recorded. Nothing was changed — check the text and try again.') });
     } finally { setBusy(null); }
@@ -413,10 +431,14 @@ function IntakeStudio() {
       <div className="flex items-start gap-3">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-700"><FlaskConical className="h-5 w-5" aria-hidden /></span>
         <div className="min-w-0">
-          <h3 className="font-bold text-slate-900">Quick Test Lifecycle (Great Ocean Breezeway)</h3>
+          <h3 className="font-bold text-slate-900">Quick Test Lifecycle</h3>
           <p className="text-xs text-slate-600">Send realistic Breezeway emails for Atlantic Villa 101, then approve each card below. Run them in order.</p>
         </div>
       </div>
+      <fieldset className="mt-3" disabled={busy !== null || !!guided}>
+        <legend className="text-xs font-semibold text-slate-600">Test mailbox</legend>
+        <div className="mt-1 flex flex-wrap gap-1">{(['great-ocean-gmail', 'private-email'] as const).map(channel => <button type="button" key={channel} aria-pressed={channel === testMailbox} onClick={() => setTestMailbox(channel)} className={channel === testMailbox ? 'min-h-11 rounded-full bg-violet-700 px-3 text-xs font-bold text-white' : 'min-h-11 rounded-full border border-violet-200 bg-white px-3 text-xs font-bold text-violet-700'}>{mailboxLabel(channel)}</button>)}</div>
+      </fieldset>
       <div className="mt-3 flex flex-wrap items-end gap-2">
         <label className="text-xs font-semibold text-slate-600">Test run reference
           <input className="input mt-1 w-32 font-mono uppercase" value={suffix} maxLength={12} onChange={event => setSuffix(event.target.value)} aria-describedby="lifecycle-ref-hint" />
@@ -424,9 +446,18 @@ function IntakeStudio() {
         <button type="button" className="field-button ghost px-3 text-sm" onClick={() => setSuffix(newRunSuffix())}>New run</button>
       </div>
       <p id="lifecycle-ref-hint" className="mt-1 text-[11px] text-slate-500">Task <span className="font-mono">{steps[0]?.draft.providerJobId}</span> · change the reference to start a fresh 3-step test.</p>
+      <div className="mt-3 rounded-xl border border-violet-100 bg-white p-3">
+        <p className="mb-2 text-xs text-slate-600">{guided ? 'Run started. Approve the current test card to receive the next email.' : 'Start all three steps with a fresh reference. The next test email arrives only after you approve the previous decision.'}</p>
+        {guided ? <button type="button" className="field-button secondary px-4 text-sm" onClick={() => onGuide(null)}>Stop guided run</button> : <button type="button" className="field-button primary px-4 text-sm" disabled={!!busy} onClick={() => {
+          const reference = newRunSuffix();
+          setSuffix(reference);
+          const [first, ...rest] = lifecycleEmails(reference, testMailbox);
+          if (first) void send('guided', first.draft, id => onGuide({ waitingFor: id, remaining: rest.map(step => step.draft) }));
+        }}>Start 3-step lifecycle</button>}
+      </div>
       <ol className="mt-3 space-y-2">
         {steps.map(step => <li key={step.key} className="flex flex-wrap items-center gap-2">
-          <button type="button" disabled={busy !== null} onClick={() => void send(step.key, step.draft)}
+          <button type="button" disabled={busy !== null || !!guided} onClick={() => void send(step.key, step.draft)}
             className={`inline-flex min-h-11 flex-1 items-center gap-2 rounded-xl bg-gradient-to-r ${step.tone} px-4 py-2 text-left text-sm font-bold text-white shadow-sm transition-transform motion-reduce:transition-none hover:-translate-y-0.5 disabled:opacity-60 disabled:hover:translate-y-0`}>
             {busy === step.key ? <Spinner /> : step.icon}{step.label}
           </button>
@@ -438,12 +469,12 @@ function IntakeStudio() {
     <section aria-label="Paste or record incoming email" className="rounded-2xl border border-border bg-white p-4 sm:p-5">
       <div className="flex items-start gap-3">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700"><Send className="h-5 w-5" aria-hidden /></span>
-        <div><h3 className="font-bold text-slate-900">Paste or Record Incoming Email</h3><p className="text-xs text-slate-600">Paste the email as-is. We detect the action, unit and date — nothing changes until you approve.</p></div>
+        <div><h3 className="font-bold text-slate-900">Paste or Record Incoming Email</h3><p className="text-xs text-slate-600">Paste the email as-is. New cleans reserve a slot; date moves and cancellations wait for approval.</p></div>
       </div>
       <form className="mt-3 grid gap-3 text-sm sm:grid-cols-2" onSubmit={submit}>
         <label className="text-xs font-semibold text-slate-600">Source mailbox
-          <select className="input mt-1" value={draft.mailboxId} onChange={event => setDraft(current => ({ ...current, mailboxId: event.target.value === 'namecheap-mail' ? 'namecheap-mail' : 'great-ocean-gmail' }))}>
-            <option value="great-ocean-gmail">Great Ocean Gmail</option><option value="namecheap-mail">Namecheap</option>
+          <select className="input mt-1" value={draft.mailboxId} onChange={event => setDraft(current => ({ ...current, mailboxId: event.target.value === 'private-email' ? 'private-email' : 'great-ocean-gmail' }))}>
+            <option value="great-ocean-gmail">Great Ocean Gmail</option><option value="private-email">Business Private Email (mail.privateemail.com)</option>
           </select>
         </label>
         <label className="text-xs font-semibold text-slate-600">Message reference <span className="font-normal text-slate-400">(optional — auto-detected)</span>
@@ -470,14 +501,21 @@ function IntakeStudio() {
 /* ───────────────────────── Desk ───────────────────────── */
 
 export function WorkOrderDesk({ view, jobId }: { view: View; jobId?: string }) {
-  const rows = useQuery(api.workOrderUpdates.list, { view, ...(jobId ? { jobId } : {}) }) as Update[] | undefined;
-  const gmailStatus = useQuery(api.workOrderUpdates.gmailStatus, {}) as GmailStatus | undefined;
+  const [filter, setFilter] = useState<DecisionFilter>('All');
+  const filterable = view === 'inbox' || view === 'history';
+  const queryView = view === 'history' && filter !== 'All' ? (filter === 'Pending Decisions' ? 'pending' : filter === 'Applied' ? 'history' : 'inbox') : view;
+  const rows = useQuery(api.workOrderUpdates.list, { view: queryView, ...(jobId ? { jobId } : {}) }) as Update[] | undefined;
+  const status = useQuery(api.workOrderUpdates.mailboxesStatus, {}) as MailboxesStatus | undefined;
   const staff = useQuery(api.users.listActiveStaff) as StaffMember[] | undefined;
   const approve = useMutation(api.workOrderUpdates.approve);
+  const record = useRecordRequest();
+  const [guided, setGuided] = useState<GuidedRun | null>(null);
+  const [celebration, setCelebration] = useState(0);
+  const celebrate = () => setCelebration(count => count + 1);
   const [busy, setBusy] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const compact = view === 'today';
-  const holder = gmailStatus?.defaultAssigneeName?.trim() || DEFAULT_HOLDER;
+  const holder = status?.defaultAssigneeName?.trim() || DEFAULT_HOLDER;
   const holderFirst = holder.split(/\s+/)[0] || holder;
 
   const ordered = useMemo(() => {
@@ -488,7 +526,7 @@ export function WorkOrderDesk({ view, jobId }: { view: View; jobId?: string }) {
   }, [rows, compact]);
   const pendingCount = ordered.filter(row => row.state === 'pending').length;
   const reviewCount = ordered.filter(row => row.state === 'review').length;
-  const visible = compact ? ordered.slice(0, 3) : ordered;
+  const visible = compact ? ordered.slice(0, 3) : filterable ? ordered.filter(row => matchesFilter(row.state, filter)) : ordered;
   const hidden = compact ? Math.max(0, ordered.length - visible.length) : 0;
 
   async function apply(row: Update, options: { assigneeId?: string; assigneeName?: string; mode: 'assign' | 'keep' | 'approve' }) {
@@ -499,6 +537,7 @@ export function WorkOrderDesk({ view, jobId }: { view: View; jobId?: string }) {
     try {
       const result = await approve(options.assigneeId ? { updateId: row.id, assigneeId: options.assigneeId } : { updateId: row.id });
       if (result === 'stale') {
+        if (guided?.waitingFor === row.id) setGuided(null);
         setFeedback({ tone: 'warning', row, message: `${place}: the job changed since this email arrived, so nothing was applied. Check it on the schedule.` });
         return;
       }
@@ -508,6 +547,20 @@ export function WorkOrderDesk({ view, jobId }: { view: View; jobId?: string }) {
         : action === 'reschedule' ? `${place} moved from ${formatWorkDate(row.previousWorkDate)} to ${day}. Assignee unchanged.`
           : `${place} on ${day}: cancelled and removed from the active schedule. Other dates remain untouched.`;
       setFeedback({ tone: 'success', row, message });
+      celebrate();
+      if (guided?.waitingFor === row.id) {
+        const [next, ...remaining] = guided.remaining;
+        setGuided(null);
+        if (next) {
+          try {
+            const waitingFor = await record(next);
+            setGuided({ waitingFor, remaining });
+            setFeedback({ tone: 'success', row, message: `${message} Next test email recorded.` });
+          } catch {
+            setFeedback({ tone: 'warning', row, message: `${message} The next test email could not be recorded. Continue using the individual test steps.` });
+          }
+        }
+      }
     } catch (error) {
       setFeedback({ tone: 'warning', row, message: friendlyError(error, 'That approval didn’t go through. Nothing was changed — refresh and try again.') });
     } finally { setBusy(null); }
@@ -518,8 +571,9 @@ export function WorkOrderDesk({ view, jobId }: { view: View; jobId?: string }) {
   return <section className="space-y-4" aria-label="Work-order updates">
     <div className="flex flex-wrap items-end justify-between gap-2">
       <div className="min-w-0">
-        <p className="text-xs font-bold uppercase tracking-[0.2em] text-brand-700">{compact ? '1st priority · Work orders' : 'Great Ocean · Work orders'}</p>
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-brand-700">{compact ? '1st priority · Work orders' : 'Email operations · Work orders'}</p>
         <h2 className="mt-0.5 flex items-center gap-2 text-xl font-bold text-slate-900">
+          {(view !== 'inbox' || jobId) && <DazzleButterfly interactive size="sm" celebrateKey={celebration} />}
           {heading}
           {compact && rows !== undefined && pendingCount + reviewCount > 0 && <span className="rounded-full bg-brand-600 px-2.5 py-0.5 text-xs font-bold text-white" aria-label={`${pendingCount} decisions, ${reviewCount} to review`}>{pendingCount + reviewCount}</span>}
         </h2>
@@ -532,7 +586,9 @@ export function WorkOrderDesk({ view, jobId }: { view: View; jobId?: string }) {
       </nav>
     </div>
 
-    {view === 'inbox' && !jobId && <><GmailConnectorBar status={gmailStatus} holder={holderFirst} /><IntakeStudio /></>}
+    {view === 'inbox' && !jobId && <><MailboxCommandBar status={status} holder={holderFirst} celebration={celebration} onImport={celebrate} /><IntakeStudio guided={guided} onGuide={setGuided} onImport={() => { setFilter('All'); celebrate(); }} /></>}
+
+    {filterable && <div role="group" aria-label="Filter work orders" className="flex flex-wrap gap-1.5">{decisionFilters.map(item => <button key={item} type="button" aria-pressed={item === filter} onClick={() => setFilter(item)} className={item === filter ? 'min-h-11 rounded-full bg-brand-700 px-4 text-xs font-bold text-white' : 'min-h-11 rounded-full border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:border-brand-300'}>{item}</button>)}</div>}
 
     <div role="status" aria-live="polite">{feedback && <div className={`animate-fade-in flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-sm font-medium ${feedbackTones[feedback.tone]}`}>
       <span className="flex items-start gap-2">{feedback.tone === 'success' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> : <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />}{feedback.message}</span>
@@ -542,7 +598,7 @@ export function WorkOrderDesk({ view, jobId }: { view: View; jobId?: string }) {
     {!rows ? <div className="space-y-2" role="status" aria-label="Loading work-order updates"><div className="skeleton h-28 rounded-2xl" />{!compact && <div className="skeleton h-28 rounded-2xl" />}</div>
       : !visible.length ? compact
         ? <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 to-cyan-50 p-4"><CheckCircle2 className="h-6 w-6 shrink-0 text-emerald-600" aria-hidden /><div><p className="font-bold text-emerald-900">All clear</p><p className="text-sm text-emerald-800/80">No incoming work-order changes need a decision.</p></div></div>
-        : <ButterflyEmptyState heading={view === 'history' ? 'No decisions yet' : 'No requests yet'} description={view === 'history' ? 'Approved changes and stale requests will appear here.' : 'Emails appear here as soon as they are checked or recorded.'} />
+        : <ButterflyEmptyState heading={filterable && filter !== 'All' ? `No matches: ${filter}` : view === 'history' ? 'No decisions yet' : 'No requests yet'} description={filterable && filter !== 'All' ? 'Choose another filter to see other work orders.' : view === 'history' ? 'Approved changes and stale requests will appear here.' : 'Emails appear here as soon as they are checked or recorded.'} />
         : <div className={compact ? 'grid gap-3' : 'space-y-3'}>
           {visible.map(row => row.state === 'pending'
             ? <DecisionCard key={row.id} row={row} holder={holderFirst} cleaners={staff} busy={busy} onApprove={(target, options) => void apply(target, options)} compact={compact} />

@@ -5,17 +5,28 @@ import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import toast from "react-hot-toast";
 import {
+  ArrowLeft,
   Building2,
+  CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   CircleDollarSign,
   Clock3,
   FilePlus2,
+  Info,
+  Mail,
   Pencil,
+  Plus,
   ReceiptText,
   Search,
+  Sparkles,
   Users,
+  X,
 } from "lucide-react";
-import { EmptyState } from "@/components/EmptyState";
+import { ButterflyEmptyState } from "@/components/ButterflyEmptyState";
+import { DazzleButterfly } from "@/components/DazzleButterfly";
+import { useEdition } from "@/editions/EditionContext";
 
 type InvoiceFilter = "ALL" | "DRAFT" | "OPEN" | "OVERDUE" | "PAID" | "VOID";
 
@@ -93,9 +104,9 @@ function formatDate(value: number) {
 }
 
 function statusLeftBorder(status: Exclude<InvoiceFilter, "ALL">) {
-  if (status === "PAID") return "border-l-emerald-400";
+  if (status === "PAID") return "border-l-emerald-500";
   if (status === "OVERDUE") return "border-l-rose-500";
-  if (status === "OPEN") return "border-l-sky-400";
+  if (status === "OPEN") return "border-l-sky-500";
   if (status === "VOID") return "border-l-slate-300";
   return "border-l-amber-400";
 }
@@ -108,7 +119,15 @@ function statusTone(status: InvoiceFilter) {
   return "border-amber-200 bg-amber-50 text-amber-800";
 }
 
+function statusDisplayLabel(status: Exclude<InvoiceFilter, "ALL">) {
+  if (status === "OPEN") return "OPEN · Awaiting Payment";
+  return status;
+}
+
 export function InvoicesPage() {
+  const { edition } = useEdition();
+  const isSpatialBento = edition === "edition-2";
+
   const invoices = useQuery(api.invoices.listInvoices, {}) as InvoiceListRow[] | undefined;
   const clients = useQuery(api.invoices.listClients, { includeInactive: true }) as
     | InvoiceClient[]
@@ -118,9 +137,12 @@ export function InvoicesPage() {
     | undefined;
   const summary = useQuery(api.invoices.getFinanceSummary, {});
   const upsertClient = useMutation(api.invoices.upsertClient);
+
   const [view, setView] = useState<"invoices" | "clients">("invoices");
+  const [clientsDrawerOpen, setClientsDrawerOpen] = useState(true);
   const [filter, setFilter] = useState<InvoiceFilter>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
+  const [clientSearch, setClientSearch] = useState("");
   const [clientDraft, setClientDraft] = useState<ClientDraft | null>(null);
   const [savingClient, setSavingClient] = useState(false);
 
@@ -155,6 +177,19 @@ export function InvoicesPage() {
       return true;
     });
   }, [filter, invoices, searchQuery]);
+
+  const filteredClients = useMemo(() => {
+    if (!clients) return [];
+    const term = clientSearch.trim().toLowerCase();
+    if (!term) return clients;
+    return clients.filter(
+      (client) =>
+        client.name.toLowerCase().includes(term) ||
+        (client.billingContactName ?? "").toLowerCase().includes(term) ||
+        (client.billingEmail ?? "").toLowerCase().includes(term) ||
+        client.billingAddress.toLowerCase().includes(term)
+    );
+  }, [clientSearch, clients]);
 
   function editClient(client: InvoiceClient) {
     setClientDraft({
@@ -197,286 +232,497 @@ export function InvoicesPage() {
         notes: clientDraft.notes || undefined,
         isActive: clientDraft.isActive,
       });
-      toast.success(clientDraft.clientId ? "Invoice client updated" : "Invoice client created");
+      toast.success(clientDraft.clientId ? "Billing client updated" : "Billing client created");
       setClientDraft(null);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to save invoice client");
+      toast.error(error instanceof Error ? error.message : "Failed to save billing client");
     } finally {
       setSavingClient(false);
     }
   }
 
+  const whisperText =
+    summary && summary.overdueCount > 0
+      ? `${summary.overdueCount} overdue invoice${summary.overdueCount === 1 ? "" : "s"} to review`
+      : summary && summary.openCount > 0
+        ? `${summary.openCount} open awaiting payment`
+        : "Receivables ledger crisp & tidy!";
+
+  const clientDirectoryBlock = (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-lg font-extrabold text-slate-900">
+            Billing Clients Directory
+          </h2>
+          <p className="text-sm text-slate-600">
+            Save bill-to details and map each client to the properties they pay for.
+          </p>
+        </div>
+        <button
+          className="field-button secondary inline-flex items-center gap-2 px-4 text-sm"
+          onClick={() => setClientDraft({ ...EMPTY_CLIENT })}
+          type="button"
+        >
+          <Plus className="h-4 w-4" />
+          Add Client
+        </button>
+      </div>
+
+      <label className="relative block max-w-sm">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <input
+          aria-label="Search billing clients"
+          className="input pl-9 text-sm"
+          onChange={(event) => setClientSearch(event.target.value)}
+          placeholder="Search client, contact, or email..."
+          type="search"
+          value={clientSearch}
+        />
+      </label>
+
+      {clients === undefined ? (
+        <div className="space-y-2.5">
+          <div className="skeleton h-24 rounded-2xl" />
+          <div className="skeleton h-24 rounded-2xl" />
+        </div>
+      ) : filteredClients.length === 0 ? (
+        <ButterflyEmptyState
+          action={
+            clients.length === 0 ? (
+              <button
+                className="field-button primary inline-flex items-center gap-2 px-4 text-sm"
+                onClick={() => setClientDraft({ ...EMPTY_CLIENT })}
+                type="button"
+              >
+                <Users className="h-4 w-4" />
+                Add First Billing Client
+              </button>
+            ) : undefined
+          }
+          description={
+            clients.length === 0
+              ? "Add a billing client and link their properties before creating your first invoice."
+              : "No billing clients match that search query."
+          }
+          eyebrow="Billing Directory"
+          heading={clients.length === 0 ? "No billing clients yet" : "No matching clients"}
+        />
+      ) : (
+        <div className={isSpatialBento && view === "invoices" ? "space-y-2.5" : "grid gap-3 lg:grid-cols-2"}>
+          {filteredClients.map((client) => (
+            <div
+              className="rounded-2xl border border-border bg-white p-4 shadow-2xs transition hover:border-brand-200 hover:shadow-sm"
+              key={client._id}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-bold text-slate-900">{client.name}</p>
+                    {!client.isActive ? (
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
+                        INACTIVE
+                      </span>
+                    ) : null}
+                  </div>
+                  {client.billingContactName ? (
+                    <p className="mt-0.5 text-xs font-semibold text-slate-700">
+                      {client.billingContactName}
+                    </p>
+                  ) : null}
+                  <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-slate-600">
+                    {client.billingAddress}
+                  </p>
+                  {client.billingEmail ? (
+                    <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700">
+                      <Mail className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{client.billingEmail}</span>
+                    </p>
+                  ) : null}
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-slate-600">
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5">
+                      {client.paymentTerms}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2.5 py-0.5 text-brand-700">
+                      <Building2 className="h-3 w-3" />
+                      {client.propertyIds.length} propert
+                      {client.propertyIds.length === 1 ? "y" : "ies"}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  aria-label={`Edit ${client.name}`}
+                  className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-border bg-slate-50 text-slate-600 transition hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700"
+                  onClick={() => editClient(client)}
+                  type="button"
+                >
+                  <Pencil className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="animate-fade-in space-y-5">
-      <section className="rounded-3xl border border-brand-200/70 bg-gradient-to-r from-white via-brand-50/40 to-cyan-50/40 p-5 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-brand-700">
-              Accounts Receivable
-            </p>
-            <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-slate-900">
-              Invoices
-            </h1>
-            <p className="mt-1 text-sm text-slate-600">
-              Build job-backed or manual invoices, save PDFs, and track issued invoices awaiting payment.
-            </p>
+      {/* ── Luminous Receivables Header ── */}
+      <section
+        className={`relative overflow-hidden rounded-3xl border p-5 shadow-sm sm:p-6 ${
+          isSpatialBento
+            ? "border-cyan-200/80 bg-[linear-gradient(135deg,#ffffff_0%,#fdf2f8_45%,#ecfeff_100%)]"
+            : "border-brand-200/80 bg-gradient-to-br from-white via-brand-50/45 to-cyan-50/45"
+        }`}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-12 -top-12 h-44 w-44 rounded-full bg-brand-200/25 blur-2xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-14 left-1/3 h-40 w-40 rounded-full bg-cyan-200/25 blur-2xl"
+        />
+
+        <div className="relative flex flex-wrap items-start justify-between gap-4">
+          <div className="flex items-start gap-3.5 sm:gap-4">
+            <DazzleButterfly
+              interactive
+              mood={summary && summary.overdueCount === 0 ? "flutter" : "idle"}
+              size="md"
+              whisper={whisperText}
+            />
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-border bg-white/90 px-3.5 text-xs font-bold text-slate-700 transition hover:border-brand-300 hover:text-brand-700"
+                  to="/finance"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Finance
+                </Link>
+                <span className="pill-badge">
+                  <Sparkles className="h-3 w-3" />
+                  Accounts Receivable
+                </span>
+              </div>
+              <h1 className="mt-2 font-display text-2xl font-extrabold tracking-tight text-slate-900 sm:text-3xl">
+                Invoices &amp; Client Billing
+              </h1>
+              <p className="mt-1 max-w-2xl text-sm text-slate-600">
+                Draft job-backed or manual invoices, print or save PDFs to deliver externally, and
+                record payments as they arrive.
+              </p>
+            </div>
           </div>
-          <Link className="field-button primary inline-flex items-center px-5 shadow-sm" to="/invoices/new">
-            <FilePlus2 className="mr-2 h-4 w-4" />
-            New Invoice
-          </Link>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              className="field-button secondary inline-flex items-center gap-2 px-4 text-sm"
+              onClick={() => setClientDraft({ ...EMPTY_CLIENT })}
+              type="button"
+            >
+              <Users className="h-4 w-4" />
+              New Client
+            </button>
+            <Link
+              className="field-button primary inline-flex items-center gap-2 px-5 text-sm shadow-sm"
+              to="/invoices/new"
+            >
+              <Plus className="h-4 w-4" />
+              New Invoice Draft
+            </Link>
+          </div>
+        </div>
+
+        {/* Preserved Domain Guardrail Notice */}
+        <div className="relative mt-4 flex items-start gap-2.5 rounded-2xl border border-sky-200/80 bg-white/85 px-3.5 py-2.5 text-xs font-semibold text-slate-700">
+          <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
+          <span>
+            <strong>Manual delivery guardrail:</strong> Marking an invoice <strong>OPEN</strong>{" "}
+            means it is issued and awaiting payment — nothing is emailed, sent, or delivered
+            automatically from here. Use <strong>Print / Save PDF</strong> inside an invoice to
+            share it, and record payments here once received.
+          </span>
         </div>
       </section>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {/* ── 4 Receivables KPI Tiles ── */}
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
-          icon={<CircleDollarSign className="h-5 w-5" />}
-          label="Outstanding"
-          value={formatCurrency(summary?.outstandingAmount)}
           detail={`${summary?.openCount ?? 0} open · issued, awaiting payment`}
+          icon={<CircleDollarSign className="h-5 w-5" />}
+          label="Issued / Open"
+          tone="sky"
+          value={formatCurrency(summary?.outstandingAmount)}
         />
         <MetricCard
+          detail={`${summary?.overdueCount ?? 0} past due date`}
           icon={<Clock3 className="h-5 w-5" />}
           label="Overdue"
-          value={formatCurrency(summary?.overdueAmount)}
-          detail={`${summary?.overdueCount ?? 0} overdue`}
           tone="rose"
+          value={formatCurrency(summary?.overdueAmount)}
         />
         <MetricCard
-          icon={<ReceiptText className="h-5 w-5" />}
-          label="Paid This Month"
-          value={formatCurrency(summary?.paidThisMonthAmount)}
-          detail="Cash received"
-          tone="emerald"
-        />
-        <MetricCard
+          detail="Saved drafts not issued yet"
           icon={<FilePlus2 className="h-5 w-5" />}
           label="Drafts"
+          tone="amber"
           value={String(summary?.draftCount ?? 0)}
-          detail="Not issued yet"
         />
-      </div>
+        <MetricCard
+          detail="Payments recorded on invoices this month"
+          icon={<CheckCircle2 className="h-5 w-5" />}
+          label="Recorded Paid This Month"
+          tone="emerald"
+          value={formatCurrency(summary?.paidThisMonthAmount)}
+        />
+      </section>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
-        <div className="flex gap-2">
+      {/* ── Segmented View Switcher ── */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-white p-2 shadow-2xs">
+        <div className="flex flex-wrap gap-1.5" role="tablist">
           <button
-            className={`border-b-2 px-4 py-2.5 text-sm font-bold transition ${
+            aria-selected={view === "invoices"}
+            className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-sm font-bold transition ${
               view === "invoices"
-                ? "border-brand-700 text-brand-700"
-                : "border-transparent text-slate-500 hover:text-slate-700"
+                ? "bg-brand-700 text-white shadow-2xs"
+                : "bg-slate-50 text-slate-600 hover:bg-brand-50 hover:text-brand-700"
             }`}
             onClick={() => setView("invoices")}
+            role="tab"
             type="button"
           >
-            <ReceiptText className="mr-2 inline-block h-4 w-4" />
-            Invoices
+            <ReceiptText className="h-4 w-4" />
+            Invoices Ledger
             {invoices ? (
-              <span className="ml-2 rounded-full bg-brand-50 px-2 py-0.5 text-xs font-bold text-brand-700">
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-extrabold tabular-nums ${
+                  view === "invoices"
+                    ? "bg-white/20 text-white"
+                    : "bg-brand-50 text-brand-700"
+                }`}
+              >
                 {invoices.length}
               </span>
             ) : null}
           </button>
           <button
-            className={`border-b-2 px-4 py-2.5 text-sm font-bold transition ${
+            aria-selected={view === "clients"}
+            className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-sm font-bold transition ${
               view === "clients"
-                ? "border-brand-700 text-brand-700"
-                : "border-transparent text-slate-500 hover:text-slate-700"
+                ? "bg-brand-700 text-white shadow-2xs"
+                : "bg-slate-50 text-slate-600 hover:bg-brand-50 hover:text-brand-700"
             }`}
             onClick={() => setView("clients")}
+            role="tab"
             type="button"
           >
-            <Users className="mr-2 inline-block h-4 w-4" />
-            Invoice Clients
+            <Users className="h-4 w-4" />
+            Billing Clients Directory
             {clients ? (
-              <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-bold text-slate-700">
+              <span
+                className={`rounded-full px-2 py-0.5 text-xs font-extrabold tabular-nums ${
+                  view === "clients"
+                    ? "bg-white/20 text-white"
+                    : "bg-slate-200/80 text-slate-700"
+                }`}
+              >
                 {clients.length}
               </span>
             ) : null}
           </button>
         </div>
-      </div>
 
+        {isSpatialBento && view === "invoices" ? (
+          <button
+            aria-expanded={clientsDrawerOpen}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-border bg-slate-50 px-3.5 text-xs font-bold text-slate-700 transition hover:border-brand-300 hover:text-brand-700"
+            onClick={() => setClientsDrawerOpen((current) => !current)}
+            type="button"
+          >
+            <Users className="h-4 w-4" />
+            {clientsDrawerOpen ? "Hide Client Dock" : "Show Client Dock"}
+            {clientsDrawerOpen ? (
+              <ChevronUp className="h-4 w-4" />
+            ) : (
+              <ChevronDown className="h-4 w-4" />
+            )}
+          </button>
+        ) : null}
+      </section>
+
+      {/* ── Main Content ── */}
       {view === "invoices" ? (
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-white p-3 shadow-2xs">
-            <div className="flex flex-wrap gap-1.5">
-              {(["ALL", "DRAFT", "OPEN", "OVERDUE", "PAID", "VOID"] as InvoiceFilter[]).map(
-                (status) => (
-                  <button
-                    className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${
-                      filter === status
-                        ? "border-brand-700 bg-brand-700 text-white shadow-2xs"
-                        : "border-border bg-slate-50 text-slate-600 hover:border-brand-300 hover:text-brand-700"
-                    }`}
-                    key={status}
-                    onClick={() => setFilter(status)}
-                    type="button"
-                  >
-                    {status} ({statusCounts[status]})
-                  </button>
-                )
-              )}
-            </div>
-            <label className="relative min-w-[220px] flex-1 sm:max-w-xs">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                aria-label="Search invoices"
-                className="input min-h-[38px] py-1.5 pl-9 text-sm"
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search # or client..."
-                type="search"
-                value={searchQuery}
-              />
-            </label>
-          </div>
-
-          {invoices === undefined ? (
-            <div className="space-y-2">
-              <div className="skeleton h-20 rounded-2xl" />
-              <div className="skeleton h-20 rounded-2xl" />
-            </div>
-          ) : filteredInvoices.length === 0 ? (
-            <EmptyState
-              icon={<ReceiptText className="h-8 w-8" />}
-              heading={
-                searchQuery.trim().length > 0
-                  ? "No invoices match your search"
-                  : filter === "ALL"
-                    ? "No invoices yet"
-                    : `No ${filter.toLowerCase()} invoices`
-              }
-              description="Create a manual invoice or start one from an approved job in History."
-            />
-          ) : (
-            <div className="space-y-2.5">
-              {filteredInvoices.map((invoice) => (
-                <Link
-                  className={`group block rounded-2xl border border-border border-l-4 bg-white p-4 shadow-2xs transition hover:border-brand-300 hover:shadow-sm ${statusLeftBorder(
-                    invoice.displayStatus
-                  )}`}
-                  key={invoice._id}
-                  to={`/invoices/${invoice._id}`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <p className="font-bold text-slate-900">Invoice #{invoice.invoiceNumber}</p>
-                        <span
-                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusTone(
-                            invoice.displayStatus
-                          )}`}
-                        >
-                          {invoice.displayStatus}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-sm font-semibold text-slate-700">
-                        {invoice.clientName}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        Issued {formatDate(invoice.issueDate)} · Due {formatDate(invoice.dueDate)} ·{" "}
-                        {invoice.lineCount} item{invoice.lineCount === 1 ? "" : "s"}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-3">
-                      <p className="text-xl font-black tabular-nums text-slate-900">
-                        {formatCurrency(invoice.total)}
-                      </p>
-                      <ChevronRight className="h-4 w-4 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-brand-700" />
-                    </div>
-                  </div>
-                </Link>
-              ))}
-            </div>
-          )}
-        </section>
-      ) : (
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-bold">Invoice Client Directory</h2>
-              <p className="text-sm text-slate-600">
-                Save bill-to details and map each client to the properties they pay for.
-              </p>
-            </div>
-            <button
-              className="field-button secondary px-4"
-              onClick={() => setClientDraft({ ...EMPTY_CLIENT })}
-              type="button"
-            >
-              <Users className="mr-2 h-4 w-4" />
-              Add Client
-            </button>
-          </div>
-
-          {clients === undefined ? (
-            <div className="skeleton h-28 rounded-2xl" />
-          ) : clients.length === 0 ? (
-            <EmptyState
-              icon={<Users className="h-8 w-8" />}
-              heading="No invoice clients yet"
-              description="Add a billing client before creating the first invoice."
-            />
-          ) : (
-            <div className="grid gap-3 lg:grid-cols-2">
-              {clients.map((client) => (
-                <div className="rounded-2xl border border-border bg-white p-4" key={client._id}>
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <p className="font-bold">{client.name}</p>
-                        {!client.isActive ? (
-                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
-                            INACTIVE
-                          </span>
-                        ) : null}
-                      </div>
-                      <p className="mt-1 whitespace-pre-line text-sm text-slate-600">
-                        {client.billingAddress}
-                      </p>
-                      <p className="mt-2 text-xs text-slate-500">
-                        {client.paymentTerms} · {client.propertyIds.length} propert
-                        {client.propertyIds.length === 1 ? "y" : "ies"}
-                      </p>
-                    </div>
+        <div
+          className={
+            isSpatialBento && clientsDrawerOpen
+              ? "grid gap-4 xl:grid-cols-12"
+              : "space-y-4"
+          }
+        >
+          <section
+            className={`space-y-4 ${
+              isSpatialBento && clientsDrawerOpen ? "xl:col-span-8" : ""
+            }`}
+          >
+            {/* Status Filter Pills + Search */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-white p-3 shadow-2xs">
+              <div className="flex flex-wrap gap-1.5">
+                {(["ALL", "DRAFT", "OPEN", "OVERDUE", "PAID", "VOID"] as InvoiceFilter[]).map(
+                  (status) => (
                     <button
-                      aria-label={`Edit ${client.name}`}
-                      className="rounded-xl border border-border p-2 text-slate-600 hover:bg-brand-50 hover:text-brand-700"
-                      onClick={() => editClient(client)}
+                      className={`min-h-[44px] rounded-full border px-3.5 text-xs font-bold transition ${
+                        filter === status
+                          ? "border-brand-700 bg-brand-700 text-white shadow-2xs"
+                          : "border-border bg-slate-50 text-slate-600 hover:border-brand-300 hover:text-brand-700"
+                      }`}
+                      key={status}
+                      onClick={() => setFilter(status)}
                       type="button"
                     >
-                      <Pencil className="h-4 w-4" />
+                      {status}{" "}
+                      <span className="tabular-nums opacity-80">({statusCounts[status]})</span>
                     </button>
-                  </div>
-                </div>
-              ))}
+                  )
+                )}
+              </div>
+              <label className="relative min-w-[220px] flex-1 sm:max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  aria-label="Search invoices"
+                  className="input pl-9 text-sm"
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder="Search # or client..."
+                  type="search"
+                  value={searchQuery}
+                />
+              </label>
             </div>
-          )}
+
+            {invoices === undefined ? (
+              <div className="space-y-2.5">
+                <div className="skeleton h-24 rounded-2xl" />
+                <div className="skeleton h-24 rounded-2xl" />
+                <div className="skeleton h-24 rounded-2xl" />
+              </div>
+            ) : filteredInvoices.length === 0 ? (
+              <ButterflyEmptyState
+                action={
+                  <Link
+                    className="field-button primary inline-flex items-center gap-2 px-4 text-sm"
+                    to="/invoices/new"
+                  >
+                    <Plus className="h-4 w-4" />
+                    New Invoice Draft
+                  </Link>
+                }
+                description="Create a manual invoice draft or import approved completed jobs for any billing client."
+                eyebrow="Receivables"
+                heading={
+                  searchQuery.trim().length > 0
+                    ? "No invoices match your search"
+                    : filter === "ALL"
+                      ? "No invoices yet"
+                      : `No ${filter.toLowerCase()} invoices`
+                }
+              />
+            ) : (
+              <div className="space-y-2.5">
+                {filteredInvoices.map((invoice) => (
+                  <Link
+                    className={`group block rounded-2xl border border-border border-l-4 bg-white p-4 shadow-2xs transition hover:border-brand-300 hover:shadow-sm ${statusLeftBorder(
+                      invoice.displayStatus
+                    )}`}
+                    key={invoice._id}
+                    to={`/invoices/${invoice._id}`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-extrabold text-slate-900">
+                            Invoice #{invoice.invoiceNumber}
+                          </p>
+                          <span
+                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusTone(
+                              invoice.displayStatus
+                            )}`}
+                          >
+                            {statusDisplayLabel(invoice.displayStatus)}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-sm font-bold text-slate-700">
+                          {invoice.clientName}
+                        </p>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Issued {formatDate(invoice.issueDate)} &middot; Due{" "}
+                          {formatDate(invoice.dueDate)} &middot; {invoice.lineCount} item
+                          {invoice.lineCount === 1 ? "" : "s"}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="text-right">
+                          <p className="text-xl font-black tabular-nums text-slate-900">
+                            {formatCurrency(invoice.total)}
+                          </p>
+                          <span className="text-[11px] font-bold text-brand-700 opacity-0 transition group-hover:opacity-100">
+                            Open studio
+                          </span>
+                        </div>
+                        <ChevronRight className="h-5 w-5 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-brand-700" />
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {isSpatialBento && clientsDrawerOpen ? (
+            <aside className="rounded-3xl border border-border bg-white/95 p-4 shadow-2xs xl:col-span-4">
+              {clientDirectoryBlock}
+            </aside>
+          ) : null}
+        </div>
+      ) : (
+        <section className="rounded-3xl border border-border bg-white p-4 shadow-2xs sm:p-5">
+          {clientDirectoryBlock}
         </section>
       )}
 
+      {/* ── Billing Client Editor Modal ── */}
       {clientDraft ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl">
+        <div
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          role="dialog"
+        >
+          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-3xl overflow-y-auto rounded-3xl border border-brand-100 bg-white p-5 shadow-2xl sm:p-6">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-xl font-bold">
-                  {clientDraft.clientId ? "Edit Invoice Client" : "Add Invoice Client"}
+                <p className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-brand-700">
+                  Billing Client
+                </p>
+                <h2 className="mt-0.5 font-display text-xl font-extrabold text-slate-900">
+                  {clientDraft.clientId ? "Edit Billing Client" : "Add Billing Client"}
                 </h2>
                 <p className="text-sm text-slate-600">
                   These details become the bill-to snapshot on each saved invoice.
                 </p>
               </div>
               <button
-                className="field-button ghost px-3"
+                aria-label="Close client editor"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border bg-slate-50 text-slate-600 transition hover:bg-brand-50 hover:text-brand-700"
                 onClick={() => setClientDraft(null)}
                 type="button"
               >
-                Close
+                <X className="h-5 w-5" />
               </button>
             </div>
 
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <label className="text-sm font-medium text-slate-700">
+              <label className="text-sm font-semibold text-slate-700">
                 Client / Company Name
                 <input
                   className="input mt-1"
@@ -488,7 +734,7 @@ export function InvoicesPage() {
                   value={clientDraft.name}
                 />
               </label>
-              <label className="text-sm font-medium text-slate-700">
+              <label className="text-sm font-semibold text-slate-700">
                 Billing Contact
                 <input
                   className="input mt-1"
@@ -500,7 +746,7 @@ export function InvoicesPage() {
                   value={clientDraft.billingContactName}
                 />
               </label>
-              <label className="text-sm font-medium text-slate-700">
+              <label className="text-sm font-semibold text-slate-700">
                 Billing Email
                 <input
                   className="input mt-1"
@@ -513,7 +759,7 @@ export function InvoicesPage() {
                   value={clientDraft.billingEmail}
                 />
               </label>
-              <label className="text-sm font-medium text-slate-700">
+              <label className="text-sm font-semibold text-slate-700">
                 Payment Terms
                 <input
                   className="input mt-1"
@@ -525,7 +771,7 @@ export function InvoicesPage() {
                   value={clientDraft.paymentTerms}
                 />
               </label>
-              <label className="text-sm font-medium text-slate-700 sm:col-span-2">
+              <label className="text-sm font-semibold text-slate-700 sm:col-span-2">
                 Billing Address
                 <textarea
                   className="input mt-1 min-h-24"
@@ -538,7 +784,7 @@ export function InvoicesPage() {
                   value={clientDraft.billingAddress}
                 />
               </label>
-              <label className="text-sm font-medium text-slate-700">
+              <label className="text-sm font-semibold text-slate-700">
                 Default Due Days
                 <input
                   className="input mt-1"
@@ -552,7 +798,7 @@ export function InvoicesPage() {
                   value={clientDraft.defaultDueDays}
                 />
               </label>
-              <label className="flex items-center gap-2 self-end rounded-xl border border-border p-3 text-sm font-semibold">
+              <label className="flex min-h-[44px] items-center gap-3 self-end rounded-xl border border-border bg-slate-50 px-3.5 py-2.5 text-sm font-bold text-slate-800">
                 <input
                   checked={clientDraft.isActive}
                   onChange={(event) =>
@@ -562,27 +808,30 @@ export function InvoicesPage() {
                   }
                   type="checkbox"
                 />
-                Active invoice client
+                Active billing client
               </label>
             </div>
 
-            <div className="mt-4">
+            <div className="mt-5">
               <p className="flex items-center gap-2 text-sm font-bold text-slate-800">
-                <Building2 className="h-4 w-4" />
+                <Building2 className="h-4 w-4 text-brand-700" />
                 Client Properties
               </p>
               <p className="text-xs text-slate-500">
-                Approved jobs from these properties can be attached to this client&apos;s invoices.
+                Approved completed jobs from these properties can be imported onto this client&apos;s
+                invoices.
               </p>
-              <div className="mt-2 grid max-h-56 gap-2 overflow-y-auto rounded-2xl border border-border p-3 sm:grid-cols-2">
+              <div className="mt-2 grid max-h-56 gap-2 overflow-y-auto rounded-2xl border border-border bg-slate-50/70 p-3 sm:grid-cols-2">
                 {properties?.map((property) => {
                   const belongsElsewhere =
                     property.assignedClientId !== undefined &&
                     property.assignedClientId !== clientDraft.clientId;
                   return (
                     <label
-                      className={`flex items-start gap-2 rounded-xl p-2 text-sm ${
-                        belongsElsewhere ? "bg-slate-100 text-slate-400" : "hover:bg-brand-50"
+                      className={`flex items-start gap-2.5 rounded-xl border p-2.5 text-sm transition ${
+                        belongsElsewhere
+                          ? "border-transparent bg-slate-100 text-slate-400"
+                          : "border-transparent bg-white hover:border-brand-200 hover:bg-brand-50/40"
                       }`}
                       key={property._id}
                     >
@@ -602,12 +851,14 @@ export function InvoicesPage() {
                         }
                         type="checkbox"
                       />
-                      <span>
-                        <span className="block font-semibold">{property.name}</span>
-                        <span className="block text-xs">{property.clientLabel ?? property.address}</span>
+                      <span className="min-w-0">
+                        <span className="block font-bold text-slate-900">{property.name}</span>
+                        <span className="block truncate text-xs text-slate-500">
+                          {property.clientLabel ?? property.address}
+                        </span>
                         {belongsElsewhere ? (
-                          <span className="block text-[11px] font-semibold">
-                            Assigned to another invoice client
+                          <span className="block text-[11px] font-semibold text-amber-700">
+                            Assigned to another billing client
                           </span>
                         ) : null}
                       </span>
@@ -617,7 +868,7 @@ export function InvoicesPage() {
               </div>
             </div>
 
-            <label className="mt-4 block text-sm font-medium text-slate-700">
+            <label className="mt-4 block text-sm font-semibold text-slate-700">
               Internal Notes
               <textarea
                 className="input mt-1 min-h-20"
@@ -630,9 +881,9 @@ export function InvoicesPage() {
               />
             </label>
 
-            <div className="mt-5 flex justify-end gap-2">
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button
-                className="field-button ghost px-4"
+                className="field-button ghost px-4 text-sm"
                 disabled={savingClient}
                 onClick={() => setClientDraft(null)}
                 type="button"
@@ -640,7 +891,7 @@ export function InvoicesPage() {
                 Cancel
               </button>
               <button
-                className="field-button primary px-4"
+                className="field-button primary px-5 text-sm"
                 disabled={savingClient}
                 onClick={() => void handleSaveClient()}
                 type="button"
@@ -666,28 +917,43 @@ function MetricCard({
   label: string;
   value: string;
   detail: string;
-  tone?: "brand" | "rose" | "emerald";
+  tone?: "brand" | "sky" | "rose" | "amber" | "emerald";
 }) {
-  const toneClass =
-    tone === "rose"
-      ? "bg-rose-50 text-rose-700"
-      : tone === "emerald"
-        ? "bg-emerald-50 text-emerald-700"
-        : "bg-brand-50 text-brand-700";
-  const borderClass =
-    tone === "rose"
-      ? "border-rose-200/80"
-      : tone === "emerald"
-        ? "border-emerald-200/80"
-        : "border-brand-200/80";
+  const toneStyles = {
+    brand: {
+      card: "border-brand-200/80",
+      badge: "bg-brand-50 text-brand-700",
+    },
+    sky: {
+      card: "border-sky-200/80",
+      badge: "bg-sky-50 text-sky-700",
+    },
+    rose: {
+      card: "border-rose-200/80",
+      badge: "bg-rose-50 text-rose-700",
+    },
+    amber: {
+      card: "border-amber-200/80",
+      badge: "bg-amber-50 text-amber-700",
+    },
+    emerald: {
+      card: "border-emerald-200/80",
+      badge: "bg-emerald-50 text-emerald-700",
+    },
+  }[tone];
+
   return (
-    <div className={`rounded-2xl border bg-white p-4 shadow-2xs transition hover:shadow-sm ${borderClass}`}>
+    <div
+      className={`rounded-2xl border bg-white p-4 shadow-2xs transition hover:shadow-sm ${toneStyles.card}`}
+    >
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-bold uppercase tracking-wider text-slate-500">{label}</p>
-        <div className={`inline-flex rounded-xl p-2 ${toneClass}`}>{icon}</div>
+        <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+          {label}
+        </p>
+        <div className={`inline-flex rounded-xl p-2 ${toneStyles.badge}`}>{icon}</div>
       </div>
       <p className="mt-2.5 text-2xl font-black tabular-nums text-slate-900">{value}</p>
-      <p className="mt-1 text-xs text-slate-500">{detail}</p>
+      <p className="mt-1 text-xs leading-snug text-slate-500">{detail}</p>
     </div>
   );
 }

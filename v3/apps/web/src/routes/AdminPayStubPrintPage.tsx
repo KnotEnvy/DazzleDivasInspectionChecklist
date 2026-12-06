@@ -4,6 +4,7 @@ import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import { ArrowLeft, Printer } from "lucide-react";
+import { DazzleButterfly } from "@/components/DazzleButterfly";
 import { PayStubDocument } from "@/components/PayStubDocument";
 import { getPayStubPeriod, type WorkerPayEntry } from "@/lib/payHistory";
 
@@ -75,15 +76,18 @@ export function AdminPayStubPrintPage() {
   return (
     <div className="pay-stub-print-page min-h-screen bg-slate-100 p-3 sm:p-6">
       <div className="no-print mx-auto mb-4 flex max-w-[8.5in] flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-white p-3 shadow-sm">
-        <Link className="field-button secondary px-4" to="/finance">
+        <Link className="field-button secondary min-h-[44px] px-4" to="/finance">
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back to Finance
         </Link>
-        <div className="text-center">
-          <p className="text-sm font-bold">Employee {period.label} Pay Stub</p>
-          <p className="text-xs text-slate-500">Choose Save as PDF in the print destination to keep a copy.</p>
+        <div className="flex items-center gap-2.5">
+          <DazzleButterfly size="xs" />
+          <div className="text-center">
+            <p className="text-sm font-bold">Employee {period.label} Pay Stub</p>
+            <p className="text-xs text-slate-500">Choose Save as PDF in the print destination to keep a copy.</p>
+          </div>
         </div>
-        <button className="field-button primary px-4" onClick={() => window.print()} type="button">
+        <button className="field-button primary min-h-[44px] px-4" onClick={() => window.print()} type="button">
           <Printer className="mr-2 h-4 w-4" />
           Print / Save PDF
         </button>

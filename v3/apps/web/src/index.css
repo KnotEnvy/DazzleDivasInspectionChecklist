@@ -563,6 +563,8 @@ button.surface-card:hover,
 
 /* ─────────────────────────────  Inputs  ───────────────────────────── */
 
+/* Layered so Tailwind utilities (pl-10, w-32, …) override the defaults. */
+@layer components {
 .input {
   width: 100%;
   border-radius: 12px;
@@ -594,6 +596,7 @@ button.surface-card:hover,
 .input:disabled {
   background: #f8fafc;
   color: #64748b;
+}
 }
 
 input[type="checkbox"] {

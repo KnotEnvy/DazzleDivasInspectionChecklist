@@ -4,8 +4,11 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
 import toast from "react-hot-toast";
-import { Mail, Trash2, Users } from "lucide-react";
+import { AlertCircle, ArrowRight, CalendarClock, ChevronDown, Inbox, Mail, Search, Send, Trash2, UserPlus, Users } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
+import { DazzleButterfly } from "@/components/DazzleButterfly";
+import type { MailboxesStatus } from "@/components/WorkOrderDesk";
+import { useEdition } from "@/editions/EditionContext";
 
 type AdminStats = {
   users: number;
@@ -15,6 +18,8 @@ type AdminStats = {
 };
 
 type UserRole = "ADMIN" | "CLEANER" | "INSPECTOR";
+const staffFilters = ["All", "Cleaners", "Inspectors", "Admins", "Invite Pending", "Inactive"] as const;
+type StaffFilter = typeof staffFilters[number];
 type PasswordSetupStatus = "SELF_SIGNUP" | "ADMIN_BOOTSTRAP" | "INVITED" | "PASSWORD_SET";
 
 type AdminUser = {
@@ -78,6 +83,12 @@ function onboardingTone(status?: PasswordSetupStatus) {
 }
 
 export function AdminPage() {
+  const { edition } = useEdition();
+  const spatial = edition === "edition-2";
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<StaffFilter>("All");
+  const [celebration, setCelebration] = useState(0);
+  const celebrate = () => setCelebration(count => count + 1);
   const stats = useQuery(api.admin.stats) as AdminStats | undefined;
   const users = useQuery(api.users.list) as AdminUser[] | undefined;
   const payProfiles = useQuery(api.finance.listWorkerPayProfiles) as WorkerPayProfile[] | undefined;
@@ -86,6 +97,8 @@ export function AdminPage() {
   const upsertWorkerPayProfile = useMutation(api.finance.upsertWorkerPayProfile);
   const createStaffAccount = useAction(api.users.createStaffAccount);
   const resendStaffInvite = useAction(api.users.resendStaffInvite);
+  const sendScheduleBrief = useAction(api.users.sendStaffScheduleBrief);
+  const [sendingBriefId, setSendingBriefId] = useState<Id<"users"> | null>(null);
 
   const [savingUserId, setSavingUserId] = useState<Id<"users"> | null>(null);
   const [creatingUser, setCreatingUser] = useState(false);
@@ -97,6 +110,25 @@ export function AdminPage() {
   const sortedUsers = useMemo(() => {
     return (users ?? []).slice().sort((a, b) => a.email.localeCompare(b.email));
   }, [users]);
+
+  const visibleUsers = sortedUsers.filter(user => {
+    const query = search.trim().toLowerCase();
+    const matchesSearch = !query || `${user.name} ${user.email}`.toLowerCase().includes(query);
+    return matchesSearch && (filter === "All" || (filter === "Cleaners" && user.role === "CLEANER") || (filter === "Inspectors" && user.role === "INSPECTOR") || (filter === "Admins" && user.role === "ADMIN") || (filter === "Invite Pending" && user.passwordSetupStatus === "INVITED") || (filter === "Inactive" && !user.isActive));
+  });
+
+  async function handleScheduleBrief(user: AdminUser) {
+    setSendingBriefId(user._id);
+    try {
+      const result = await sendScheduleBrief({ userId: user._id });
+      if (result.ok) {
+        toast.success(result.message || `Schedule brief sent to ${user.email}`);
+        celebrate();
+      } else toast.error(result.message || "Schedule brief could not be sent");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to send schedule brief");
+    } finally { setSendingBriefId(null); }
+  }
 
   const payProfileByUserRole = useMemo(() => {
     return new Map(
@@ -158,6 +190,7 @@ export function AdminPage() {
         isActive: String(formData.get("status") ?? "ACTIVE") === "ACTIVE",
       })) as StaffInviteResult;
       form.reset();
+      celebrate();
       toast.success(
         result.inviteSent ? "Staff account created and invite sent" : "Staff account created"
       );
@@ -226,19 +259,26 @@ export function AdminPage() {
 
   return (
     <div className="animate-fade-in space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold">Admin Console</h1>
-        <p className="text-sm text-slate-600">
-          Starter controls for operations, staffing, onboarding, and worker pay setup.
-        </p>
-      </div>
-
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Card label="Users" value={stats?.users} />
-        <Card label="Active Properties" value={stats?.activeProperties} />
-        <Card label="In Progress" value={stats?.activeInspections} />
-        <Card label="Completed" value={stats?.completedInspections} />
-      </section>
+      <header className={spatial ? "space-y-5 rounded-3xl border border-cyan-200 bg-gradient-to-br from-cyan-50 via-white to-brand-50 p-5 shadow-sm sm:p-6" : "space-y-4 rounded-2xl border border-brand-200 bg-white p-4 shadow-sm"}>
+        <div className="flex items-center gap-4">
+          <DazzleButterfly interactive size={spatial ? "lg" : "md"} celebrateKey={celebration} />
+          <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-700">Staff operations</p>
+            <h1 className="text-2xl font-bold text-slate-900">Team &amp; Communications Command Center</h1>
+            <p className="mt-1 text-sm text-slate-600">Invite your team, manage pay profiles, and check email delivery.</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+          <Card label="Total Staff" value={users?.length} />
+          <Card label="Cleaners" value={users?.filter(user => user.role === "CLEANER").length} />
+          <Card label="Inspectors" value={users?.filter(user => user.role === "INSPECTOR").length} />
+          <Card label="Active Properties" value={stats?.activeProperties} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4">
+          <label className="relative min-w-0 grow"><span className="sr-only">Search staff by name or email</span><Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"/><input type="search" value={search} onChange={event => setSearch(event.target.value)} className="input !pl-9" placeholder="Search name or email" /></label>
+          <div role="group" aria-label="Filter staff" className="flex flex-wrap gap-1">{staffFilters.map(item => <button type="button" key={item} aria-pressed={filter === item} onClick={() => setFilter(item)} className={filter === item ? "min-h-[44px] rounded-full bg-brand-700 px-3 text-xs font-bold text-white" : "min-h-[44px] rounded-full border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"}>{item}</button>)}</div>
+          <a href="#team-roster" className="inline-flex min-h-[44px] items-center gap-1 text-sm font-semibold text-brand-700">View team{users && ` (${visibleUsers.length})`} <ArrowRight aria-hidden className="h-4 w-4" /></a>
+        </div>
+      </header>
 
       <section className="rounded-2xl border border-border bg-white p-4">
         <div className="mb-3">
@@ -265,9 +305,9 @@ export function AdminPage() {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-border bg-white p-4">
+      <details className="group rounded-2xl border border-brand-200 bg-gradient-to-r from-brand-50 to-white p-4 shadow-sm">
+        <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between gap-3 font-bold text-brand-800"><span className="flex items-center gap-2"><UserPlus className="h-5 w-5" aria-hidden />Invite New Team Member</span><ChevronDown className="h-5 w-5 transition-transform group-open:rotate-180" aria-hidden /></summary>
         <div className="mb-4">
-          <h2 className="text-lg font-bold">Invite Staff User</h2>
           <p className="text-sm text-slate-600">
             Create cleaner, inspector, and admin accounts, then email a password setup link instead of sharing temporary credentials manually.
           </p>
@@ -317,10 +357,12 @@ export function AdminPage() {
             </button>
           </div>
         </form>
-      </section>
+      </details>
 
-      <section className="rounded-2xl border border-border bg-white p-4">
-        <h2 className="mb-2 text-lg font-bold">Users</h2>
+      <CommunicationsCenter spatial={spatial} onSent={celebrate} />
+
+      <section id="team-roster" className="scroll-mt-20 space-y-3">
+        <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-700">People &amp; pay</p><h2 className="text-xl font-bold">Team roster</h2></div>
 
         {users === undefined ? (
           <div className="space-y-3">
@@ -328,26 +370,25 @@ export function AdminPage() {
             <div className="skeleton h-16 rounded-xl" />
             <div className="skeleton h-16 rounded-xl" />
           </div>
-        ) : sortedUsers.length === 0 ? (
+        ) : visibleUsers.length === 0 ? (
           <EmptyState
             icon={<Users className="h-8 w-8" />}
-            heading="No staff accounts yet"
-            description="Create your first staff account using the form above."
+            heading={sortedUsers.length ? "No matching team members" : "No staff accounts yet"}
+            description={sortedUsers.length ? "Change the role filter or search by a different name or email." : "Open Invite New Team Member to create your first staff account."}
           />
         ) : (
-          <div className="space-y-2">
-            {sortedUsers.map((user) => {
+          <div className={spatial ? "grid items-start gap-3 xl:grid-cols-2" : "grid gap-3"}>
+            {visibleUsers.map((user) => {
               const payProfile =
                 user.role === "CLEANER" || user.role === "INSPECTOR"
                   ? payProfileByUserRole.get(`${user._id}:${user.role}`)
                   : undefined;
 
               return (
-                <div key={user._id} className="rounded-xl border border-border p-3">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <article key={user._id} className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm [&_button]:min-h-[44px] [&_input]:min-h-[44px] [&_select]:min-h-[44px]">
+                  <div className="grid gap-3">
                     <div className="min-w-0 flex-1">
-                      <p className="font-semibold">{user.name}</p>
-                      <p className="truncate text-sm text-slate-600">{user.email}</p>
+                      <div className="flex items-center gap-3"><span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-brand-100 to-cyan-100 font-bold text-brand-800">{user.name.trim().split(/\s+/).slice(0, 2).map(part => part.charAt(0)).join('').toUpperCase() || user.email.charAt(0).toUpperCase()}</span><div className="min-w-0"><h3 className="font-bold text-slate-900">{user.name}</h3><p className="break-all text-sm text-slate-600">{user.email}</p></div></div>
                       <div className="mt-1 flex flex-wrap gap-1.5">
                         <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                           user.role === "ADMIN"
@@ -373,7 +414,7 @@ export function AdminPage() {
                         {user.inviteSentAt ? ` | invite sent ${new Date(user.inviteSentAt).toLocaleString()}` : ""}
                       </p>
                       {user.inviteDeliveryError ? (
-                        <p className="mt-1 text-xs text-rose-600">Last invite error: {user.inviteDeliveryError}</p>
+                        <p className="mt-2 flex items-start gap-2 break-words rounded-lg border border-rose-200 bg-rose-50 p-2 text-xs text-rose-800"><AlertCircle className="h-4 w-4 shrink-0" aria-hidden />Last invite error: {user.inviteDeliveryError}</p>
                       ) : null}
 
                       {user.role === "CLEANER" || user.role === "INSPECTOR" ? (
@@ -474,6 +515,7 @@ export function AdminPage() {
                           {sendingInviteUserId === user._id ? "Sending..." : "Resend Invite"}
                         </button>
                       ) : null}
+                      {user.isActive && (user.role === "CLEANER" || user.role === "INSPECTOR") && <button type="button" className="field-button secondary col-span-2 inline-flex items-center justify-center gap-2 px-4 text-sm" disabled={sendingBriefId !== null} onClick={() => void handleScheduleBrief(user)}><CalendarClock className="h-4 w-4" aria-hidden />{sendingBriefId === user._id ? "Sending brief…" : "Send Schedule Brief"}</button>}
                       {!user.isActive && deleteCandidateId !== user._id ? (
                         <button
                           className="field-button danger col-span-2 inline-flex items-center justify-center gap-2 px-4 sm:col-span-1"
@@ -511,7 +553,7 @@ export function AdminPage() {
                       ) : null}
                     </div>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
@@ -519,6 +561,66 @@ export function AdminPage() {
       </section>
     </div>
   );
+}
+
+function ConnectionBadge({ configured }: { configured?: boolean }) {
+  const tone = configured === undefined ? "bg-slate-100 text-slate-600" : configured ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800";
+  return <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${tone}`}><span aria-hidden className="h-1.5 w-1.5 rounded-full bg-current" />{configured === undefined ? "Checking…" : configured ? "Configured" : "Setup needed"}</span>;
+}
+
+function CommunicationsCenter({ spatial, onSent }: { spatial: boolean; onSent: () => void }) {
+  const status = useQuery(api.workOrderUpdates.mailboxesStatus, {}) as MailboxesStatus | undefined;
+  const sendTest = useAction(api.users.sendResendTestEmail);
+  const [sending, setSending] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const resend = status?.resend;
+  const privateEmail = status?.privateEmail;
+  async function handleSend(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const toEmail = String(new FormData(event.currentTarget).get("toEmail") ?? "").trim();
+    setSending(true);
+    setFeedback(null);
+    try {
+      const result = await sendTest(toEmail ? { toEmail } : {});
+      setFeedback({ ok: result.ok, message: result.message || (result.ok ? `Test email sent to ${result.recipientEmail}.` : "Test email could not be sent.") });
+      if (result.ok) onSent();
+    } catch (error) {
+      setFeedback({ ok: false, message: error instanceof Error ? error.message : "Could not send test email." });
+    } finally { setSending(false); }
+  }
+
+  const inboxLink = <Link className="mt-auto inline-flex min-h-[44px] items-center gap-1 text-sm font-bold text-brand-700 hover:underline" to="/admin/inbox">Open work order inbox <ArrowRight className="h-4 w-4" aria-hidden /></Link>;
+  return <section aria-labelledby="communications-title" className="space-y-3">
+    <div><p className="text-xs font-bold uppercase tracking-[0.18em] text-cyan-700">Communications center</p><h2 id="communications-title" className="text-xl font-bold text-slate-900">Email channels &amp; delivery</h2></div>
+    <div className={spatial ? "grid gap-3 md:grid-cols-2 xl:grid-cols-[1.4fr_1fr_1fr]" : "grid gap-3 md:grid-cols-2"}>
+      <article className={spatial ? "min-w-0 rounded-2xl border border-brand-200 bg-gradient-to-br from-brand-50 to-white p-4 shadow-sm md:col-span-2 xl:col-span-1" : "min-w-0 rounded-2xl border border-brand-200 bg-white p-4 md:col-span-2"}>
+        <div className="flex flex-wrap items-center justify-between gap-2"><Send className="h-5 w-5 text-brand-700" aria-hidden /><ConnectionBadge configured={resend?.configured} /></div>
+        <h3 className="mt-2 font-bold text-slate-900">ResendJS Transactional Email</h3>
+        <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 break-words text-sm text-slate-700">
+          <dt className="font-semibold">RESEND_API_KEY</dt><dd>{!resend ? "Checking…" : resend.configured ? "Configured" : "Not configured"}</dd>
+          <dt className="font-semibold">From</dt><dd>{resend?.fromEmail ?? (resend ? "Not specified" : "Checking…")}</dd>
+          <dt className="font-semibold">Reply-To</dt><dd>{resend?.replyToEmail ?? (resend ? "Not specified" : "Checking…")}</dd>
+        </dl>
+        <p className="mt-2 text-xs text-slate-600">Signed inbound webhook <code>/webhooks/resend</code>: {!resend ? "Checking…" : resend.webhookConfigured ? "Configured" : "Setup needed"}</p>
+        <form onSubmit={handleSend} className="mt-4 flex flex-wrap items-end gap-2 border-t border-brand-100 pt-3">
+          <label className="min-w-0 flex-1 text-xs font-semibold text-slate-700">Test recipient (optional)<input type="email" name="toEmail" className="input mt-1" placeholder="Use my account email" /></label>
+          <button type="submit" className="field-button primary px-4 text-sm" disabled={sending || !resend?.configured}>{sending ? "Sending…" : "Send Test Email"}</button>
+        </form>
+        <div role="status">{feedback && <p className={feedback.ok ? "mt-2 break-words rounded-lg bg-emerald-50 p-2 text-sm text-emerald-800" : "mt-2 break-words rounded-lg bg-amber-50 p-2 text-sm text-amber-800"}>{feedback.message}</p>}</div>
+      </article>
+      <article className="flex min-w-0 flex-col rounded-2xl border border-cyan-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2"><Mail className="h-5 w-5 text-cyan-700" aria-hidden /><ConnectionBadge configured={privateEmail?.configured} /></div>
+        <h3 className="mt-2 font-bold text-slate-900">Business Private Email</h3><p className="text-xs text-cyan-700">privateemail.com</p>
+        <div className="my-3 break-words text-sm text-slate-600"><p>IMAP: {privateEmail?.imapHost ?? "mail.privateemail.com"} · Port {privateEmail?.imapPort ?? 993} · {privateEmail?.encryption ?? "SSL"}</p><p>SMTP: {privateEmail?.smtpHost ?? "mail.privateemail.com"} · Port {privateEmail?.smtpPort ?? 465}</p>{privateEmail?.accountHint && <p>{privateEmail.accountHint}</p>}</div>
+        {inboxLink}
+      </article>
+      <article className="flex min-w-0 flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2"><Inbox className="h-5 w-5 text-brand-700" aria-hidden /><ConnectionBadge configured={status?.gmail.configured} /></div>
+        <h3 className="mt-2 font-bold text-slate-900">Great Ocean Gmail</h3><p className="my-3 text-sm text-slate-600">{status?.gmail.detail ?? "OAuth 2.0 · Breezeway & Track"}</p>
+        {inboxLink}
+      </article>
+    </div>
+  </section>;
 }
 
 function Card({ label, value }: { label: string; value: number | undefined }) {

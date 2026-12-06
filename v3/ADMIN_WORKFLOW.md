@@ -38,28 +38,29 @@ The mailbox route `great-ocean-gmail` accepts both **Breezeway** and **Track** w
 - **Admin → Work Order Inbox → Record an incoming request** accepts a mailbox label, stable delivery reference, optional provider order ID and notice text. It retains normalized facts, not the entered message. Unknown identity, conflicting dates or an arrival cancellation stay held, without a job mutation. **Review Changes** shows pending decisions and links to **Decision history**. No mail service is configured or invoked.
 - For a genuinely isolated local Convex backend only: `workOrderUpdates:seedLocalExample` is an **internal** mutation accepting `{adminId}` of an existing active synthetic admin (`.invalid` email). It also requires an HTTP loopback `CONVEX_SITE_URL` and backend flag `DAZZLE_HQ_FIXTURES=1`. It creates a dedicated sample property, December 6 and 8 jobs, and synthetic notices, deduplicated on repeat. It never looks up a real unit by name. There is no persona picker or seed control in the web app. Without a verified local backend and authenticated synthetic account, do not run the app against an unknown URL. `staging/server.mjs` is the previous logic demonstrator, **not** this app.
 
-## V3 Live UX Edition Switcher (Staging Explorer)
+## Workspace Experience Modes (Spatial Bento and Focus Deck)
 
-Staff can compare the three first-principles UX flows live in the same app, without a separate build or data copy.
+Staff choose between two workspace experience modes. They change layout only, never data, permissions or job rules.
 
-| Edition | Name in the switcher | Admin view intent |
-| --- | --- | --- |
-| 1 | `Edition 1: Guided One-Thumb Deck` (short label "Focus Deck") | Decision stream: intake, Victoria holder queue, and dispatch decisions one card at a time |
-| 2 | `Edition 2: Spatial Runway & Jewel Bento` (short label "Spatial Bento") | Split-pane operations cockpit: 7-day runway, crew lanes, intake radar, room progress |
-| 3 | `Edition 3: Joyful Butterfly Companion` (short label "Butterfly Story") | Morning briefing led by the Dazzle Butterfly, then a chronological operations river |
+| Mode | Edition id | Shortcut | URL | What changes |
+| --- | --- | --- | --- | --- |
+| Spatial Bento (default) | `edition-2` | `Alt+2` | `?edition=2`, `?edition=bento` or `?edition=spatial` | Tiled cockpit layouts. My Pay shows a bento KPI grid and period tiles. Completed Checklists shows two columns on wide screens. |
+| Focus Deck | `edition-1` | `Alt+1` | `?edition=1`, `?edition=focus` or `?edition=deck` | One card at a time with large thumb targets. My Pay shows period cards in a single column. |
+
+The retired third edition (Butterfly Story) is no longer offered. Old links with `?edition=3` or `?edition=story`, and stored preferences for it, open Spatial Bento.
 
 ### How to switch
 
-- **Flow Lab bar (top of the app).** Click `Edition 1`, `2` or `3` in the radio group. The layers button opens a comparison guide with a **Try live** button for each edition.
-- **Keyboard:** `Alt+1`, `Alt+2`, `Alt+3`. These are ignored while the cursor is in a text field, so they never interrupt typing. On macOS, Option+digit usually types a symbol instead, so use the bar or the URL on a Mac.
-- **URL:** `?edition=1`, `?edition=2` or `?edition=3`. The URL also accepts `focus`, `bento` and `story`. Opening a URL with the parameter saves that choice in this browser.
-- **Default and persistence:** the choice is saved in this browser's local storage under `dazzle_v3_ux_edition`. A new browser or private window starts on Edition 1.
+- **Workspace experience control (top of the app).** Pick `Spatial Bento` or `Focus Deck` in the **Choose layout mode** group. The **Compare layout modes** info button opens a side-by-side explanation of both.
+- **Keyboard:** `Alt+2` for Spatial Bento and `Alt+1` for Focus Deck. These are ignored while the cursor is in a text field, so they never interrupt typing. On macOS, Option+digit usually types a symbol instead, so use the bar or the URL on a Mac.
+- **URL:** add `?edition=2` or `?edition=1` (or the names above). Opening a URL with the parameter saves that choice in this browser.
+- **Default and persistence:** the choice is saved in this browser's local storage under `dazzle_v3_ux_edition`. A new browser or private window starts on Spatial Bento.
 
-### What stays the same across editions
+### What stays the same across both modes
 
-Switching changes the layout only. All three editions:
+Switching changes the layout only. Both modes:
 
-- use the live Convex dev/staging deployment `festive-crocodile-100`, so a job, photo or invoice created in one edition appears in the others;
+- use the live Convex dev/staging deployment `festive-crocodile-100`, so a job, photo or invoice created in one mode appears in the other;
 - replay offline photo uploads from the same outbox;
 - route Great Ocean schedule emails to the Victoria holder until an admin assigns a cleaner (see the Today section above);
 - keep the Finance boundaries from the top of this file:
@@ -67,3 +68,44 @@ Switching changes the layout only. All three editions:
   - Approved payroll means the amount is approved for payroll. It is not a payout.
 
 Never point a local `.env.local` at `stoic-dinosaur-501`. That is the production deployment. Both `apps/web/.env.local` and `packages/backend/.env.local` should name `festive-crocodile-100`.
+
+## Work Order Intake: Dual Mailbox
+
+Two mailboxes feed Work Order Intake. A matching notice can create a job or propose a change; an admin must approve before an existing job moves or cancels. The Admin page reports mailbox readiness (`mailboxesStatus`) without displaying credentials. **Sync Both** (`syncAllMailboxes`) runs both sync actions and reports the result for each mailbox.
+
+| Mailbox | Purpose | Configure on the Convex deployment | What runs today |
+| --- | --- | --- | --- |
+| **Great Ocean Gmail** | Breezeway and Track notices for Great Ocean (mailbox route `great-ocean-gmail`) | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | Live OAuth sync (`syncGmail`) runs only when all three are set. Without them, use Paste Email or the Quick Test Emails. |
+| **Business Private Email** | The business mailbox on Namecheap Private Email (mailbox route `private-email`) | Required: `PRIVATE_EMAIL_USER`, `PRIVATE_EMAIL_PASSWORD`. Optional: `PRIVATE_EMAIL_IMAP_HOST` (default `mail.privateemail.com`), `PRIVATE_EMAIL_IMAP_PORT` (default `993`), and `PRIVATE_EMAIL_ALLOWED_SENDERS` | Live IMAP sync (`syncPrivateEmail`) runs when both credentials are set. It connects to `mail.privateemail.com:993` over SSL by default and reads the mailbox with `EXAMINE "INBOX"` and `BODY.PEEK` without marking messages read. |
+
+Automated Business Private Email intake (IMAP and the Resend webhook) trusts the sender address only if it matches:
+
+- `breezeway.io`, `trackhs.com`, or a subdomain of either.
+- An active Admin email or an active Billing Client's billing email.
+- An entry in `PRIVATE_EMAIL_ALLOWED_SENDERS`: a comma-separated list of exact addresses or domain suffixes such as `@example.test` or `example.test` (including subdomains).
+
+Unknown or missing senders are held in `review` with a sanitized summary. They do not create jobs or produce actionable reschedule or cancellation proposals. Admin Paste Email and Quick Test Emails still follow the manual intake workflow.
+
+Rules for both mailboxes:
+- Set credentials as environment variables on the Convex deployment you are testing. Never put values in this file, in committed `.env` files, or in chat.
+- Test against `festive-crocodile-100` only. Do not point any mailbox sync at `stoic-dinosaur-501`.
+
+## Transactional Email: ResendJS
+
+Outbound email is centralized in `packages/backend/convex/lib/resendService.ts`. Resend delivers staff invite and password-setup links, 7-day schedule briefs (`sendStaffScheduleBrief`), and diagnostic test emails (`sendResendTestEmail`). Staff accounts are still provisioned by an admin. Each manual schedule-brief send creates a new delivery, even on the same day.
+
+| Variable | Purpose |
+| --- | --- |
+| `RESEND_API_KEY` | Required to send. The inbound webhook also needs receiving access to retrieve email bodies from Resend. |
+| `RESEND_FROM_EMAIL` | Required to send. Use an address on a sending domain verified in Resend. |
+| `RESEND_REPLY_TO_EMAIL` | Optional reply address for outbound email. Defaults to `PRIVATE_EMAIL_USER` when unset. |
+| `RESEND_WEBHOOK_SECRET` | Required for the inbound route. Set the Svix `whsec_` signing secret for `POST /webhooks/resend` on the Convex site URL. |
+
+The webhook verifies the Svix signature before processing `email.received` into Business Private Email intake. It does not import delivery, bounce, or open events. A valid signature authenticates delivery by Resend, not the original sender; use a controlled forwarding address and apply the sender rules above.
+
+Recommended configuration:
+
+1. Verify the sending domain in Resend, then set `RESEND_FROM_EMAIL` to an address on that domain.
+2. Set `RESEND_REPLY_TO_EMAIL` if replies should go somewhere other than `PRIVATE_EMAIL_USER`.
+3. Keep every `RESEND_*` and `PRIVATE_EMAIL_*` value in the Convex deployment environment, never in a committed file.
+4. After changing a value, use the Admin page to send a Resend test email to a controlled, deliverable test inbox and confirm it arrives before inviting real staff.
