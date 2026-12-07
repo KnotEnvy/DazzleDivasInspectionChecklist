@@ -136,11 +136,16 @@ export function canLaunchJobChecklist(
   job: Pick<
     WorkerScheduleJob,
     "assigneeId" | "checklistType" | "linkedInspectionId" | "canStartChecklist" | "status"
-  > | null
+  > | null,
+  options: { isAdmin?: boolean } = {}
 ) {
   if (!job) return false;
   if (job.status === "COMPLETED" || job.status === "CANCELLED") return false;
   if (job.linkedInspectionId) return true;
+  // Admins run jobs like cleaners, but may start unassigned jobs (as themselves).
+  if (options.isAdmin === true) {
+    return Boolean(job.checklistType !== null && job.canStartChecklist);
+  }
   return Boolean(job.assigneeId && job.checklistType !== null && job.canStartChecklist);
 }
 
@@ -322,6 +327,7 @@ export function useWorkerDashboardController() {
         | "checklistType"
         | "canStartChecklist"
         | "checklistStartBlockReason"
+        | "canStartChecklistForAssignee"
       >
     ) => {
       if (job.linkedInspectionId) {
@@ -334,7 +340,7 @@ export function useWorkerDashboardController() {
         return;
       }
 
-      if (!job.assigneeId) {
+      if (!isAdmin && !job.assigneeId) {
         toast.error("This job must be assigned before a checklist can be started");
         return;
       }
@@ -344,11 +350,18 @@ export function useWorkerDashboardController() {
         return;
       }
 
+      // Admins run unassigned jobs (or jobs whose assignee can't take it right
+      // now) as themselves; otherwise the backend starts it for the assignee.
+      const runAsSelf =
+        isAdmin && (!job.assigneeId || job.canStartChecklistForAssignee === false);
+      const selfAssignee = runAsSelf && user?._id ? { assigneeId: user._id } : {};
+
       if (!isOnline) {
         await queueCreateInspection({
           propertyId: job.propertyId,
           type: job.checklistType,
           jobId: job._id,
+          ...selfAssignee,
         });
         setCelebration((prev) => ({
           seq: (prev?.seq ?? 0) + 1,
@@ -365,6 +378,7 @@ export function useWorkerDashboardController() {
           propertyId: job.propertyId,
           type: job.checklistType,
           jobId: job._id,
+          ...selfAssignee,
         });
         toast.success("Let's make it sparkle!");
         navigate(`/checklists/${inspectionId}`);
@@ -374,7 +388,7 @@ export function useWorkerDashboardController() {
         setStartingJobId(null);
       }
     },
-    [createInspection, isOnline, navigate]
+    [createInspection, isAdmin, isOnline, navigate, user?._id]
   );
 
   const changeJobStatus = useCallback(
@@ -416,13 +430,15 @@ export function useWorkerDashboardController() {
     [outboxItems]
   );
 
+  // Admins can run (and update status on) any open job, exactly like its cleaner.
   const focusedJobIsMine = Boolean(
     selectedJobDetail &&
       user?._id &&
-      (
-        selectedJobDetail.assigneeIds ??
-        (selectedJobDetail.assigneeId ? [selectedJobDetail.assigneeId] : [])
-      ).includes(user._id)
+      (isAdmin ||
+        (
+          selectedJobDetail.assigneeIds ??
+          (selectedJobDetail.assigneeId ? [selectedJobDetail.assigneeId] : [])
+        ).includes(user._id))
   );
 
   const summary = useMemo(() => {

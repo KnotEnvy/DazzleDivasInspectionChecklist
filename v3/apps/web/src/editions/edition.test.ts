@@ -20,6 +20,7 @@ import {
   getChecklistCtaLabel,
   workerFocusRank,
 } from "@/editions/shared/useWorkerDashboardController";
+import { getJobChecklistCardAction } from "@/editions/shared/useAdminTodayController";
 import type { RoomSummaryItem, WorkerScheduleJob } from "@/editions/shared/types";
 
 function makeRoom(overrides: Partial<RoomSummaryItem> = {}): RoomSummaryItem {
@@ -398,6 +399,33 @@ describe("canLaunchJobChecklist", () => {
     expect(canLaunchJobChecklist(makeJob({ assigneeId: undefined }))).toBe(false);
     expect(canLaunchJobChecklist(makeJob({ checklistType: null }))).toBe(false);
     expect(canLaunchJobChecklist(makeJob({ canStartChecklist: false }))).toBe(false);
+  });
+
+  it("lets admins launch unassigned jobs from My Schedule while workers stay gated", () => {
+    const unassignedJob = makeJob({ assigneeId: undefined });
+    expect(canLaunchJobChecklist(unassignedJob)).toBe(false);
+    expect(canLaunchJobChecklist(unassignedJob, { isAdmin: false })).toBe(false);
+    expect(canLaunchJobChecklist(unassignedJob, { isAdmin: true })).toBe(true);
+    expect(canLaunchJobChecklist(makeJob({ assigneeId: undefined, checklistType: null }), { isAdmin: true })).toBe(false);
+    expect(canLaunchJobChecklist(makeJob({ assigneeId: undefined, canStartChecklist: false }), { isAdmin: true })).toBe(false);
+    expect(canLaunchJobChecklist(makeJob({ assigneeId: undefined, status: "COMPLETED" }), { isAdmin: true })).toBe(false);
+  });
+});
+
+describe("getJobChecklistCardAction", () => {
+  const base = { status: "SCHEDULED" as const, checklistType: "CLEANING", linkedInspectionId: undefined };
+
+  it("offers Start Checklist on open, checklist-eligible jobs without a checklist", () => {
+    expect(getJobChecklistCardAction(base)).toBe("start");
+    expect(getJobChecklistCardAction({ ...base, status: "BLOCKED" })).toBe("start");
+    expect(getJobChecklistCardAction({ ...base, checklistType: null })).toBeNull();
+    expect(getJobChecklistCardAction({ ...base, status: "COMPLETED" })).toBeNull();
+    expect(getJobChecklistCardAction({ ...base, status: "CANCELLED" })).toBeNull();
+  });
+
+  it("links to the live checklist when one exists and the main action doesn't already", () => {
+    expect(getJobChecklistCardAction({ ...base, linkedInspectionId: "insp_1" })).toBe("resume");
+    expect(getJobChecklistCardAction({ ...base, status: "IN_PROGRESS", linkedInspectionId: "insp_1" })).toBeNull();
   });
 });
 

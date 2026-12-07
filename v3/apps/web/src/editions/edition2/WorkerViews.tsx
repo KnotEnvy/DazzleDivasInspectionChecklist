@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownRight, ArrowRight, CalendarDays, Check, ChevronDown, ClipboardCheck, ClipboardPlus, Clock3, KeyRound, LoaderCircle, MapPin, Navigation, Play, Search, Timer } from "lucide-react";
+import { ArrowDownRight, ArrowRight, CalendarDays, Check, ChevronDown, ClipboardCheck, Clock3, KeyRound, LoaderCircle, MapPin, Navigation, Play, Search, Timer } from "lucide-react";
 import { Link } from "react-router-dom";
 import { DazzleButterfly } from "@/components/DazzleButterfly";
 import { OfflineQueuePanel } from "@/components/OfflineQueuePanel";
@@ -48,7 +48,7 @@ function TurnoverClock({ job }: { job: WorkerScheduleJob }) {
 function LaunchChecklist({ ctrl, job, onDark = false }: { ctrl: Controller; job: WorkerScheduleJob; onDark?: boolean }) {
   const queued = !job.linkedInspectionId && ctrl.queuedChecklistByJobId.has(job._id);
   const starting = ctrl.startingJobId === job._id;
-  const eligible = canLaunchJobChecklist(job);
+  const eligible = canLaunchJobChecklist(job, { isAdmin: ctrl.isAdmin });
   if (!eligible && !queued) {
     return (
       <p className={`rounded-xl px-3.5 py-3 text-sm font-semibold ${onDark ? "bg-white/10 text-slate-100" : "bg-slate-100 text-slate-700"}`}>
@@ -142,7 +142,7 @@ function StatusControls({ ctrl }: { ctrl: Controller }) {
  * names never get squeezed into one-word columns beside the button.
  */
 function RunwayJob({ ctrl, job, selected, onSelect, showDay = false }: { ctrl: Controller; job: WorkerScheduleJob; selected: boolean; onSelect: () => void; showDay?: boolean }) {
-  const showLaunch = canLaunchJobChecklist(job);
+  const showLaunch = canLaunchJobChecklist(job, { isAdmin: ctrl.isAdmin });
   const queued = !job.linkedInspectionId && ctrl.queuedChecklistByJobId.has(job._id);
   const starting = ctrl.startingJobId === job._id;
   const resuming = Boolean(job.linkedInspectionId);
@@ -253,17 +253,10 @@ function AssignedPropertiesCard({ properties }: { properties: AssignedProperties
   );
 }
 
-function ActiveJewels({ inspections, compact = false, isAdmin = false }: { inspections: ActiveInspectionSummary[] | undefined; compact?: boolean; isAdmin?: boolean }) {
+function ActiveJewels({ inspections, compact = false }: { inspections: ActiveInspectionSummary[] | undefined; compact?: boolean }) {
   const running = inspections?.filter((item) => item.status === "IN_PROGRESS");
   if (running === undefined) return <p role="status" className="py-3 text-sm text-slate-600">Loading active checklists…</p>;
-  if (!running.length) {
-    return isAdmin ? (
-      <div className="rounded-2xl border border-dashed border-cyan-300 bg-white/70 p-4 text-sm text-slate-700">
-        <p>No checklists in progress. Start one yourself or for a teammate.</p>
-        <Link className={`${chipLink} mt-3 w-full bg-brand-800 text-white hover:bg-brand-900 sm:w-auto`} to="/checklists/new"><ClipboardPlus aria-hidden className="size-4" /> Start New Checklist</Link>
-      </div>
-    ) : <p className="rounded-2xl border border-dashed border-cyan-300 bg-white/70 p-4 text-sm text-slate-700">No checklists in progress. Start a checklist from your schedule when you’re ready.</p>;
-  }
+  if (!running.length) return <p className="rounded-2xl border border-dashed border-cyan-300 bg-white/70 p-4 text-sm text-slate-700">No checklists in progress. Start a checklist from your schedule when you’re ready.</p>;
   return (
     <div className={compact ? "grid grid-cols-1 gap-2" : "grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3"}>
       {(compact ? running.slice(0, 3) : running).map((inspection) => (
@@ -330,7 +323,7 @@ export function Edition2WorkerDashboard() {
           {otherActionable.length > 0 && <div className="mt-4"><h3 className="mb-2 text-sm font-extrabold text-slate-800">Other open checklists</h3><div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{otherActionable.slice(0, 4).map((item) => <RunwayJob ctrl={ctrl} job={item} key={item._id} onSelect={() => ctrl.setSelectedJobId(item._id)} selected={job?._id === item._id} showDay />)}</div></div>}
           <StatusControls ctrl={ctrl} />
           <div className="mt-3 flex flex-wrap gap-2">
-            {job && canLaunchJobChecklist(job) && <a className={`${chipLink} bg-accent-50 text-cyan-900 hover:bg-accent-100`} href="#edition2-launchpad"><ClipboardCheck aria-hidden className="size-4" /> Go to launchpad</a>}
+            {job && canLaunchJobChecklist(job, { isAdmin: ctrl.isAdmin }) && <a className={`${chipLink} bg-accent-50 text-cyan-900 hover:bg-accent-100`} href="#edition2-launchpad"><ClipboardCheck aria-hidden className="size-4" /> Go to launchpad</a>}
             <Link className={`${chipLink} bg-brand-50 text-brand-800 hover:bg-brand-100`} to="/my-schedule"><CalendarDays aria-hidden className="size-4" /> Full schedule <ArrowRight aria-hidden className="size-4" /></Link>
           </div>
         </section>
@@ -404,10 +397,10 @@ export function Edition2ActiveChecklists() {
   return (
     <div className="mx-auto max-w-7xl space-y-4 font-body">
       <header className="flex items-start justify-between gap-3 rounded-[26px] border border-cyan-200 bg-linear-to-br from-accent-50 via-white to-brand-50 p-4 sm:p-6">
-        <div className="min-w-0"><p className={`${overline} text-cyan-800`}>Edition 02 / Live dock</p><h1 className="mt-1 font-display text-2xl font-extrabold text-slate-950 sm:text-3xl">Active checklists</h1><p className="mt-1 text-sm font-semibold text-slate-600">Pick up right where you left off.</p><div className="mt-3 flex flex-wrap gap-2">{ctrl.isAdmin ? <Link className={`${chipLink} bg-brand-800 text-white hover:bg-brand-900`} to="/checklists/new"><ClipboardPlus aria-hidden className="size-4" /> Start New Checklist</Link> : null}<Link className={`${chipLink} bg-white text-cyan-900 hover:bg-accent-100`} to="/my-schedule">My schedule <ArrowRight aria-hidden className="size-4" /></Link></div></div>
+        <div className="min-w-0"><p className={`${overline} text-cyan-800`}>Edition 02 / Live dock</p><h1 className="mt-1 font-display text-2xl font-extrabold text-slate-950 sm:text-3xl">Active checklists</h1><p className="mt-1 text-sm font-semibold text-slate-600">Pick up right where you left off.</p><Link className={`${chipLink} mt-3 bg-white text-cyan-900 hover:bg-accent-100`} to="/my-schedule">My schedule <ArrowRight aria-hidden className="size-4" /></Link></div>
         <DazzleButterfly interactive mood="flutter" size="md" />
       </header>
-      <ActiveJewels inspections={ctrl.activeInspections} isAdmin={ctrl.isAdmin} />
+      <ActiveJewels inspections={ctrl.activeInspections} />
       <ScheduleSync ctrl={ctrl} />
     </div>
   );

@@ -65,6 +65,12 @@ export const complete = mutation({
       args.roomInspectionId
     );
 
+    // Idempotent: admin + cleaner (or two teammates) may both close the same
+    // room from different devices; the second close is a no-op, not a conflict.
+    if (roomInspection.status === "COMPLETED") {
+      return;
+    }
+
     const metrics = await computeRoomInspectionMetrics(ctx, roomInspection._id);
 
     if (metrics.photoCount < roomInspection.requiredPhotoMin) {

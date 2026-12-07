@@ -119,9 +119,13 @@ vi.mock("@/lib/offlineOutbox", () => {
 import {
   BASE_RETRY_DELAY_MS,
   MAX_AUTO_RETRY_ATTEMPTS,
+  MAX_REPLAY_PASSES,
   MAX_RETRY_DELAY_MS,
+  STEADY_RETRY_DELAY_MS,
+  UNREADABLE_PHOTO_MESSAGE,
   classifyReplayFailureStatus,
   flushOfflineOutbox,
+  getAutoRetryDelayMs,
   getItemNextRetryAt,
   getOutboxReviewHref,
   getReplayConflictPolicy,
@@ -434,6 +438,7 @@ describe("flushOfflineOutbox photo reliability", () => {
       stoppedByNetwork: false,
       heldCompletions: 0,
       nextRetryAt: null,
+      hasMorePending: false,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(outboxState.items[0]?.status).toBe("SYNCED");
@@ -647,6 +652,7 @@ describe("flushOfflineOutbox photo reliability", () => {
       stoppedByNetwork: false,
       heldCompletions: 2,
       nextRetryAt: null,
+      hasMorePending: false,
     });
     expect(calledMutations).toEqual([
       "taskResults:setCompleted",
@@ -680,9 +686,10 @@ describe("flushOfflineOutbox photo reliability", () => {
 
     const mutationMock = vi.fn();
 
+    // Explicit finite cap: the bounded (legacy) retry budget still applies.
     const skippedResult = await flushOfflineOutbox(
       { mutation: mutationMock as never },
-      { authenticatedUserId: "user-1", now: () => 10_500 }
+      { authenticatedUserId: "user-1", maxAttempts: MAX_AUTO_RETRY_ATTEMPTS, now: () => 10_500 }
     );
 
     expect(skippedResult).toEqual({
@@ -693,6 +700,7 @@ describe("flushOfflineOutbox photo reliability", () => {
       stoppedByNetwork: false,
       heldCompletions: 1,
       nextRetryAt: 10_000 + BASE_RETRY_DELAY_MS * 2,
+      hasMorePending: false,
     });
     expect(mutationMock).not.toHaveBeenCalled();
 
@@ -704,7 +712,7 @@ describe("flushOfflineOutbox photo reliability", () => {
 
     const exhaustedResult = await flushOfflineOutbox(
       { mutation: mutationMock as never },
-      { authenticatedUserId: "user-1", now: () => 999_000 }
+      { authenticatedUserId: "user-1", maxAttempts: MAX_AUTO_RETRY_ATTEMPTS, now: () => 999_000 }
     );
 
     expect(exhaustedResult).toEqual({
@@ -715,6 +723,7 @@ describe("flushOfflineOutbox photo reliability", () => {
       stoppedByNetwork: false,
       heldCompletions: 1,
       nextRetryAt: null,
+      hasMorePending: false,
     });
     expect(mutationMock).not.toHaveBeenCalled();
 
@@ -756,6 +765,7 @@ describe("flushOfflineOutbox photo reliability", () => {
       stoppedByNetwork: false,
       heldCompletions: 0,
       nextRetryAt: null,
+      hasMorePending: false,
     });
     expect(manualCalls).toEqual(["photos:save", "roomInspections:complete"]);
   });
@@ -777,7 +787,8 @@ describe("flushOfflineOutbox photo reliability", () => {
     );
 
     expect(result.failed).toBe(1);
-    expect(result.stoppedByNetwork).toBe(true);
+    // A single failure while online backs off that item without stopping the pass.
+    expect(result.stoppedByNetwork).toBe(false);
     expect(result.nextRetryAt).toBe(10_000 + BASE_RETRY_DELAY_MS);
     expect(outboxState.items[0]?.status).toBe("FAILED");
     expect(mutationMock).not.toHaveBeenCalled();
@@ -927,9 +938,12 @@ describe("flushOfflineOutbox 3-photo weak-connection interruption", () => {
       synced: 2,
       failed: 1,
       conflicts: 0,
-      stoppedByNetwork: true,
-      heldCompletions: 0,
+      // One lost ack while online is item-level; nothing else was left to send.
+      stoppedByNetwork: false,
+      // The room completion is still checked (and held behind Photo 3).
+      heldCompletions: 1,
       nextRetryAt: 10_000 + BASE_RETRY_DELAY_MS,
+      hasMorePending: false,
     });
     // Photo 1 reused its receipt (no re-upload); Photo 2 and the mid-flush
     // Photo 3 were each uploaded exactly once and checkpointed before save.
@@ -959,6 +973,7 @@ describe("flushOfflineOutbox 3-photo weak-connection interruption", () => {
       stoppedByNetwork: false,
       heldCompletions: 0,
       nextRetryAt: null,
+      hasMorePending: false,
     });
     expect(completeCalls).toEqual(["room-1"]);
 
@@ -1112,5 +1127,436 @@ describe("flushOfflineOutbox queued checklist starts", () => {
       { fn: "inspections:create", args: { propertyId: "property-1", type: "CLEANING", assigneeId: "cleaner-1" } },
       { fn: "inspections:create", args: { propertyId: "property-1", type: "INSPECTION" } },
     ]);
+  });
+});
+
+describe("flushOfflineOutbox live sync resilience (Castle Reef incident)", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    outboxState.items = [];
+    outboxState.receiptCalls = [];
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  function roomPhoto(id: string, room: string, createdAt: number, overrides: Partial<UploadPhotoOutboxItem["payload"]> = {}) {
+    return makeUploadPhotoItem({
+      id,
+      createdAt,
+      payload: {
+        ownerId: "user-1",
+        inspectionId: "inspection-1",
+        roomInspectionId: room,
+        localPhotoId: `local-photo:${id}`,
+        fileName: `${id}.jpg`,
+        file: new Blob([`bytes-${id}`], { type: "image/jpeg" }),
+        ...overrides,
+      },
+    });
+  }
+
+  function roomComplete(room: string, createdAt: number) {
+    return makeOutboxItem({
+      id: `complete-${room}`,
+      type: "COMPLETE_ROOM",
+      status: "QUEUED",
+      attempts: 0,
+      createdAt,
+      payload: { inspectionId: "inspection-1", roomInspectionId: room },
+    });
+  }
+
+  function okUploadFetch() {
+    let n = 0;
+    return vi.fn(async () => {
+      n += 1;
+      return { ok: true, status: 200, json: async () => ({ storageId: `storage-${n}` }) };
+    });
+  }
+
+  it("a single photo upload failure while online does not block other rooms' photos or room completions", async () => {
+    outboxState.items = [
+      roomPhoto("kitchen-photo", "kitchen", 1),
+      roomComplete("kitchen", 2),
+      roomPhoto("backyard-photo", "backyard", 3),
+      roomComplete("backyard", 4),
+      roomPhoto("bath-photo", "bath", 5),
+      roomComplete("bath", 6),
+    ];
+
+    let uploadCount = 0;
+    globalThis.fetch = vi.fn(async () => {
+      uploadCount += 1;
+      if (uploadCount === 1) {
+        // generateUploadUrl succeeded in 14ms, then the POST dropped.
+        throw new TypeError("Load failed");
+      }
+      return { ok: true, status: 200, json: async () => ({ storageId: `storage-${uploadCount}` }) };
+    }) as unknown as typeof fetch;
+
+    const calls: string[] = [];
+    const mutationMock = vi.fn(async (fn: unknown, args: Record<string, unknown>) => {
+      calls.push(`${String(fn)}:${String(args.roomInspectionId ?? args.localPhotoId)}`);
+      if (fn === "photos:generateUploadUrl") return `https://upload.test/${calls.length}`;
+      if (fn === "photos:save") return `doc-${String(args.localPhotoId)}`;
+      return undefined;
+    });
+
+    const result = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", now: () => 10_000 }
+    );
+
+    expect(result).toEqual({
+      attempted: 5,
+      synced: 4,
+      failed: 1,
+      conflicts: 0,
+      stoppedByNetwork: false,
+      heldCompletions: 1,
+      nextRetryAt: 10_000 + BASE_RETRY_DELAY_MS,
+      hasMorePending: false,
+    });
+    const status = (id: string) => outboxState.items.find((item) => item.id === id)?.status;
+    expect(status("kitchen-photo")).toBe("FAILED");
+    // Kitchen completion stays held behind its own failed photo...
+    expect(status("complete-kitchen")).toBe("QUEUED");
+    // ...while every other room keeps syncing live to admin/teammate devices.
+    expect(status("backyard-photo")).toBe("SYNCED");
+    expect(status("complete-backyard")).toBe("SYNCED");
+    expect(status("bath-photo")).toBe("SYNCED");
+    expect(status("complete-bath")).toBe("SYNCED");
+    expect(calls.filter((call) => call.startsWith("roomInspections:complete"))).toEqual([
+      "roomInspections:complete:backyard",
+      "roomInspections:complete:bath",
+    ]);
+
+    // Retry after backoff finishes the kitchen.
+    const retry = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", now: () => 10_000 + BASE_RETRY_DELAY_MS }
+    );
+    expect(retry).toMatchObject({ synced: 2, failed: 0, stoppedByNetwork: false, heldCompletions: 0 });
+    expect(status("complete-kitchen")).toBe("SYNCED");
+  });
+
+  it("stops the pass after two consecutive transport failures and schedules a retry", async () => {
+    outboxState.items = [
+      roomPhoto("p1", "kitchen", 1),
+      roomPhoto("p2", "backyard", 2),
+      roomPhoto("p3", "bath", 3),
+      roomComplete("bath", 4),
+    ];
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError("Load failed");
+    }) as unknown as typeof fetch;
+    const mutationMock = vi.fn(async (fn: unknown) =>
+      fn === "photos:generateUploadUrl" ? "https://upload.test/x" : undefined
+    );
+
+    const result = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", now: () => 20_000 }
+    );
+
+    expect(result).toEqual({
+      attempted: 2,
+      synced: 0,
+      failed: 2,
+      conflicts: 0,
+      stoppedByNetwork: true,
+      heldCompletions: 0,
+      nextRetryAt: 20_000 + BASE_RETRY_DELAY_MS,
+      hasMorePending: false,
+    });
+    expect(outboxState.items.map((item) => [item.id, item.status])).toEqual([
+      ["p1", "FAILED"],
+      ["p2", "FAILED"],
+      ["p3", "QUEUED"],
+      ["complete-bath", "QUEUED"],
+    ]);
+  });
+
+  it("a successful item between failures resets the consecutive-failure counter", async () => {
+    outboxState.items = [
+      roomPhoto("p1", "kitchen", 1),
+      roomPhoto("p2", "backyard", 2),
+      roomPhoto("p3", "bath", 3),
+      roomPhoto("p4", "porch", 4),
+    ];
+    let n = 0;
+    globalThis.fetch = vi.fn(async () => {
+      n += 1;
+      if (n % 2 === 1) throw new TypeError("Load failed");
+      return { ok: true, status: 200, json: async () => ({ storageId: `storage-${n}` }) };
+    }) as unknown as typeof fetch;
+    const mutationMock = vi.fn(async (fn: unknown) =>
+      fn === "photos:generateUploadUrl" ? "https://upload.test/x" : "photo-doc"
+    );
+
+    const result = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", now: () => 20_000 }
+    );
+    expect(result).toMatchObject({ attempted: 4, synced: 2, failed: 2, stoppedByNetwork: false });
+  });
+
+  it("stops immediately when the browser reports it is offline", async () => {
+    vi.stubGlobal("navigator", { onLine: false });
+    outboxState.items = [roomPhoto("p1", "kitchen", 1), roomComplete("bath", 2)];
+    const mutationMock = vi.fn();
+
+    const result = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", now: () => 20_000 }
+    );
+
+    expect(result).toMatchObject({ attempted: 0, stoppedByNetwork: true, hasMorePending: false });
+    expect(mutationMock).not.toHaveBeenCalled();
+    expect(outboxState.items.map((item) => item.status)).toEqual(["QUEUED", "QUEUED"]);
+  });
+
+  it("stops after one failure when the connection drops mid-pass", async () => {
+    const connectivity = { onLine: true };
+    vi.stubGlobal("navigator", connectivity);
+    outboxState.items = [roomPhoto("p1", "kitchen", 1), roomPhoto("p2", "bath", 2)];
+    globalThis.fetch = vi.fn(async () => {
+      connectivity.onLine = false;
+      throw new TypeError("Load failed");
+    }) as unknown as typeof fetch;
+    const mutationMock = vi.fn(async () => "https://upload.test/x");
+
+    const result = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", now: () => 20_000 }
+    );
+
+    expect(result).toMatchObject({ attempted: 1, failed: 1, stoppedByNetwork: true });
+    expect(outboxState.items.map((item) => item.status)).toEqual(["FAILED", "QUEUED"]);
+  });
+
+  it("classifies an unreadable or 0-byte local photo as CONFLICT instead of retrying forever", async () => {
+    const evictedBlob = new Blob(["x"], { type: "image/jpeg" });
+    Object.defineProperty(evictedBlob, "arrayBuffer", {
+      value: async () => {
+        throw new DOMException("WebKitBlobResource error 1", "NotReadableError");
+      },
+    });
+    outboxState.items = [
+      roomPhoto("empty", "kitchen", 1, { file: new Blob([], { type: "image/jpeg" }) }),
+      roomPhoto("evicted", "bath", 2, { file: evictedBlob }),
+      roomPhoto("good", "porch", 3),
+      roomComplete("porch", 4),
+    ];
+    const fetchMock = okUploadFetch();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const calls: string[] = [];
+    const mutationMock = vi.fn(async (fn: unknown) => {
+      calls.push(String(fn));
+      if (fn === "photos:generateUploadUrl") return "https://upload.test/x";
+      if (fn === "photos:save") return "photo-doc-good";
+      return undefined;
+    });
+
+    const result = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", now: () => 20_000 }
+    );
+
+    expect(result).toMatchObject({ conflicts: 2, failed: 0, synced: 2, stoppedByNetwork: false, nextRetryAt: null });
+    const empty = outboxState.items.find((item) => item.id === "empty")!;
+    const evicted = outboxState.items.find((item) => item.id === "evicted")!;
+    expect(empty.status).toBe("CONFLICT");
+    expect(evicted.status).toBe("CONFLICT");
+    expect(empty.lastError).toBe(UNREADABLE_PHOTO_MESSAGE);
+    expect(classifyReplayFailureStatus(UNREADABLE_PHOTO_MESSAGE, "UPLOAD_PHOTO")).toBe("CONFLICT");
+    expect(getReplayConflictPolicy(evicted)).toMatchObject({ canRetry: false });
+    // Unreadable photos never burn an upload URL.
+    expect(calls.filter((call) => call === "photos:generateUploadUrl")).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("uploads from persisted fileBytes when the stored Blob is empty", async () => {
+    const bytes = new TextEncoder().encode("persisted-jpeg-bytes").buffer as ArrayBuffer;
+    outboxState.items = [
+      roomPhoto("p1", "kitchen", 1, { file: new Blob([]), fileBytes: bytes }),
+    ];
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      expect(init.body).toBe(bytes);
+      return { ok: true, status: 200, json: async () => ({ storageId: "storage-1" }) };
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const mutationMock = vi.fn(async (fn: unknown) =>
+      fn === "photos:generateUploadUrl" ? "https://upload.test/x" : "photo-doc"
+    );
+
+    const result = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", now: () => 20_000 }
+    );
+    expect(result.synced).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats upload HTTP 400/413/415/422 as permanent and 408/429/5xx as retryable", async () => {
+    // Interleaved so no two retryable failures are back to back in the pass.
+    const statuses = [400, 408, 413, 429, 415, 500, 422, 503];
+    outboxState.items = statuses.map((code, index) => roomPhoto(`p${code}`, `room-${code}`, index + 1));
+    globalThis.fetch = vi.fn(async (url: string) => {
+      const status = Number(url.split("room-")[1]);
+      return { ok: false, status, json: async () => ({}) };
+    }) as unknown as typeof fetch;
+    const mutationMock = vi.fn(
+      async (_fn: unknown, args: Record<string, unknown>) => `https://upload.test/${String(args.roomInspectionId)}`
+    );
+
+    const result = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", now: () => 20_000 }
+    );
+    expect(result).toMatchObject({ attempted: 8, conflicts: 4, failed: 4, stoppedByNetwork: false });
+
+    const byId = new Map(outboxState.items.map((item) => [item.id, item.status]));
+    expect(byId.get("p400")).toBe("CONFLICT");
+    expect(byId.get("p413")).toBe("CONFLICT");
+    expect(byId.get("p415")).toBe("CONFLICT");
+    expect(byId.get("p422")).toBe("CONFLICT");
+    expect(byId.get("p408")).toBe("FAILED");
+    expect(byId.get("p429")).toBe("FAILED");
+    expect(byId.get("p500")).toBe("FAILED");
+    expect(byId.get("p503")).toBe("FAILED");
+  });
+
+  it("never abandons FAILED items: steady-state retries recover items past 5 attempts", async () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 20].map(getAutoRetryDelayMs)).toEqual([
+      1_000, 2_000, 4_000, 8_000, 16_000, MAX_RETRY_DELAY_MS, STEADY_RETRY_DELAY_MS, STEADY_RETRY_DELAY_MS,
+    ]);
+    const stuck = {
+      status: "FAILED" as const,
+      attempts: 9,
+      lastProcessedAt: 100_000,
+      updatedAt: 100_000,
+      createdAt: 1,
+    };
+    // Default: never null for a FAILED item.
+    expect(getItemNextRetryAt(stuck)).toBe(100_000 + STEADY_RETRY_DELAY_MS);
+    // Explicit finite cap keeps the bounded behaviour.
+    expect(getItemNextRetryAt(stuck, MAX_AUTO_RETRY_ATTEMPTS)).toBeNull();
+
+    outboxState.items = [
+      {
+        ...roomPhoto("stuck", "kitchen", 1, { uploadStorageId: "storage-ready" }),
+        status: "FAILED",
+        attempts: 9,
+        lastProcessedAt: 100_000,
+      },
+      roomComplete("kitchen", 2),
+    ];
+    const mutationMock = vi.fn(async (fn: unknown) => (fn === "photos:save" ? "photo-doc" : undefined));
+
+    const tooSoon = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", now: () => 100_000 + 5_000 }
+    );
+    expect(tooSoon).toMatchObject({ attempted: 0, nextRetryAt: 100_000 + STEADY_RETRY_DELAY_MS, heldCompletions: 1 });
+
+    const steady = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", now: () => 100_000 + STEADY_RETRY_DELAY_MS }
+    );
+    expect(steady).toMatchObject({ attempted: 2, synced: 2, nextRetryAt: null, heldCompletions: 0 });
+
+    // ignoreRetryLimit also recovers an item a finite cap had exhausted.
+    outboxState.items = [
+      {
+        ...roomPhoto("capped", "bath", 3, { uploadStorageId: "storage-ready-2" }),
+        status: "FAILED",
+        attempts: MAX_AUTO_RETRY_ATTEMPTS,
+        lastProcessedAt: 100_000,
+      },
+    ];
+    const capped = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", maxAttempts: MAX_AUTO_RETRY_ATTEMPTS, now: () => 999_000 }
+    );
+    expect(capped.attempted).toBe(0);
+    const recovered = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      {
+        authenticatedUserId: "user-1",
+        maxAttempts: MAX_AUTO_RETRY_ATTEMPTS,
+        ignoreRetryLimit: true,
+        now: () => 999_000,
+      }
+    );
+    expect(recovered).toMatchObject({ attempted: 1, synced: 1 });
+  });
+
+  it("finishes a multi-room checklist with more than 5 sequential waves in a single flush run", async () => {
+    const WAVES = 9;
+    outboxState.items = [roomPhoto("wave-0", "room-0", 1), roomComplete("room-0", 2)];
+    globalThis.fetch = okUploadFetch() as unknown as typeof fetch;
+    let wave = 0;
+    let createdAt = 10;
+    const completed: string[] = [];
+    const mutationMock = vi.fn(async (fn: unknown, args: Record<string, unknown>) => {
+      if (fn === "photos:generateUploadUrl") return "https://upload.test/x";
+      if (fn === "photos:save") {
+        // While each room's photo is saving, the cleaner moves on and captures
+        // the next room's photo and taps Finish Room.
+        if (wave < WAVES - 1) {
+          wave += 1;
+          outboxState.items.push(
+            roomPhoto(`wave-${wave}`, `room-${wave}`, createdAt++),
+            roomComplete(`room-${wave}`, createdAt++)
+          );
+        }
+        return `doc-${String(args.localPhotoId)}`;
+      }
+      if (fn === "roomInspections:complete") {
+        completed.push(String(args.roomInspectionId));
+      }
+      return undefined;
+    });
+
+    const result = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", now: () => 20_000 }
+    );
+
+    expect(result).toMatchObject({
+      synced: WAVES * 2,
+      failed: 0,
+      stoppedByNetwork: false,
+      heldCompletions: 0,
+      hasMorePending: false,
+    });
+    expect(completed).toHaveLength(WAVES);
+    expect(outboxState.items.every((item) => item.status === "SYNCED")).toBe(true);
+  });
+
+  it("reports hasMorePending when the pass budget runs out so the provider flushes again", async () => {
+    outboxState.items = [roomPhoto("seed", "room-0", 1, { uploadStorageId: "s" })];
+    let createdAt = 10;
+    const mutationMock = vi.fn(async () => {
+      // Every save spawns another photo: more waves than the pass budget.
+      outboxState.items.push(
+        roomPhoto(`spawn-${createdAt}`, "room-0", createdAt++, { uploadStorageId: "s" })
+      );
+      return `doc-${createdAt}`;
+    });
+
+    const result = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "user-1", now: () => 20_000 }
+    );
+
+    expect(result.synced).toBe(MAX_REPLAY_PASSES);
+    expect(result.hasMorePending).toBe(true);
   });
 });

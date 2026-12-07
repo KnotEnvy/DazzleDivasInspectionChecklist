@@ -28,6 +28,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import toast from "react-hot-toast";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useOutboxCount } from "@/hooks/useOutboxCount";
@@ -92,12 +93,14 @@ function SyncStatusPill({
   unsentCount,
   attentionCount,
   attentionHref,
+  onSyncNow,
 }: {
   isOnline: boolean;
   syncing: boolean;
   unsentCount: number;
   attentionCount: number;
   attentionHref: string | null;
+  onSyncNow: () => void;
 }) {
   if (attentionCount > 0) {
     const text = `${attentionCount} need${attentionCount === 1 ? "s" : ""} attention`;
@@ -142,14 +145,17 @@ function SyncStatusPill({
 
   if (unsentCount > 0) {
     return (
-      <span
-        aria-label={`${unsentCount} saved on this phone, waiting to sync`}
-        className={`${statusPill} border-sky-200 bg-sky-50 text-sky-800`}
-        role="status"
+      <button
+        aria-label={`${unsentCount} saved on this phone, waiting to sync. Tap to sync now.`}
+        className={`${statusPill} press-tactile focus-ring min-h-[44px] cursor-pointer border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 sm:min-h-0`}
+        onClick={onSyncNow}
+        title="Tap to sync now"
+        type="button"
       >
         <Smartphone aria-hidden className="h-3.5 w-3.5" />
         {unsentCount} waiting
-      </span>
+        <RefreshCw aria-hidden className="h-3 w-3 opacity-70" />
+      </button>
     );
   }
 
@@ -175,7 +181,7 @@ export function AppShell() {
   const isOnline = useNetworkStatus();
   const { count } = useOutboxCount();
   const { items } = useOutboxItems();
-  const { syncing } = useOfflineSync();
+  const { syncing, flushNow } = useOfflineSync();
   const pendingUpdates = useQuery(api.workOrderUpdates.list, user?.role === "ADMIN" ? { view: "pending" } : "skip");
   const pendingInboxCount = pendingUpdates?.length ?? 0;
   const conflictItems = items.filter((item) => item.status === "CONFLICT");
@@ -290,12 +296,43 @@ export function AppShell() {
       ]
     : [{ to: "/history", label: "History", icon: Clock3 }];
 
+  const handleSyncNow = useCallback(async () => {
+    const plural = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
+    if (!isOnline || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+      toast("Still offline — work is saved on this phone");
+      return;
+    }
+    const toastId = toast.loading(`Syncing ${plural(count)}…`);
+    try {
+      const result = await flushNow({ manual: true });
+      if (result.conflicts > 0) {
+        toast.error(`${plural(result.conflicts)} need${result.conflicts === 1 ? "s" : ""} attention`, { id: toastId });
+      } else if (result.failed > 0 || result.stoppedByNetwork) {
+        toast.error(
+          result.synced > 0
+            ? `Synced ${plural(result.synced)} — weak signal, the rest is saved and will keep retrying`
+            : "Weak signal — work is saved on this phone and will keep retrying",
+          { id: toastId }
+        );
+      } else if (result.synced > 0) {
+        toast.success(`Synced ${plural(result.synced)}`, { id: toastId });
+      } else if (result.heldCompletions > 0) {
+        toast("Finishing rooms after their photos upload", { id: toastId });
+      } else {
+        toast.success("Everything is synced", { id: toastId });
+      }
+    } catch {
+      toast.error("Couldn't sync right now — work is saved on this phone", { id: toastId });
+    }
+  }, [count, flushNow, isOnline]);
+
   const roleLabel = user?.role ? ROLE_LABEL[user.role] ?? user.role : "…";
   const syncPill = (
     <SyncStatusPill
       attentionCount={conflictCount}
       attentionHref={conflictItems[0] ? getOutboxReviewHref(conflictItems[0]) : null}
       isOnline={isOnline}
+      onSyncNow={() => void handleSyncNow()}
       syncing={syncing}
       unsentCount={count}
     />

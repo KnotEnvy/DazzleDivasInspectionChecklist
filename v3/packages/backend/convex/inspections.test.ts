@@ -16,8 +16,9 @@
  * - All data is synthetic (`*.invalid` emails). No secrets, network, or deploy.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { create } from './inspections';
-import { getById as getJobById, listAdminDispatch, listMyUpcoming } from './jobs';
+import { create, listActive } from './inspections';
+import { complete as completeRoom } from './roomInspections';
+import { getById as getJobById, listAdminDispatch, listMyUpcoming, updateMyStatus } from './jobs';
 
 type Row = Record<string, unknown> & { _id: string; _creationTime: number };
 type Cond = { path: string; op: 'eq' | 'gt' | 'gte' | 'lt' | 'lte'; value: unknown };
@@ -362,5 +363,99 @@ describe('jobs start state — admin viewer vs worker viewer', () => {
     expect(cappedWorker.find(job => job._id === cappedJobId)).toMatchObject({
       canStartChecklist: false, checklistStartBlockReason: 'Cleaner already has 3 active checklists. Limit is 3.',
     });
+
+    // Admins run jobs from My Schedule like cleaners, with the admin start rules.
+    const adminSchedule = await call<Array<Record<string, any>>>(listMyUpcoming, adminId, {
+      from: Date.UTC(2026, 11, 6), to: Date.UTC(2026, 11, 12),
+    });
+    const adminById = new Map(adminSchedule.map(job => [job._id, job]));
+    expect(adminById.get(unassignedJobId)).toMatchObject({ canStartChecklist: true, canStartChecklistForAssignee: false });
+    expect(adminById.get(futureJobId)).toMatchObject({ canStartChecklist: true, canStartChecklistForAssignee: true });
+    expect(adminById.get(cappedJobId)).toMatchObject({ canStartChecklist: true, canStartChecklistForAssignee: false });
+    expect(adminById.get(maintenanceJobId)).toMatchObject({ canStartChecklist: false });
+  });
+
+  it('lets admins update status on any open job from My Schedule while unassigned cleaners stay blocked', async () => {
+    const unassignedJobId = await insertJob();
+    const assignedJobId = await insertJob({ assigneeId: cleanerId });
+
+    await expect(call(updateMyStatus, cleaner2Id, { jobId: assignedJobId, status: 'IN_PROGRESS' }))
+      .rejects.toThrow('Only the assigned worker can update this job');
+    await expect(call(updateMyStatus, cleanerId, { jobId: unassignedJobId, status: 'IN_PROGRESS' }))
+      .rejects.toThrow('Only the assigned worker can update this job');
+    expect(await db.get(assignedJobId)).toMatchObject({ status: 'SCHEDULED' });
+
+    await call(updateMyStatus, adminId, { jobId: unassignedJobId, status: 'IN_PROGRESS' });
+    await call(updateMyStatus, adminId, { jobId: assignedJobId, status: 'BLOCKED' });
+    expect(await db.get(unassignedJobId)).toMatchObject({ status: 'IN_PROGRESS' });
+    expect(await db.get(assignedJobId)).toMatchObject({ status: 'BLOCKED', assigneeId: cleanerId });
+
+    // The assigned cleaner can still drive their own job.
+    await call(updateMyStatus, cleanerId, { jobId: assignedJobId, status: 'IN_PROGRESS' });
+    expect(await db.get(assignedJobId)).toMatchObject({ status: 'IN_PROGRESS' });
+
+    const completedJobId = await insertJob({ status: 'COMPLETED' });
+    await expect(call(updateMyStatus, adminId, { jobId: completedJobId, status: 'IN_PROGRESS' }))
+      .rejects.toThrow('This job can no longer be updated from the worker schedule');
+  });
+});
+
+describe('live team sync — shared active checklists and idempotent room completion', () => {
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW_AFTER_7AM);
+    await seed();
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('lists a crew job checklist for teammates in additionalAssigneeIds, not just the primary assignee', async () => {
+    const crewJobId = await insertJob({ assigneeId: cleanerId, additionalAssigneeIds: [cleaner2Id] });
+    const crewInspectionId = await startChecklist(cleanerId, { type: 'CLEANING', jobId: crewJobId });
+    expect(await db.get(crewJobId)).toMatchObject({ linkedInspectionId: crewInspectionId });
+    const adminOwnId = await startChecklist(adminId, { type: 'CLEANING' });
+
+    const ids = async (userId: string) =>
+      (await call<Array<{ _id: string }>>(listActive, userId, {})).map(row => row._id).sort();
+
+    expect(await ids(cleanerId)).toEqual([crewInspectionId]);
+    // Teammate sees the exact same live checklist.
+    expect(await ids(cleaner2Id)).toEqual([crewInspectionId]);
+    // Not on the crew: sees nothing new.
+    expect(await ids(inspectorId)).toEqual([]);
+    // Admin sees every active checklist.
+    expect(await ids(adminId)).toEqual([crewInspectionId, adminOwnId].sort());
+
+    // An admin taking over the crew job keeps the whole crew on the live checklist.
+    const takeoverJobId = await insertJob({ assigneeId: cleanerId, additionalAssigneeIds: [cleaner2Id] });
+    const takeoverId = await startChecklist(adminId, { type: 'CLEANING', jobId: takeoverJobId, assigneeId: adminId });
+    expect(await ids(cleaner2Id)).toEqual([crewInspectionId, takeoverId].sort());
+    expect(await ids(cleanerId)).toEqual([crewInspectionId, takeoverId].sort());
+  });
+
+  it('roomInspections.complete is idempotent when two devices close the same room', async () => {
+    const crewJobId = await insertJob({ assigneeId: cleanerId, additionalAssigneeIds: [cleaner2Id] });
+    const inspectionId = await startChecklist(cleanerId, { type: 'CLEANING', jobId: crewJobId });
+    const kitchen = db.rows('roomInspections').find(room => room.inspectionId === inspectionId && room.roomName === 'Kitchen')!;
+    await db.patch(kitchen._id, { requiredPhotoMin: 1 });
+    for (const task of db.rows('taskResults').filter(row => row.roomInspectionId === kitchen._id)) {
+      await db.patch(task._id, { completed: true });
+    }
+    await db.insert('photos', { roomInspectionId: kitchen._id, inspectionId, storageId: '_storage:1', fileName: 'k.jpg' });
+
+    await call(completeRoom, cleanerId, { roomInspectionId: kitchen._id });
+    const firstClose = await db.get(kitchen._id);
+    expect(firstClose).toMatchObject({ status: 'COMPLETED' });
+
+    // The teammate's (or admin's) queued close replays later from another phone —
+    // even after server state drifted — and must not surface a conflict.
+    vi.setSystemTime(NOW_AFTER_7AM + 60_000);
+    for (const photo of db.rows('photos')) await db.patch(photo._id, { roomInspectionId: 'roomInspections:gone' });
+    await expect(call(completeRoom, cleaner2Id, { roomInspectionId: kitchen._id })).resolves.toBeUndefined();
+    await expect(call(completeRoom, adminId, { roomInspectionId: kitchen._id })).resolves.toBeUndefined();
+    expect(await db.get(kitchen._id)).toMatchObject({ status: 'COMPLETED', completedAt: firstClose!.completedAt });
+
+    // Pending rooms still enforce the evidence rules.
+    const bedroom = db.rows('roomInspections').find(room => room.inspectionId === inspectionId && room.status !== 'COMPLETED')!;
+    await expect(call(completeRoom, cleanerId, { roomInspectionId: bedroom._id })).rejects.toThrow();
   });
 });

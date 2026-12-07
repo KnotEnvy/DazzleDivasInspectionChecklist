@@ -7,6 +7,8 @@ import toast from "react-hot-toast";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useOutboxItems } from "@/hooks/useOutboxItems";
+import { useOfflineSync } from "@/app/OfflineSyncProvider";
+import { isLikelyNetworkFailure } from "@/lib/offlineReplay";
 import {
   getOutboxItems,
   isOutboxActionable,
@@ -33,6 +35,31 @@ import type {
 } from "@/editions/shared/types";
 
 type UnsavedCapture = { file: File; kind: PhotoKind; roomId: string; ownerId: string };
+
+/**
+ * On lie-fi the Convex client can keep a mutation pending instead of failing.
+ * After this long the action is also saved to the outbox (every checklist
+ * mutation used here is idempotent, so a late server ack is harmless).
+ */
+const ONLINE_MUTATION_TIMEOUT_MS = 12_000;
+const SAVED_ON_PHONE_MESSAGE = "Saved on phone — will sync automatically";
+
+async function withNetworkTimeout<T>(promise: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("Network timeout: the server did not confirm in time")),
+          ONLINE_MUTATION_TIMEOUT_MS
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 function parseFinanceDraftValue(value: string) {
   const trimmed = value.trim();
@@ -81,6 +108,11 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
   const { user, isAdmin } = useCurrentUser();
   const isOnline = useNetworkStatus();
   const { items: outboxItems } = useOutboxItems();
+  const { flushNow } = useOfflineSync();
+  // Kick the outbox right away so online work shows up live on other devices.
+  const kickSync = useCallback(() => {
+    void flushNow({ manual: false }).catch(() => undefined);
+  }, [flushNow]);
 
   const inspection = useQuery(
     api.inspections.getById,
@@ -131,6 +163,8 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
   const [completingInspection, setCompletingInspection] = useState(false);
   const [stoppingInspection, setStoppingInspection] = useState(false);
   const [showCompletionCelebration, setShowCompletionCelebration] = useState(false);
+  // Checklist whose queued finish (this session) awaits live server confirmation.
+  const [awaitingCompletionFor, setAwaitingCompletionFor] = useState<string | null>(null);
   const [savingFinance, setSavingFinance] = useState(false);
   const [approvingFinance, setApprovingFinance] = useState(false);
   const [unlockingFinance, setUnlockingFinance] = useState(false);
@@ -303,7 +337,21 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
             previousCompleted: task?.completed,
           });
         } else {
-          await setTaskCompletedMut({ taskResultId, completed });
+          try {
+            await withNetworkTimeout(setTaskCompletedMut({ taskResultId, completed }));
+          } catch (error) {
+            if (!isLikelyNetworkFailure(error)) throw error;
+            const task = selectedRoomView.taskResults.find((c) => c._id === taskResultId);
+            await queueSetTaskCompleted({
+              inspectionId,
+              roomInspectionId: selectedRoomView._id,
+              taskResultId,
+              completed,
+              previousCompleted: task?.completed,
+            });
+            toast.success(SAVED_ON_PHONE_MESSAGE);
+            kickSync();
+          }
         }
         if (completed) {
           const remainingAfter = selectedRoomView.taskResults.filter(
@@ -320,7 +368,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
         setSavingTaskId(null);
       }
     },
-    [fireCelebration, inspectionId, isOnline, selectedRoomView, setTaskCompletedMut]
+    [fireCelebration, inspectionId, isOnline, kickSync, selectedRoomView, setTaskCompletedMut]
   );
 
   const saveTaskIssue = useCallback(
@@ -344,7 +392,22 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
           return;
         }
 
-        await setTaskIssueMut({ taskResultId, hasIssue, issueNotes });
+        try {
+          await withNetworkTimeout(setTaskIssueMut({ taskResultId, hasIssue, issueNotes }));
+        } catch (error) {
+          if (!isLikelyNetworkFailure(error)) throw error;
+          await queueSetTaskIssue({
+            inspectionId,
+            roomInspectionId: selectedRoomView._id,
+            taskResultId,
+            hasIssue,
+            issueNotes,
+            previousHasIssue: task?.hasIssue,
+          });
+          toast.success(SAVED_ON_PHONE_MESSAGE);
+          kickSync();
+          return;
+        }
         toast.success(hasIssue ? "Issue noted" : "Issue cleared");
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Failed to save task issue");
@@ -352,7 +415,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
         setSavingIssueTaskId(null);
       }
     },
-    [inspectionId, isOnline, selectedRoomView, setTaskIssueMut, taskIssueDrafts]
+    [inspectionId, isOnline, kickSync, selectedRoomView, setTaskIssueMut, taskIssueDrafts]
   );
 
   const saveRoomNotes = useCallback(async () => {
@@ -368,17 +431,31 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
         toast.success("Room notes saved offline");
         return;
       }
-      await updateRoomNotesMut({
-        roomInspectionId: selectedRoomView._id,
-        notes: roomNotes.trim(),
-      });
+      try {
+        await withNetworkTimeout(
+          updateRoomNotesMut({
+            roomInspectionId: selectedRoomView._id,
+            notes: roomNotes.trim(),
+          })
+        );
+      } catch (error) {
+        if (!isLikelyNetworkFailure(error)) throw error;
+        await queueUpdateRoomNotes({
+          inspectionId,
+          roomInspectionId: selectedRoomView._id,
+          notes: roomNotes.trim(),
+        });
+        toast.success(SAVED_ON_PHONE_MESSAGE);
+        kickSync();
+        return;
+      }
       toast.success("Room notes saved");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to save room notes");
     } finally {
       setSavingNotes(false);
     }
-  }, [inspectionId, isOnline, roomNotes, selectedRoomView, updateRoomNotesMut]);
+  }, [inspectionId, isOnline, kickSync, roomNotes, selectedRoomView, updateRoomNotesMut]);
 
   const storeCapture = useCallback(
     async (capture: UnsavedCapture) => {
@@ -434,6 +511,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
       );
       const saved = results.filter(Boolean).length;
       if (saved) {
+        kickSync();
         toast.success(`${saved} photo${saved === 1 ? "" : "s"} saved on this device`);
         if (requiredMin > 0 && priorCount < requiredMin && priorCount + saved >= requiredMin) {
           fireCelebration("photo-min", "Photo minimum met!");
@@ -445,13 +523,15 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
         toast.error("Some photos were not saved. Keep this checklist open and retry below.");
       }
     },
-    [fireCelebration, photoKind, selectedRoomView, storeCapture, user]
+    [fireCelebration, kickSync, photoKind, selectedRoomView, storeCapture, user]
   );
 
   const retryUnsavedPhotos = useCallback(() => {
     setUnsaved((captures) => captures.filter((photo) => !roomFailures.includes(photo)));
-    for (const capture of roomFailures) void storeCapture(capture);
-  }, [roomFailures, storeCapture]);
+    void Promise.all(roomFailures.map((capture) => storeCapture(capture))).then((results) => {
+      if (results.some(Boolean)) kickSync();
+    });
+  }, [kickSync, roomFailures, storeCapture]);
 
   const removeRoomPhoto = useCallback(
     async (photo: { _id: string; isPendingUpload?: boolean }) => {
@@ -526,18 +606,29 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
         // If unsaved room notes were typed, persist them cleanly alongside room completion
         const trimmedDraft = roomNotes.trim();
         const serverDraft = (selectedRoomView.notes ?? "").trim();
+        let queueRest = !isOnline;
         if (trimmedDraft !== serverDraft) {
-          if (!isOnline) {
-            await queueUpdateRoomNotes({
+          const queueNotes = () =>
+            queueUpdateRoomNotes({
               inspectionId,
               roomInspectionId: selectedRoomView._id,
               notes: trimmedDraft,
             });
+          if (queueRest) {
+            await queueNotes();
           } else {
-            await updateRoomNotesMut({
-              roomInspectionId: selectedRoomView._id,
-              notes: trimmedDraft,
-            });
+            try {
+              await withNetworkTimeout(
+                updateRoomNotesMut({
+                  roomInspectionId: selectedRoomView._id,
+                  notes: trimmedDraft,
+                })
+              );
+            } catch (error) {
+              if (!isLikelyNetworkFailure(error)) throw error;
+              await queueNotes();
+              queueRest = true;
+            }
           }
         }
 
@@ -547,12 +638,24 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
             item.payload.roomInspectionId === selectedRoomView._id
         );
 
-        if (pending || !isOnline) {
+        const queueRoom = async () => {
           await queueCompleteRoom({ inspectionId, roomInspectionId: selectedRoomView._id });
-          toast.success(`${currentRoomName} saved on phone!`);
+          toast.success(
+            isOnline ? `${currentRoomName} saved — syncing now` : `${currentRoomName} saved on phone!`
+          );
+          kickSync();
+        };
+
+        if (pending || queueRest) {
+          await queueRoom();
         } else {
-          await completeRoomMut({ roomInspectionId: selectedRoomView._id });
-          toast.success(`${currentRoomName} complete!`);
+          try {
+            await withNetworkTimeout(completeRoomMut({ roomInspectionId: selectedRoomView._id }));
+            toast.success(`${currentRoomName} complete!`);
+          } catch (error) {
+            if (!isLikelyNetworkFailure(error)) throw error;
+            await queueRoom();
+          }
         }
 
         fireCelebration("room", `${currentRoomName} sparkles!`);
@@ -585,6 +688,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
       inspectionId,
       inspectionView,
       isOnline,
+      kickSync,
       roomFailures.length,
       roomNotes,
       savingByRoom,
@@ -616,23 +720,35 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
 
     setCompletingInspection(true);
     try {
+      const notes = inspectionNotes.trim() || undefined;
+      const queueFinish = async () => {
+        await queueCompleteInspection({ inspectionId, notes });
+        // Confirm once the live server status flips to COMPLETED.
+        setAwaitingCompletionFor(inspectionId);
+        fireCelebration("checklist", "Checklist queued to sync!");
+        toast.success(
+          isOnline
+            ? "Checklist saved — finishing as soon as photos sync"
+            : "Checklist completion queued for sync"
+        );
+        kickSync();
+      };
+
       const pending = (await getOutboxItems()).some(
         (item) => "inspectionId" in item.payload && item.payload.inspectionId === inspectionId
       );
       if (!isOnline || pending) {
-        await queueCompleteInspection({
-          inspectionId,
-          notes: inspectionNotes.trim() || undefined,
-        });
-        fireCelebration("checklist", "Checklist queued to sync!");
-        toast.success("Checklist completion queued for sync");
+        await queueFinish();
         return;
       }
 
-      await completeInspectionMut({
-        inspectionId,
-        notes: inspectionNotes.trim() || undefined,
-      });
+      try {
+        await withNetworkTimeout(completeInspectionMut({ inspectionId, notes }));
+      } catch (error) {
+        if (!isLikelyNetworkFailure(error)) throw error;
+        await queueFinish();
+        return;
+      }
       fireCelebration("checklist", "Property 100% Dazzling!");
       toast.success("Checklist marked as completed");
       setShowCompletionCelebration(true);
@@ -648,9 +764,35 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     inspectionId,
     inspectionNotes,
     isOnline,
+    kickSync,
     navigate,
     roomsRemaining,
   ]);
+
+  // Live completion handoff: a finish queued in this session behind photo
+  // uploads gets a clean confirmation when the server marks it COMPLETED.
+  const rawInspectionStatus = inspection?.status;
+  const completionNavTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (completionNavTimerRef.current !== null) window.clearTimeout(completionNavTimerRef.current);
+    },
+    []
+  );
+  useEffect(() => {
+    if (
+      !awaitingCompletionFor ||
+      awaitingCompletionFor !== inspectionId ||
+      rawInspectionStatus !== "COMPLETED"
+    ) {
+      return;
+    }
+    setAwaitingCompletionFor(null);
+    fireCelebration("checklist", "Property 100% Dazzling!");
+    toast.success("Checklist synced and completed");
+    setShowCompletionCelebration(true);
+    completionNavTimerRef.current = window.setTimeout(() => navigate("/history"), 1850);
+  }, [awaitingCompletionFor, fireCelebration, inspectionId, navigate, rawInspectionStatus]);
 
   const stopInspection = useCallback(async () => {
     if (!inspectionId || !isOnline) {
@@ -778,7 +920,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     user,
     isAdmin,
     isOnline,
-    rawInspectionStatus: inspection?.status,
+    rawInspectionStatus,
     inspectionView,
     selectedRoomId,
     setSelectedRoomId,

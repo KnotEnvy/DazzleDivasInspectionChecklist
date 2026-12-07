@@ -18,13 +18,31 @@ type PhotoUploadReceiptSetter = (id: string, storageId: string) => Promise<void>
 
 type UploadPhotoPayloadWithMetadata = UploadPhotoOutboxItem["payload"];
 
+/**
+ * Fast exponential retries (1s, 2s, 4s, 8s, 16s, then 30s). After that a FAILED
+ * item is never abandoned while online: it keeps retrying every
+ * STEADY_RETRY_DELAY_MS until it syncs or turns into a CONFLICT.
+ */
 export const MAX_AUTO_RETRY_ATTEMPTS = 5;
 export const BASE_RETRY_DELAY_MS = 1_000;
 export const MAX_RETRY_DELAY_MS = 30_000;
-/** Abort a stalled photo POST so a weak connection cannot pin the sync loop forever. */
-export const PHOTO_UPLOAD_TIMEOUT_MS = 120_000;
+export const STEADY_RETRY_DELAY_MS = 60_000;
+/**
+ * Abort a stalled photo POST so a weak (iOS cellular) connection fails fast and
+ * retries instead of pinning the sync loop.
+ */
+export const PHOTO_UPLOAD_TIMEOUT_MS = 45_000;
 /** Re-read the outbox after a pass so photos captured mid-flush sync in the same run. */
-export const MAX_REPLAY_PASSES = 5;
+export const MAX_REPLAY_PASSES = 50;
+/**
+ * One FAILED item while online is an item-level hiccup: it backs off and the
+ * pass keeps syncing other rooms. This many FAILED items in a row means the
+ * connection itself is gone, so the pass stops.
+ */
+export const MAX_CONSECUTIVE_TRANSPORT_FAILURES = 2;
+
+export const UNREADABLE_PHOTO_MESSAGE =
+  "Saved photo on this device could not be read — please retake it.";
 
 export type OfflineReplayResult = {
   attempted: number;
@@ -34,12 +52,18 @@ export type OfflineReplayResult = {
   stoppedByNetwork: boolean;
   heldCompletions: number;
   nextRetryAt: number | null;
+  /** Ready-to-send items remain (e.g. queued during the last pass): flush again now. */
+  hasMorePending: boolean;
 };
 
 export type FlushOfflineOutboxOptions = {
   authenticatedUserId?: string;
   ignoreBackoff?: boolean;
   ignoreRetryLimit?: boolean;
+  /**
+   * Optional hard cap on automatic attempts per item. Defaults to Infinity:
+   * auto-sync never abandons a FAILED item (it falls back to steady retries).
+   */
   maxAttempts?: number;
   now?: () => number;
   setPhotoUploadReceipt?: PhotoUploadReceiptSetter;
@@ -69,6 +93,14 @@ const INSPECTION_PREREQUISITE_TYPES = new Set<OutboxItem["type"]>([
 
 function toErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Unknown replay failure";
+}
+
+/**
+ * True for transport failures (fetch/WebSocket drops, timeouts) where the
+ * action should be kept on the phone and replayed, never dropped.
+ */
+export function isLikelyNetworkFailure(error: unknown) {
+  return isLikelyNetworkError(toErrorMessage(error));
 }
 
 function isLikelyNetworkError(message: string) {
@@ -118,6 +150,10 @@ function isMissingStorageObjectError(message: string) {
   return message.toLowerCase().includes("photo storage id was not found");
 }
 
+function isUnreadablePhotoError(message?: string) {
+  return Boolean(message?.includes(UNREADABLE_PHOTO_MESSAGE));
+}
+
 function isPhotoOwnerMismatchError(message?: string) {
   if (!message) {
     return false;
@@ -139,15 +175,33 @@ export function getRetryBackoffMs(attempts: number) {
   return Math.min(MAX_RETRY_DELAY_MS, BASE_RETRY_DELAY_MS * 2 ** (attempts - 1));
 }
 
+/**
+ * Delay before the next automatic retry after `attempts` failures:
+ * 1s, 2s, 4s, 8s, 16s, 30s, then a steady STEADY_RETRY_DELAY_MS forever.
+ */
+export function getAutoRetryDelayMs(attempts: number) {
+  if (attempts > MAX_AUTO_RETRY_ATTEMPTS + 1) {
+    return STEADY_RETRY_DELAY_MS;
+  }
+  return getRetryBackoffMs(attempts);
+}
+
+/**
+ * When a FAILED item is next due for an automatic retry.
+ *
+ * With the default `maxAttempts` (Infinity) this never returns null for a
+ * FAILED item. Passing a finite `maxAttempts` keeps the bounded behaviour:
+ * null once the item has used up its attempts.
+ */
 export function getItemNextRetryAt(
   item: Pick<OutboxItem, "status" | "attempts" | "lastProcessedAt" | "updatedAt" | "createdAt">,
-  maxAttempts = MAX_AUTO_RETRY_ATTEMPTS
+  maxAttempts: number = Number.POSITIVE_INFINITY
 ) {
   if (item.status !== "FAILED" || item.attempts >= maxAttempts) {
     return null;
   }
 
-  const delayMs = getRetryBackoffMs(item.attempts);
+  const delayMs = getAutoRetryDelayMs(item.attempts);
   const referenceTime = item.lastProcessedAt ?? item.updatedAt ?? item.createdAt;
   return referenceTime + delayMs;
 }
@@ -199,6 +253,11 @@ export function classifyReplayFailureStatus(
   message: string,
   itemType?: OutboxItem["type"]
 ) {
+  // A local photo whose bytes are gone can never upload: surface it once.
+  if (isUnreadablePhotoError(message)) {
+    return "CONFLICT";
+  }
+
   if (isLikelyNetworkError(message) || isLikelyTransientServerError(message)) {
     return "FAILED";
   }
@@ -236,6 +295,16 @@ export function getReplayConflictPolicy(item: OutboxItem): ReplayConflictPolicy 
       };
 
     case "UPLOAD_PHOTO":
+      if (isUnreadablePhotoError(item.lastError)) {
+        return {
+          ownership: "CLIENT",
+          summary:
+            "The photo saved on this phone can no longer be read, so it cannot be uploaded.",
+          nextStep:
+            "Open the checklist, retake the photo for this room, then discard this item.",
+          canRetry: false,
+        };
+      }
       if (isPhotoOwnerMismatchError(item.lastError)) {
         return {
           ownership: "CLIENT",
@@ -294,10 +363,39 @@ export function formatConflictMessage(item: OutboxItem) {
   return `${describeOutboxItem(item)} conflicted. ${policy.summary}${error}`;
 }
 
+/**
+ * Materializes the queued photo's bytes before any network work. A blob that
+ * WebKit evicted from IndexedDB (read error) or that came back empty becomes a
+ * non-retryable CONFLICT instead of poisoning the queue forever.
+ */
+async function readQueuedPhotoBytes(payload: UploadPhotoPayloadWithMetadata) {
+  let bytes: ArrayBuffer | undefined;
+  try {
+    if (payload.fileBytes && payload.fileBytes.byteLength > 0) {
+      bytes = payload.fileBytes;
+    } else if (payload.file) {
+      bytes =
+        typeof payload.file.arrayBuffer === "function"
+          ? await payload.file.arrayBuffer()
+          : await new Response(payload.file).arrayBuffer();
+    }
+  } catch {
+    bytes = undefined;
+  }
+
+  if (!bytes || bytes.byteLength === 0) {
+    throw new Error(UNREADABLE_PHOTO_MESSAGE);
+  }
+
+  return bytes;
+}
+
 async function uploadPhotoBlob(
   client: ReplayClient,
   payload: UploadPhotoPayloadWithMetadata
 ) {
+  const bytes = await readQueuedPhotoBytes(payload);
+
   const uploadUrl = await client.mutation(api.photos.generateUploadUrl, {
     roomInspectionId: payload.roomInspectionId as Id<"roomInspections">,
   });
@@ -319,7 +417,8 @@ async function uploadPhotoBlob(
       headers: {
         "Content-Type": payload.mimeType || "application/octet-stream",
       },
-      body: payload.file,
+      // Plain bytes, not the IndexedDB Blob handle (iOS WebKit eviction bug).
+      body: bytes,
       signal: controller?.signal,
     });
 
@@ -353,8 +452,12 @@ async function uploadPhotoBlob(
 
 class UploadHttpError extends Error {}
 
+/** Upload storage rejected the payload itself: retrying the same bytes cannot help. */
+const PERMANENT_UPLOAD_HTTP_STATUSES = new Set([400, 413, 415, 422]);
+
 function throwUploadHttpError(status: number, fileName: string): never {
-  if (status === 413 || status === 415) {
+  // 408, 429, 5xx (and anything else) stay retryable via "Upload failed".
+  if (PERMANENT_UPLOAD_HTTP_STATUSES.has(status)) {
     throw new UploadHttpError(
       `Photo payload rejected by upload storage (HTTP ${status}) for ${fileName}`
     );
@@ -536,7 +639,7 @@ export async function flushOfflineOutbox(
   await resetProcessingItemsToQueued();
 
   const nowFn = options?.now ?? Date.now;
-  const maxAttempts = options?.maxAttempts ?? MAX_AUTO_RETRY_ATTEMPTS;
+  const maxAttempts = options?.maxAttempts ?? Number.POSITIVE_INFINITY;
   const ignoreBackoff = options?.ignoreBackoff ?? false;
   const ignoreRetryLimit = options?.ignoreRetryLimit ?? false;
   const setPhotoUploadReceipt =
@@ -560,7 +663,12 @@ export async function flushOfflineOutbox(
     stoppedByNetwork: false,
     heldCompletions: 0,
     nextRetryAt: null,
+    hasMorePending: false,
   };
+
+  // FAILED items in a row while online; reset by any server response.
+  let consecutiveFailures = 0;
+  let passesExhausted = true;
 
   // Items decided this run (replayed, skipped by backoff/limit, or gone).
   const visitedIds = new Set<string>();
@@ -577,6 +685,11 @@ export async function flushOfflineOutbox(
     let progressed = false;
 
     for (const snapshotItem of pendingItems) {
+      if (isBrowserOffline()) {
+        result.stoppedByNetwork = true;
+        break;
+      }
+
       if (isCompletionItem(snapshotItem)) {
         // Check against live storage, not the pass snapshot: a photo may have
         // been captured for this room after the snapshot was taken.
@@ -593,7 +706,10 @@ export async function flushOfflineOutbox(
         }
 
         if (!ignoreBackoff) {
-          const retryAt = getItemNextRetryAt(snapshotItem, maxAttempts);
+          const retryAt = getItemNextRetryAt(
+            snapshotItem,
+            ignoreRetryLimit ? Number.POSITIVE_INFINITY : maxAttempts
+          );
           if (retryAt !== null && nowFn() < retryAt) {
             recordNextRetryAt(retryAt);
             visitedIds.add(snapshotItem.id);
@@ -626,6 +742,7 @@ export async function flushOfflineOutbox(
           resultId: replayResultId,
         });
         result.synced += 1;
+        consecutiveFailures = 0;
       } catch (error) {
         const message = toErrorMessage(error);
         const failureStatus = classifyReplayFailureStatus(message, item.type);
@@ -639,23 +756,60 @@ export async function flushOfflineOutbox(
 
         if (failureStatus === "FAILED") {
           result.failed += 1;
-          result.stoppedByNetwork = true;
-          if (nextAttempts < maxAttempts) {
-            recordNextRetryAt(processedAt + getRetryBackoffMs(nextAttempts));
+          consecutiveFailures += 1;
+          if (ignoreRetryLimit || nextAttempts < maxAttempts) {
+            recordNextRetryAt(processedAt + getAutoRetryDelayMs(nextAttempts));
           }
-          break;
+          // One failure while online is item-level (a single dropped photo
+          // POST): keep syncing other rooms. Its own room/checklist completion
+          // stays held by isCompletionHeldByPrerequisite. Stop only when the
+          // device is offline or failures repeat back to back.
+          if (
+            isBrowserOffline() ||
+            consecutiveFailures >= MAX_CONSECUTIVE_TRANSPORT_FAILURES
+          ) {
+            result.stoppedByNetwork = true;
+            break;
+          }
+          continue;
         }
 
+        // A conflict is still a server response: the connection works.
+        consecutiveFailures = 0;
         result.conflicts += 1;
       }
     }
 
     if (!progressed) {
+      passesExhausted = false;
       break;
     }
   }
 
   result.heldCompletions = heldIds.size;
   result.nextRetryAt = earliestNextRetryAt;
+  if (!result.stoppedByNetwork) {
+    result.hasMorePending =
+      passesExhausted || (await hasReadyPendingItems(visitedIds));
+  }
   return result;
+}
+
+function isBrowserOffline() {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+/**
+ * True when an item not handled this run is ready to send right now (queued
+ * after the last pass's snapshot, or a completion whose prerequisites just
+ * synced), so the caller should flush again instead of waiting.
+ */
+async function hasReadyPendingItems(visitedIds: Set<string>) {
+  const liveItems = await getOutboxItems();
+  return liveItems.some(
+    (item) =>
+      item.status === "QUEUED" &&
+      !visitedIds.has(item.id) &&
+      !(isCompletionItem(item) && isCompletionHeldByPrerequisite(item, liveItems))
+  );
 }

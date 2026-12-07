@@ -10,7 +10,48 @@ import { getValidatedConvexUrl } from "@/lib/runtimeConfig";
 import "./index.css";
 import { stashPasswordSetupCodeFromUrl } from "@/lib/passwordSetupCode";
 
-registerSW({ immediate: true });
+/**
+ * Installed PWAs check for a new build when reopened, at most once a minute.
+ * With autoUpdate a found build reloads the page, so only check after the app
+ * was really in the background (not a quick camera trip) and never while the
+ * user is typing.
+ */
+const SW_UPDATE_CHECK_INTERVAL_MS = 60_000;
+const SW_UPDATE_MIN_HIDDEN_MS = 60_000;
+
+function isEditingField() {
+  const active = document.activeElement as HTMLElement | null;
+  if (!active) return false;
+  return (
+    active.tagName === "INPUT" ||
+    active.tagName === "TEXTAREA" ||
+    active.tagName === "SELECT" ||
+    active.isContentEditable
+  );
+}
+
+registerSW({
+  immediate: true,
+  onRegisteredSW(_swUrl, registration) {
+    if (!registration) return;
+    let lastCheckAt = Date.now();
+    let hiddenAt: number | null = null;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+        return;
+      }
+      const now = Date.now();
+      const hiddenForMs = hiddenAt === null ? 0 : now - hiddenAt;
+      hiddenAt = null;
+      if (hiddenForMs < SW_UPDATE_MIN_HIDDEN_MS) return;
+      if (now - lastCheckAt < SW_UPDATE_CHECK_INTERVAL_MS) return;
+      if (navigator.onLine === false || isEditingField()) return;
+      lastCheckAt = now;
+      void registration.update().catch(() => undefined);
+    });
+  },
+});
 stashPasswordSetupCodeFromUrl();
 
 function BootstrapError({ message }: { message: string }) {

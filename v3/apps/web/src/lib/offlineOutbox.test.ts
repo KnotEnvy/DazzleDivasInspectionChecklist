@@ -3,6 +3,9 @@ import type { OutboxItem } from "@/lib/offlineOutbox";
 import {
   getDiscardedDependentOutboxItemCount,
   getDiscardedOutboxItemIds,
+  normalizeOutboxItem,
+  toStoredRecord,
+  type UploadPhotoOutboxItem,
 } from "@/lib/offlineOutbox";
 
 function makeOutboxItem(overrides: Partial<OutboxItem>): OutboxItem {
@@ -140,5 +143,52 @@ describe("getDiscardedOutboxItemIds", () => {
       ],
       "notes-conflict"
     )).toBe(0);
+  });
+});
+
+describe("photo byte storage (iOS WebKit IndexedDB Blob eviction)", () => {
+  const basePhoto = {
+    id: "photo-1",
+    type: "UPLOAD_PHOTO" as const,
+    createdAt: 1,
+    updatedAt: 1,
+    attempts: 0,
+    status: "QUEUED" as const,
+  };
+  const basePayload = {
+    inspectionId: "inspection-1",
+    roomInspectionId: "room-1",
+    localPhotoId: "local-photo:1",
+    fileName: "image.jpg",
+    fileSize: 5,
+    mimeType: "image/jpeg",
+  };
+
+  it("stores raw bytes once and rebuilds the Blob on read", async () => {
+    const fileBytes = new TextEncoder().encode("jpeg!").buffer as ArrayBuffer;
+    const item = { ...basePhoto, payload: { ...basePayload, file: new Blob(["jpeg!"]), fileBytes } } as UploadPhotoOutboxItem;
+
+    const stored = toStoredRecord(item) as UploadPhotoOutboxItem;
+    expect("file" in stored.payload).toBe(false);
+    expect(stored.payload.fileBytes).toBe(fileBytes);
+
+    const read = normalizeOutboxItem(structuredClone(stored)) as UploadPhotoOutboxItem;
+    expect(read.payload.file).toBeInstanceOf(Blob);
+    expect(read.payload.file.type).toBe("image/jpeg");
+    expect(new TextDecoder().decode(await read.payload.file.arrayBuffer())).toBe("jpeg!");
+  });
+
+  it("keeps legacy Blob-only records readable", async () => {
+    const legacy = { ...basePhoto, payload: { ...basePayload, file: new Blob(["old"], { type: "image/jpeg" }) } } as UploadPhotoOutboxItem;
+    expect(toStoredRecord(legacy)).toBe(legacy);
+    const read = normalizeOutboxItem(legacy) as UploadPhotoOutboxItem;
+    expect(new TextDecoder().decode(await read.payload.file.arrayBuffer())).toBe("old");
+  });
+
+  it("hydrates a missing/corrupted file as an empty Blob so replay can flag it", () => {
+    const corrupted = { ...basePhoto, payload: { ...basePayload, file: { broken: true } } } as unknown as UploadPhotoOutboxItem;
+    const read = normalizeOutboxItem(corrupted) as UploadPhotoOutboxItem;
+    expect(read.payload.file).toBeInstanceOf(Blob);
+    expect(read.payload.file.size).toBe(0);
   });
 });

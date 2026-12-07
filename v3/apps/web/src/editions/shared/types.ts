@@ -29,6 +29,10 @@ export interface WorkerScheduleJob {
   checklistType: "CLEANING" | "INSPECTION" | null;
   canStartChecklist: boolean;
   checklistStartBlockReason?: string;
+  /** Admin viewers: whether starting on the assignee's behalf would pass backend checks. */
+  canStartChecklistForAssignee?: boolean;
+  /** Admin viewers: informational note (early start, unassigned, capped worker). */
+  checklistStartNote?: string;
 }
 
 export interface WorkerJobDetail {
@@ -182,6 +186,7 @@ export interface CelebrationSignal {
 
 export interface AdminDispatchJob {
   _id: string;
+  propertyId: string;
   propertyName: string;
   propertyAddress: string;
   scheduledStart: number;
@@ -197,6 +202,9 @@ export interface AdminDispatchJob {
   isBackToBack?: boolean;
   arrivalDeadline?: number;
   checklistType: string | null;
+  canStartChecklist?: boolean;
+  canStartChecklistForAssignee?: boolean;
+  checklistStartNote?: string;
 }
 
 export interface StaffUser {

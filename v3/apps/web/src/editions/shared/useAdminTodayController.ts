@@ -1,7 +1,10 @@
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
+import type { Id } from "convex/_generated/dataModel";
+import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { getTimeGreeting } from "@/lib/motivation";
 import type {
   ActiveInspectionSummary,
@@ -167,6 +170,19 @@ export function getAdminJobActionLabel(
   return "Dispatch / reschedule";
 }
 
+/**
+ * Job-attached checklist action for admin Today cards. "start" when an open,
+ * checklist-eligible job has no checklist yet; "resume" when an open job has a
+ * checklist the main card link doesn't already open (it does while IN_PROGRESS).
+ */
+export function getJobChecklistCardAction(
+  job: Pick<AdminDispatchJob, "status" | "checklistType" | "linkedInspectionId">
+): "start" | "resume" | null {
+  if (job.status === "COMPLETED" || job.status === "CANCELLED") return null;
+  if (job.linkedInspectionId) return job.status === "IN_PROGRESS" ? null : "resume";
+  return job.checklistType !== null ? "start" : null;
+}
+
 type WorkOrderTodayRow = {
   id: string;
   state: "pending" | "approved" | "stale" | "review" | "ignored";
@@ -189,6 +205,9 @@ export function useAdminTodayController(activeInspectionsProp?: ActiveInspection
   const [showFinanceTotals, setShowFinanceTotals] = useState(false);
   const [savingAssignJobId, setSavingAssignJobId] = useState<string | null>(null);
   const [celebration, setCelebration] = useState<CelebrationSignal | null>(null);
+  const [startingChecklistJobId, setStartingChecklistJobId] = useState<string | null>(null);
+  const navigate = useNavigate();
+  const { user } = useCurrentUser();
 
   const dispatchWindow = useMemo(() => {
     const startDate = new Date(todayStart);
@@ -243,6 +262,7 @@ export function useAdminTodayController(activeInspectionsProp?: ActiveInspection
   };
 
   const reassignMut = useMutation(api.jobs.reassign);
+  const createInspection = useMutation(api.inspections.create);
 
   // Exclude cancelled jobs from all Today / 7-day operations views!
   const weekJobs = useMemo(
@@ -447,6 +467,44 @@ export function useAdminTodayController(activeInspectionsProp?: ActiveInspection
     [activeStaff, reassignMut]
   );
 
+  // Checklists are attached to jobs: start (or resume) one straight from a job card.
+  const startJobChecklist = useCallback(
+    async (job: AdminDispatchJob) => {
+      if (job.linkedInspectionId) {
+        navigate(`/checklists/${job.linkedInspectionId}`);
+        return;
+      }
+      const checklistType = job.checklistType;
+      if (
+        (checklistType !== "CLEANING" && checklistType !== "INSPECTION") ||
+        job.status === "COMPLETED" ||
+        job.status === "CANCELLED"
+      ) {
+        toast.error("This job can't start a checklist.");
+        return;
+      }
+      // Unassigned jobs, or jobs whose assignee can't take it right now, run as the admin.
+      const needsSelf =
+        getJobAssigneeIds(job).length === 0 || job.canStartChecklistForAssignee === false;
+      setStartingChecklistJobId(job._id);
+      try {
+        const inspectionId = await createInspection({
+          propertyId: job.propertyId as Id<"properties">,
+          type: checklistType,
+          jobId: job._id as Id<"jobs">,
+          ...(needsSelf && user?._id ? { assigneeId: user._id } : {}),
+        });
+        toast.success("Checklist started — let's make it sparkle!");
+        navigate(`/checklists/${inspectionId}`);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not start the checklist.");
+      } finally {
+        setStartingChecklistJobId(null);
+      }
+    },
+    [createInspection, navigate, user?._id]
+  );
+
   return {
     todayStart,
     todayDate: new Date(todayStart),
@@ -497,6 +555,8 @@ export function useAdminTodayController(activeInspectionsProp?: ActiveInspection
     savingAssignJobId,
     celebration,
     reassignJob,
+    startingChecklistJobId,
+    startJobChecklist,
   };
 }
 

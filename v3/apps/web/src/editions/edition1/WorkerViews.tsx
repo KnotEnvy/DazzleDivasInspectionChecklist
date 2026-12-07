@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
-  ClipboardPlus,
   Clock3,
   Eye,
   EyeOff,
@@ -135,7 +134,7 @@ function LaunchChecklistButton({
   size?: "hero" | "compact";
 }) {
   const queued = !job.linkedInspectionId && ctrl.queuedChecklistByJobId.has(job._id);
-  const launchable = canLaunchJobChecklist(job) && !queued;
+  const launchable = canLaunchJobChecklist(job, { isAdmin: ctrl.isAdmin }) && !queued;
   const starting = ctrl.startingJobId === job._id;
   const label = getChecklistCtaLabel(job, ctrl.isInspector, queued);
   const resuming = Boolean(job.linkedInspectionId);
@@ -1003,21 +1002,12 @@ export function Edition1ActiveChecklists() {
 
   return (
     <div className="mx-auto min-w-0 max-w-2xl space-y-4 pb-4">
-      <header className="flex flex-wrap items-center gap-3">
+      <header className="flex items-center gap-3">
         <DazzleButterfly interactive mood="guiding" size="sm" />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0">
           <p className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-cyan-700">In progress</p>
           <h1 className="font-display text-2xl font-extrabold text-slate-900">Active checklists</h1>
         </div>
-        {ctrl.isAdmin ? (
-          <Link
-            className="field-button primary inline-flex min-h-[44px] w-full min-w-0 items-center justify-center gap-2 px-4 sm:w-auto"
-            to="/checklists/new"
-          >
-            <ClipboardPlus aria-hidden className="h-4 w-4 shrink-0" />
-            Start New Checklist
-          </Link>
-        ) : null}
       </header>
 
       {list === undefined ? (
@@ -1028,24 +1018,13 @@ export function Edition1ActiveChecklists() {
       ) : list.length === 0 ? (
         <ButterflyEmptyState
           action={
-            ctrl.isAdmin ? (
-              <Link className="field-button primary inline-flex min-h-[52px] items-center gap-2 px-5" to="/checklists/new">
-                <ClipboardPlus aria-hidden className="h-4 w-4" />
-                Start New Checklist
-              </Link>
-            ) : (
-              <Link className="field-button primary inline-flex min-h-[52px] items-center gap-2 px-5" to="/my-schedule">
-                Open my schedule
-                <ArrowRight aria-hidden className="h-4 w-4" />
-              </Link>
-            )
+            <Link className="field-button primary inline-flex min-h-[52px] items-center gap-2 px-5" to="/my-schedule">
+              Open my schedule
+              <ArrowRight aria-hidden className="h-4 w-4" />
+            </Link>
           }
           animated
-          description={
-            ctrl.isAdmin
-              ? "No checklists are open. Start one yourself or for a teammate and it will show up right here."
-              : "No checklists are open. Start one from your schedule and it will wait for you right here."
-          }
+          description="No checklists are open. Start one from your schedule and it will wait for you right here."
           eyebrow="All caught up"
           heading="Nothing in progress"
         />

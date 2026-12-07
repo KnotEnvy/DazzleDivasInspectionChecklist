@@ -435,7 +435,7 @@ async function getJobForAssigneeUpdate(
     throw new Error("Job not found");
   }
 
-  if (!isUserAssignedToJob(job, actor._id)) {
+  if (actor.role !== "ADMIN" && !isUserAssignedToJob(job, actor._id)) {
     throw new Error("Only the assigned worker can update this job");
   }
 
@@ -604,12 +604,10 @@ export const listMyUpcoming = query({
       .filter((job) => job.status !== "CANCELLED")
       .sort((a, b) => a.scheduledStart - b.scheduledStart);
 
-    // Worker schedule rules are intentionally unchanged here (no admin viewer role).
-    return await hydrateJobListItems(
-      ctx,
-      filtered,
-      user.role === "ADMIN" ? undefined : { id: user._id, role: user.role }
-    );
+    // Admins run jobs from My Schedule exactly like cleaners, but with the
+    // admin start rules (unassigned, early, or capped assignee jobs stay
+    // startable; worker problems surface as notes).
+    return await hydrateJobListItems(ctx, filtered, { id: user._id, role: user.role });
   },
 });
 

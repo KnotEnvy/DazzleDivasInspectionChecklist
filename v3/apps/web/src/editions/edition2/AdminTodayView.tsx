@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, ArrowRight, CalendarDays, ClipboardCheck, ClipboardPlus, Gauge, Inbox, LockKeyhole, MapPin, ShieldCheck, UsersRound, Zap } from "lucide-react";
+import { Activity, ArrowRight, CalendarDays, ClipboardCheck, Gauge, Inbox, LoaderCircle, LockKeyhole, MapPin, Play, ShieldCheck, UsersRound, Zap } from "lucide-react";
 import { Link } from "react-router-dom";
 import { DazzleButterfly } from "@/components/DazzleButterfly";
 import { WorkOrderDesk } from "@/components/WorkOrderDesk";
@@ -14,6 +14,7 @@ import {
   formatJobAssigneeLabel,
   getAdminJobActionLabel,
   getJobAssigneeIds,
+  getJobChecklistCardAction,
   isJobNeedingDispatch,
   isOpenDispatchWork,
   sameLocalDay,
@@ -125,6 +126,21 @@ function TurnoverPill({ job, now }: { job: AdminDispatchJob; now: number }) {
 
 const dispatchFilters: PulseFilter[] = ["ALL", "HOLDER", "NEEDS_DISPATCH", "ACTIVE", "COMPLETED"];
 
+function JobChecklistAction({ ctrl, job }: { ctrl: Controller; job: AdminDispatchJob }) {
+  const action = getJobChecklistCardAction(job);
+  if (action === "resume") {
+    return <Link className={`${tabClass} w-full justify-between border-brand-200 bg-brand-50 text-brand-900 hover:bg-brand-100`} to={`/checklists/${job.linkedInspectionId}`}><span className="inline-flex min-w-0 items-center gap-2"><ClipboardCheck aria-hidden className="size-4 shrink-0" /> Live checklist</span><ArrowRight aria-hidden className="size-4 shrink-0" /></Link>;
+  }
+  if (action !== "start") return null;
+  const starting = ctrl.startingChecklistJobId === job._id;
+  return (
+    <button aria-label={`Start checklist: ${job.propertyName}`} className={`${tabClass} w-full justify-between border-brand-800 bg-brand-800 text-white hover:bg-brand-900 disabled:opacity-70`} disabled={starting} onClick={() => void ctrl.startJobChecklist(job)} type="button">
+      <span className="inline-flex min-w-0 items-center gap-2">{starting ? <LoaderCircle aria-hidden className="size-4 shrink-0 motion-safe:animate-spin" /> : <Play aria-hidden className="size-4 shrink-0" />} {starting ? "Starting…" : "Start Checklist"}</span>
+      <ArrowRight aria-hidden className="size-4 shrink-0" />
+    </button>
+  );
+}
+
 function DispatchMatrix({ ctrl }: { ctrl: Controller }) {
   const [now, setNow] = useState(Date.now);
   const hasTurnovers = ctrl.filteredJobs.some((job) => job.isBackToBack && job.status !== "COMPLETED");
@@ -165,6 +181,7 @@ function DispatchMatrix({ ctrl }: { ctrl: Controller }) {
               </div>
               <div className="flex flex-col items-stretch gap-2 border-t border-slate-100 pt-2">
                 <InlineAssignment ctrl={ctrl} job={job} />
+                <JobChecklistAction ctrl={ctrl} job={job} />
                 <Link className={`${tabClass} w-full justify-between border-cyan-200 bg-accent-50 text-cyan-900 hover:bg-accent-100`} to={buildAdminJobDestination(job)}>{getAdminJobActionLabel(job)}<ArrowRight aria-hidden className="size-4 shrink-0" /></Link>
               </div>
             </article>
@@ -195,10 +212,7 @@ function ReviewDock({ ctrl, scope, setScope }: { ctrl: Controller; scope: Review
           ctrl.completedStatus === "LoadingFirstPage" ? <p className="text-sm text-slate-600" role="status">Loading completed checklists…</p> : ctrl.recentCompleted.length ? ctrl.recentCompleted.map((item) => reviewLink({ _id: item._id, propertyName: item.propertyName, detail: [formatCompletedWhen(item.completedAt ?? item._creationTime, ctrl.todayStart), item.type === "INSPECTION" ? "Inspection" : "Clean", formatJobAssigneeLabel(item)].filter(Boolean).join(" · "), badge: item.issueCount ? `${item.issueCount} ${item.issueCount === 1 ? "issue" : "issues"}` : "Complete", tone: item.issueCount ? "pill-badge warn" : "pill-badge success" })) : <p className="text-sm text-slate-600">No completed checklists yet.</p>
         ) : running === undefined ? <p className="text-sm text-slate-600" role="status">Loading live checklists…</p> : running.length ? running.slice(0, 6).map((item) => reviewLink({ _id: item._id, propertyName: item.propertyName, detail: [item.type === "INSPECTION" ? "Inspection" : "Clean", item.assigneeName].filter(Boolean).join(" · "), badge: "Live", tone: "pill-badge accent" })) : <p className="text-sm text-slate-600">No active checklists right now.</p>}
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <Link className={`${tabClass} border-brand-200 bg-brand-50 text-brand-900 hover:bg-brand-100`} to={scope === "completed" ? "/history" : "/checklists/active"}>{scope === "completed" ? "Open checklist history" : "All active checklists"} <ArrowRight aria-hidden className="size-4" /></Link>
-        <Link className={`${tabClass} border-brand-800 bg-brand-800 text-white hover:bg-brand-900`} to="/checklists/new"><ClipboardPlus aria-hidden className="size-4" /> Start checklist</Link>
-      </div>
+      <Link className={`${tabClass} mt-3 border-brand-200 bg-brand-50 text-brand-900 hover:bg-brand-100`} to={scope === "completed" ? "/history" : "/checklists/active"}>{scope === "completed" ? "Open checklist history" : "All active checklists"} <ArrowRight aria-hidden className="size-4" /></Link>
     </section>
   );
 }
@@ -268,7 +282,6 @@ export function Edition2AdminTodayView({ active, userName }: { active?: ActiveIn
           ))}
         </div>
         <nav aria-label="Operations shortcuts" className="mt-3 flex flex-wrap gap-2">
-          <Link className={`${tabClass} border-white bg-white text-slate-950 hover:bg-brand-50`} to="/checklists/new"><ClipboardPlus aria-hidden className="size-4" /> Start Checklist</Link>
           <Link className={`${tabClass} border-white/25 bg-white/10 text-white hover:bg-white/20`} to="/admin/inbox"><Inbox aria-hidden className="size-4" /> Inbox</Link>
           <a className={`${tabClass} border-white/25 bg-white/10 text-white hover:bg-white/20`} href="#edition2-dispatch"><Gauge aria-hidden className="size-4" /> Dispatch</a>
           <a className={`${tabClass} border-white/25 bg-white/10 text-white hover:bg-white/20`} href="#edition2-quality"><ClipboardCheck aria-hidden className="size-4" /> Quality &amp; finance</a>

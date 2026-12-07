@@ -271,12 +271,34 @@ export const listActive = query({
         .collect();
     }
 
-    return await ctx.db
+    const ownActive = await ctx.db
       .query("inspections")
       .withIndex("by_assignee_status", (q) =>
         q.eq("assigneeId", user._id).eq("status", "IN_PROGRESS")
       )
       .collect();
+
+    // Teammates on a crew job (job.assigneeId / additionalAssigneeIds) share the
+    // same live checklist, matching requireInspectionAccess and history access.
+    const ownIds = new Set(ownActive.map((inspection) => inspection._id));
+    const otherActive = (
+      await ctx.db
+        .query("inspections")
+        .withIndex("by_status", (q) => q.eq("status", "IN_PROGRESS"))
+        .collect()
+    ).filter(
+      (inspection) =>
+        !ownIds.has(inspection._id) &&
+        assignmentRoleForChecklistType(inspection.type) === user.role
+    );
+    const linkedJobsByInspectionId = await loadLinkedJobsByInspectionId(ctx, otherActive);
+    const teamActive = otherActive.filter((inspection) =>
+      (linkedJobsByInspectionId.get(inspection._id) ?? []).some((job) =>
+        getAssignedWorkerIds(job).some((assigneeId) => assigneeId === user._id)
+      )
+    );
+
+    return [...ownActive, ...teamActive];
   },
 });
 

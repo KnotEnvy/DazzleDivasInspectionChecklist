@@ -20,7 +20,11 @@ import {
   type OutboxItem,
   type OutboxItemStatus,
 } from "@/lib/offlineOutbox";
-import { getOutboxReviewHref, getReplayConflictPolicy } from "@/lib/offlineReplay";
+import {
+  MAX_AUTO_RETRY_ATTEMPTS,
+  getOutboxReviewHref,
+  getReplayConflictPolicy,
+} from "@/lib/offlineReplay";
 
 type OfflineQueuePanelProps = {
   title: string;
@@ -107,7 +111,14 @@ function describeWork(item: OutboxItem) {
 
 function describeWaiting(item: OutboxItem, isOnline: boolean) {
   if (item.status === "FAILED") {
-    return "Couldn't send yet. It's safe here and will try again automatically.";
+    if (!isOnline) {
+      return "Couldn't send yet. It's safe here and will send by itself when you're back online.";
+    }
+    // Auto-sync never gives up on a retryable item; after the quick retries it
+    // keeps trying about once a minute.
+    return item.attempts > MAX_AUTO_RETRY_ATTEMPTS
+      ? "Weak signal. It's safe here and keeps retrying about once a minute. Tap Send now to try right away."
+      : "Couldn't send yet. It's safe here and will try again automatically.";
   }
   return isOnline
     ? "Waiting its turn to send."
@@ -116,6 +127,9 @@ function describeWaiting(item: OutboxItem, isOnline: boolean) {
 
 /** Plain-language help for a conflict; the technical policy text stays with the office/support view. */
 function describeAttention(item: OutboxItem, summary: string) {
+  if (item.type === "UPLOAD_PHOTO" && summary.includes("can no longer be read")) {
+    return "This photo can't be read from this phone anymore. Retake it in the checklist, then remove this one.";
+  }
   if (item.type === "UPLOAD_PHOTO" && summary.includes("different account")) {
     return "This photo was taken while someone else was signed in. Sign in as that person to send it, or ask the office.";
   }
@@ -176,22 +190,31 @@ export function OfflineQueuePanel({
       return;
     }
 
-    const result = await flushNow();
+    const toastId = toast.loading(`Sending ${plural(unsentCount || savedCount, "item")}…`);
+    try {
+      const result = await flushNow();
 
-    if (result.synced > 0) {
-      toast.success(`Sent ${plural(result.synced, "item")}`);
-    }
-
-    if (result.conflicts > 0) {
-      toast.error(`${plural(result.conflicts, "item")} ${result.conflicts === 1 ? "needs" : "need"} your attention`);
-    }
-
-    if (result.failed > 0) {
-      toast.error("Signal dropped. Your work is still saved on this phone.");
-    }
-
-    if (result.attempted === 0) {
-      toast("Nothing waiting to send");
+      if (result.conflicts > 0) {
+        toast.error(
+          `${result.synced > 0 ? `Sent ${plural(result.synced, "item")}. ` : ""}${plural(result.conflicts, "item")} ${result.conflicts === 1 ? "needs" : "need"} your attention`,
+          { id: toastId }
+        );
+      } else if (result.failed > 0) {
+        toast.error(
+          result.synced > 0
+            ? `Sent ${plural(result.synced, "item")}. Weak signal — the rest is saved and will keep retrying.`
+            : "Signal dropped. Your work is still saved on this phone and will keep retrying.",
+          { id: toastId }
+        );
+      } else if (result.synced > 0) {
+        toast.success(`Sent ${plural(result.synced, "item")}`, { id: toastId });
+      } else if (result.heldCompletions > 0) {
+        toast("Rooms will finish as soon as their photos are sent", { id: toastId });
+      } else {
+        toast("Nothing waiting to send", { id: toastId });
+      }
+    } catch {
+      toast.error("Couldn't send right now. Your work is still saved on this phone.", { id: toastId });
     }
   }
 
