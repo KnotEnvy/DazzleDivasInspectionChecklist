@@ -28,6 +28,8 @@ export type CreateInspectionPayload = {
   propertyId: string;
   type: "CLEANING" | "INSPECTION";
   jobId?: string;
+  /** Admin-only: start on behalf of an eligible worker. Omitted = run as the signed-in user. */
+  assigneeId?: string;
 };
 
 export type SetTaskCompletedPayload = {

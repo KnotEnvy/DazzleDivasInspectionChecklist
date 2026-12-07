@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownRight, ArrowRight, CalendarDays, Check, ChevronDown, ClipboardCheck, Clock3, KeyRound, LoaderCircle, MapPin, Navigation, Play, Search, Timer } from "lucide-react";
+import { ArrowDownRight, ArrowRight, CalendarDays, Check, ChevronDown, ClipboardCheck, ClipboardPlus, Clock3, KeyRound, LoaderCircle, MapPin, Navigation, Play, Search, Timer } from "lucide-react";
 import { Link } from "react-router-dom";
 import { DazzleButterfly } from "@/components/DazzleButterfly";
 import { OfflineQueuePanel } from "@/components/OfflineQueuePanel";
@@ -253,10 +253,17 @@ function AssignedPropertiesCard({ properties }: { properties: AssignedProperties
   );
 }
 
-function ActiveJewels({ inspections, compact = false }: { inspections: ActiveInspectionSummary[] | undefined; compact?: boolean }) {
+function ActiveJewels({ inspections, compact = false, isAdmin = false }: { inspections: ActiveInspectionSummary[] | undefined; compact?: boolean; isAdmin?: boolean }) {
   const running = inspections?.filter((item) => item.status === "IN_PROGRESS");
   if (running === undefined) return <p role="status" className="py-3 text-sm text-slate-600">Loading active checklists…</p>;
-  if (!running.length) return <p className="rounded-2xl border border-dashed border-cyan-300 bg-white/70 p-4 text-sm text-slate-700">No checklists in progress. Start a checklist from your schedule when you’re ready.</p>;
+  if (!running.length) {
+    return isAdmin ? (
+      <div className="rounded-2xl border border-dashed border-cyan-300 bg-white/70 p-4 text-sm text-slate-700">
+        <p>No checklists in progress. Start one yourself or for a teammate.</p>
+        <Link className={`${chipLink} mt-3 w-full bg-brand-800 text-white hover:bg-brand-900 sm:w-auto`} to="/checklists/new"><ClipboardPlus aria-hidden className="size-4" /> Start New Checklist</Link>
+      </div>
+    ) : <p className="rounded-2xl border border-dashed border-cyan-300 bg-white/70 p-4 text-sm text-slate-700">No checklists in progress. Start a checklist from your schedule when you’re ready.</p>;
+  }
   return (
     <div className={compact ? "grid grid-cols-1 gap-2" : "grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3"}>
       {(compact ? running.slice(0, 3) : running).map((inspection) => (
@@ -397,10 +404,10 @@ export function Edition2ActiveChecklists() {
   return (
     <div className="mx-auto max-w-7xl space-y-4 font-body">
       <header className="flex items-start justify-between gap-3 rounded-[26px] border border-cyan-200 bg-linear-to-br from-accent-50 via-white to-brand-50 p-4 sm:p-6">
-        <div className="min-w-0"><p className={`${overline} text-cyan-800`}>Edition 02 / Live dock</p><h1 className="mt-1 font-display text-2xl font-extrabold text-slate-950 sm:text-3xl">Active checklists</h1><p className="mt-1 text-sm font-semibold text-slate-600">Pick up right where you left off.</p><Link className={`${chipLink} mt-3 bg-white text-cyan-900 hover:bg-accent-100`} to="/my-schedule">My schedule <ArrowRight aria-hidden className="size-4" /></Link></div>
+        <div className="min-w-0"><p className={`${overline} text-cyan-800`}>Edition 02 / Live dock</p><h1 className="mt-1 font-display text-2xl font-extrabold text-slate-950 sm:text-3xl">Active checklists</h1><p className="mt-1 text-sm font-semibold text-slate-600">Pick up right where you left off.</p><div className="mt-3 flex flex-wrap gap-2">{ctrl.isAdmin ? <Link className={`${chipLink} bg-brand-800 text-white hover:bg-brand-900`} to="/checklists/new"><ClipboardPlus aria-hidden className="size-4" /> Start New Checklist</Link> : null}<Link className={`${chipLink} bg-white text-cyan-900 hover:bg-accent-100`} to="/my-schedule">My schedule <ArrowRight aria-hidden className="size-4" /></Link></div></div>
         <DazzleButterfly interactive mood="flutter" size="md" />
       </header>
-      <ActiveJewels inspections={ctrl.activeInspections} />
+      <ActiveJewels inspections={ctrl.activeInspections} isAdmin={ctrl.isAdmin} />
       <ScheduleSync ctrl={ctrl} />
     </div>
   );

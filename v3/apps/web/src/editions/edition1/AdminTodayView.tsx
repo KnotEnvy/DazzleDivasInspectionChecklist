@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import {
   ArrowRight,
   ClipboardCheck,
+  ClipboardPlus,
   Eye,
   EyeOff,
   Flame,
@@ -790,6 +791,16 @@ export function Edition1AdminTodayView({
             value={ctrl.activeInspections === undefined ? undefined : runningNow}
           />
         </div>
+
+        <nav aria-label="Checklist shortcuts" className="mt-3 flex min-w-0 flex-wrap gap-2">
+          <Link
+            className="field-button primary inline-flex min-h-[44px] w-full min-w-0 items-center justify-center gap-2 px-4 sm:w-auto"
+            to="/checklists/new"
+          >
+            <ClipboardPlus aria-hidden className="h-4 w-4 shrink-0" />
+            Start Checklist
+          </Link>
+        </nav>
       </header>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">

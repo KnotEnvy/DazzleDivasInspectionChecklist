@@ -64,7 +64,24 @@ function isUserAssignedToJob(
   return getAssignedWorkerIds(job).some((assignedId) => assignedId === userId);
 }
 
-function buildChecklistStartState(params: {
+type ChecklistStartViewerRole = Doc<"users">["role"];
+
+type ChecklistStartState = {
+  canStartChecklist: boolean;
+  checklistStartBlockReason: string | undefined;
+  /**
+   * Admin-only informational note (early start, unassigned job, worker at
+   * capacity). Never blocks the admin from launching the checklist.
+   */
+  checklistStartNote: string | undefined;
+  /**
+   * Whether a start on behalf of the job's current assignee would pass the
+   * backend checks. When false, an admin can still start as themselves.
+   */
+  canStartChecklistForAssignee: boolean;
+};
+
+function buildWorkerChecklistStartState(params: {
   job: Pick<
     Doc<"jobs">,
     "assigneeId" | "linkedInspectionId" | "scheduledStart" | "status"
@@ -139,11 +156,127 @@ function buildChecklistStartState(params: {
   };
 }
 
+/**
+ * Admins can start any open, checklist-eligible job at any time — unassigned,
+ * before 7:00 AM, or on a future date. Worker-facing problems (no assignee,
+ * unavailable account, active-checklist cap) become notes, and
+ * `canStartChecklistForAssignee` tells the UI whether starting on the worker's
+ * behalf would succeed or whether the admin should run it as themselves.
+ */
+function buildAdminChecklistStartState(params: {
+  job: Pick<
+    Doc<"jobs">,
+    "assigneeId" | "linkedInspectionId" | "scheduledStart" | "status"
+  >;
+  checklistType: ReturnType<typeof checklistTypeForJobType>;
+  propertyTimeZone?: string;
+  assignee: Pick<Doc<"users">, "role" | "isActive"> | null;
+  activeInspectionCount?: number;
+}): ChecklistStartState {
+  if (params.job.linkedInspectionId) {
+    return {
+      canStartChecklist: true,
+      checklistStartBlockReason: undefined,
+      checklistStartNote: undefined,
+      canStartChecklistForAssignee: true,
+    };
+  }
+
+  if (params.job.status === "COMPLETED" || params.job.status === "CANCELLED") {
+    return {
+      canStartChecklist: false,
+      checklistStartBlockReason: "This job cannot start a checklist",
+      checklistStartNote: undefined,
+      canStartChecklistForAssignee: false,
+    };
+  }
+
+  if (params.checklistType === null) {
+    return {
+      canStartChecklist: false,
+      checklistStartBlockReason: "This job type does not support checklist execution",
+      checklistStartNote: undefined,
+      canStartChecklistForAssignee: false,
+    };
+  }
+
+  const notes: string[] = [];
+  let canStartChecklistForAssignee = true;
+  const requiredRole = params.checklistType === "CLEANING" ? "CLEANER" : "INSPECTOR";
+
+  if (params.job.assigneeId === undefined) {
+    canStartChecklistForAssignee = false;
+    notes.push("Unassigned — you can run this checklist yourself.");
+  } else if (
+    !params.assignee ||
+    !params.assignee.isActive ||
+    (params.assignee.role !== "ADMIN" && params.assignee.role !== requiredRole)
+  ) {
+    canStartChecklistForAssignee = false;
+    notes.push("Assigned worker account is unavailable — start it as yourself.");
+  } else if (params.assignee.role !== "ADMIN") {
+    const activeInspectionCount = params.activeInspectionCount ?? 0;
+    if (activeInspectionCount >= getMaxActiveChecklistsForRole(params.assignee.role)) {
+      canStartChecklistForAssignee = false;
+      notes.push(
+        `${getChecklistActiveLimitBlockReason({
+          role: params.assignee.role,
+          activeCount: activeInspectionCount,
+        })} Start it as yourself to cover.`
+      );
+    }
+  }
+
+  const timing = getJobChecklistStartTiming({
+    scheduledStart: params.job.scheduledStart,
+    currentTime: Date.now(),
+    timeZone: params.propertyTimeZone,
+  });
+  if (!timing.canStart && timing.blockReason) {
+    notes.push(`Early start — workers are gated: ${timing.blockReason}`);
+  }
+
+  return {
+    canStartChecklist: true,
+    checklistStartBlockReason: undefined,
+    checklistStartNote: notes.length > 0 ? notes.join(" ") : undefined,
+    canStartChecklistForAssignee,
+  };
+}
+
+function buildChecklistStartState(params: {
+  job: Pick<
+    Doc<"jobs">,
+    "assigneeId" | "linkedInspectionId" | "scheduledStart" | "status"
+  >;
+  checklistType: ReturnType<typeof checklistTypeForJobType>;
+  propertyTimeZone?: string;
+  assignee: Pick<Doc<"users">, "role" | "isActive"> | null;
+  activeInspectionCount?: number;
+  viewerRole?: ChecklistStartViewerRole;
+}): ChecklistStartState {
+  if (params.viewerRole === "ADMIN") {
+    return buildAdminChecklistStartState(params);
+  }
+
+  const assigneeRole =
+    params.assignee?.role === "CLEANER" || params.assignee?.role === "INSPECTOR"
+      ? params.assignee.role
+      : undefined;
+  const workerState = buildWorkerChecklistStartState({ ...params, assigneeRole });
+  return {
+    ...workerState,
+    checklistStartNote: undefined,
+    canStartChecklistForAssignee: workerState.canStartChecklist,
+  };
+}
+
 async function hydrateJobListItems(
   ctx: QueryCtx,
   jobs: Array<Doc<"jobs">>,
-  viewerId?: Id<"users">
+  viewer?: { id?: Id<"users">; role?: ChecklistStartViewerRole }
 ) {
+  const viewerId = viewer?.id;
   const propertyIds = [...new Set(jobs.map((job) => job.propertyId))];
   const assigneeIds = [...new Set(jobs.flatMap(getAssignedWorkerIds))];
 
@@ -183,10 +316,6 @@ async function hydrateJobListItems(
       ? (assigneeById.get(startAssigneeId) ?? null)
       : null;
     const checklistType = checklistTypeForJobType(job.jobType);
-    const assigneeRole =
-      startAssignee?.role === "CLEANER" || startAssignee?.role === "INSPECTOR"
-        ? startAssignee.role
-        : undefined;
     const startState = buildChecklistStartState({
       job: {
         ...job,
@@ -194,10 +323,11 @@ async function hydrateJobListItems(
       },
       checklistType,
       propertyTimeZone: property?.timezone,
-      assigneeRole,
+      assignee: startAssignee,
       activeInspectionCount: startAssigneeId
         ? activeInspectionCountByAssigneeId.get(startAssigneeId)
         : undefined,
+      viewerRole: viewer?.role,
     });
 
     return {
@@ -225,6 +355,8 @@ async function hydrateJobListItems(
       checklistType,
       canStartChecklist: startState.canStartChecklist,
       checklistStartBlockReason: startState.checklistStartBlockReason,
+      checklistStartNote: startState.checklistStartNote,
+      canStartChecklistForAssignee: startState.canStartChecklistForAssignee,
     };
   });
 }
@@ -472,7 +604,12 @@ export const listMyUpcoming = query({
       .filter((job) => job.status !== "CANCELLED")
       .sort((a, b) => a.scheduledStart - b.scheduledStart);
 
-    return await hydrateJobListItems(ctx, filtered, user.role === "ADMIN" ? undefined : user._id);
+    // Worker schedule rules are intentionally unchanged here (no admin viewer role).
+    return await hydrateJobListItems(
+      ctx,
+      filtered,
+      user.role === "ADMIN" ? undefined : { id: user._id, role: user.role }
+    );
   },
 });
 
@@ -505,7 +642,8 @@ export const listAdminDispatch = query({
 
     return await hydrateJobListItems(
       ctx,
-      visibleJobs.sort((a, b) => a.scheduledStart - b.scheduledStart)
+      visibleJobs.sort((a, b) => a.scheduledStart - b.scheduledStart),
+      { role: "ADMIN" }
     );
   },
 });
@@ -539,7 +677,8 @@ export const listByProperty = query({
 
     return await hydrateJobListItems(
       ctx,
-      visibleJobs.sort((a, b) => a.scheduledStart - b.scheduledStart)
+      visibleJobs.sort((a, b) => a.scheduledStart - b.scheduledStart),
+      { role: "ADMIN" }
     );
   },
 });
@@ -588,10 +727,6 @@ export const getById = query({
       .collect();
 
     const checklistType = checklistTypeForJobType(job.jobType);
-    const assigneeRole =
-      startAssignee?.role === "CLEANER" || startAssignee?.role === "INSPECTOR"
-        ? startAssignee.role
-        : undefined;
     const startState = buildChecklistStartState({
       job: {
         ...job,
@@ -599,8 +734,9 @@ export const getById = query({
       },
       checklistType,
       propertyTimeZone: property?.timezone,
-      assigneeRole,
+      assignee: startAssignee,
       activeInspectionCount: activeInspections.length,
+      viewerRole: user.role,
     });
 
     return {
@@ -617,6 +753,8 @@ export const getById = query({
       checklistType,
       canStartChecklist: startState.canStartChecklist,
       checklistStartBlockReason: startState.checklistStartBlockReason,
+      checklistStartNote: startState.checklistStartNote,
+      canStartChecklistForAssignee: startState.canStartChecklistForAssignee,
       events: events.sort((a, b) => b.createdAt - a.createdAt),
     };
   },

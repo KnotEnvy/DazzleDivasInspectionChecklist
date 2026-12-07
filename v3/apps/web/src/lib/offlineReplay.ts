@@ -463,6 +463,9 @@ async function replayItem(
         propertyId: item.payload.propertyId as Id<"properties">,
         type: item.payload.type,
         ...(item.payload.jobId ? { jobId: item.payload.jobId as Id<"jobs"> } : {}),
+        ...(item.payload.assigneeId
+          ? { assigneeId: item.payload.assigneeId as Id<"users"> }
+          : {}),
       });
       return result ? String(result) : undefined;
     }

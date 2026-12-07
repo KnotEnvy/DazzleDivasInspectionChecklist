@@ -51,6 +51,15 @@ async function ensureAssigneeIsEligible(
 
   const requiredRole = assignmentRoleForChecklistType(checklistType);
 
+  // Admins can run any checklist type themselves (early starts, urgent coverage,
+  // testing) without a property assignment row. Worker roles stay strictly gated.
+  if (assignee.role === "ADMIN") {
+    if (!assignee.isActive) {
+      throw new Error("Assignee account is deactivated");
+    }
+    return assignee;
+  }
+
   if (assignee.role !== requiredRole) {
     throw new Error(`Assignee must have role ${requiredRole}`);
   }
@@ -82,8 +91,13 @@ async function ensureAssigneeIsEligible(
 async function assertActiveInspectionCapacity(
   ctx: MutationCtx,
   assigneeId: Id<"users">,
-  assigneeRole: "CLEANER" | "INSPECTOR"
+  assigneeRole: Doc<"users">["role"]
 ) {
+  // Admin-run checklists are not capped; the 3 / 5 limits apply to workers only.
+  if (assigneeRole === "ADMIN") {
+    return;
+  }
+
   const activeInspections = await ctx.db
     .query("inspections")
     .withIndex("by_assignee_status", (q) =>
@@ -423,11 +437,7 @@ export const create = mutation({
       }
     );
 
-    await assertActiveInspectionCapacity(
-      ctx,
-      assigneeId,
-      assignmentRoleForChecklistType(args.type)
-    );
+    await assertActiveInspectionCapacity(ctx, assigneeId, assignee.role);
 
     const startedAt = Date.now();
     const inspectionId = await ctx.db.insert("inspections", {

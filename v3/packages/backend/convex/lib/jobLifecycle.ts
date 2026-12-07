@@ -289,7 +289,10 @@ export function validateChecklistStartFromJob<
     throw new Error("You are not assigned to this job");
   }
 
-  if (typeof job.scheduledStart === "number") {
+  // Admins may start an open, checklist-eligible job at any time (early start,
+  // urgent coverage, testing). Cleaners and inspectors keep the 7:00 AM /
+  // scheduled-day gate.
+  if (params.actor.role !== "ADMIN" && typeof job.scheduledStart === "number") {
     const timing = getJobChecklistStartTiming({
       scheduledStart: job.scheduledStart,
       currentTime: params.currentTime ?? Date.now(),

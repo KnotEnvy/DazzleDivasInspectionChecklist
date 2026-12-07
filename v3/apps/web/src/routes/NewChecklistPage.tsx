@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "convex/react";
 import type { Id } from "convex/_generated/dataModel";
 import { api } from "convex/_generated/api";
 import toast from "react-hot-toast";
-import { Check, ClipboardCheck, Search, Sparkles, WifiOff, type LucideIcon } from "lucide-react";
+import { Check, ClipboardCheck, Search, Sparkles, UserRound, WifiOff, type LucideIcon } from "lucide-react";
 import { CHECKLIST_TYPES } from "@dazzle/shared";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
@@ -19,6 +19,22 @@ type PropertyOption = {
 };
 
 type ChecklistTypeValue = (typeof CHECKLIST_TYPES)[number];
+
+type StaffOption = {
+  _id: string;
+  name: string;
+  role: "CLEANER" | "INSPECTOR";
+};
+
+const WORKER_ROLE_FOR_TYPE: Record<ChecklistTypeValue, StaffOption["role"]> = {
+  CLEANING: "CLEANER",
+  INSPECTION: "INSPECTOR",
+};
+
+const WORKER_ROLE_LABEL: Record<StaffOption["role"], string> = {
+  CLEANER: "Cleaner",
+  INSPECTOR: "Inspector",
+};
 
 const CHECKLIST_TYPE_COPY: Record<ChecklistTypeValue, { body: string; icon: LucideIcon }> = {
   CLEANING: { body: "Room-by-room clean with photo proof.", icon: Sparkles },
@@ -36,7 +52,7 @@ function sortPropertiesByName<T extends { name: string }>(properties: T[]) {
 
 export function NewChecklistPage() {
   const navigate = useNavigate();
-  const { isAdmin, isLoading } = useCurrentUser();
+  const { user, isAdmin, isLoading } = useCurrentUser();
   const isOnline = useNetworkStatus();
   const { refresh } = useOutboxCount();
 
@@ -48,11 +64,27 @@ export function NewChecklistPage() {
     [properties]
   );
   const createInspection = useMutation(api.inspections.create);
+  const staff = useQuery(api.users.listActiveStaff, isAdmin ? {} : "skip") as
+    | StaffOption[]
+    | undefined;
 
   const [propertyId, setPropertyId] = useState("");
   const [propertySearch, setPropertySearch] = useState("");
   const [type, setType] = useState<ChecklistTypeValue>("CLEANING");
+  // "" = run the checklist as the signed-in admin (the 1-tap default).
+  const [assigneeId, setAssigneeId] = useState("");
   const [pending, setPending] = useState(false);
+
+  const eligibleWorkers = useMemo(() => {
+    const role = WORKER_ROLE_FOR_TYPE[type];
+    return (staff ?? []).filter((member) => member.role === role);
+  }, [staff, type]);
+
+  function handleTypeChange(nextType: ChecklistTypeValue) {
+    setType(nextType);
+    // Worker roles are type-specific, so never carry a pick across types.
+    setAssigneeId("");
+  }
 
   const filteredProperties = useMemo(() => {
     const query = propertySearch.trim().toLowerCase();
@@ -97,7 +129,11 @@ export function NewChecklistPage() {
 
     try {
       if (!isOnline) {
-        await queueCreateInspection({ propertyId, type });
+        await queueCreateInspection({
+          propertyId,
+          type,
+          ...(assigneeId ? { assigneeId } : {}),
+        });
         await refresh();
         toast.success("Queued for sync when connection is back");
         setPending(false);
@@ -107,6 +143,7 @@ export function NewChecklistPage() {
       const inspectionId = await createInspection({
         propertyId: propertyId as Id<"properties">,
         type,
+        ...(assigneeId ? { assigneeId: assigneeId as Id<"users"> } : {}),
       });
 
       toast.success("Checklist started");
@@ -148,7 +185,7 @@ export function NewChecklistPage() {
         </div>
       ) : sortedProperties.length === 0 ? (
         <ButterflyEmptyState
-          description="You need at least one assigned property before starting a checklist."
+          description="You need at least one active property before starting a checklist."
           heading="No properties available"
         />
       ) : (
@@ -158,7 +195,7 @@ export function NewChecklistPage() {
               <h2 className="text-sm font-bold text-slate-700" id="checklist-property-label">
                 Property
               </h2>
-              <span className="shrink-0 text-xs font-semibold text-slate-500">{sortedProperties.length} assigned</span>
+              <span className="shrink-0 text-xs font-semibold text-slate-500">{sortedProperties.length} active</span>
             </div>
 
             <div className="relative">
@@ -231,7 +268,7 @@ export function NewChecklistPage() {
                       checked={selected}
                       className="sr-only"
                       name="checklist-type"
-                      onChange={() => setType(item)}
+                      onChange={() => handleTypeChange(item)}
                       type="radio"
                       value={item}
                     />
@@ -251,6 +288,41 @@ export function NewChecklistPage() {
                 );
               })}
             </div>
+          </section>
+
+          <section className="space-y-2.5">
+            <label className="block text-sm font-bold text-slate-700" htmlFor="checklist-assignee">
+              Run checklist as
+            </label>
+            <div className="relative">
+              <UserRound
+                aria-hidden
+                className="pointer-events-none absolute left-3.5 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-slate-400"
+              />
+              <select
+                aria-describedby="checklist-assignee-help"
+                className="input min-h-[48px] min-w-0 max-w-full pl-11 text-base"
+                id="checklist-assignee"
+                onChange={(event) => setAssigneeId(event.target.value)}
+                value={assigneeId}
+              >
+                <option value="">{`Myself (${user?.name ?? "Admin"} · Admin)`}</option>
+                {eligibleWorkers.map((member) => (
+                  <option key={member._id} value={member._id}>
+                    {`${member.name} · ${WORKER_ROLE_LABEL[member.role]}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <p className="break-words text-xs font-medium text-slate-500" id="checklist-assignee-help">
+              {assigneeId
+                ? `Starts on their behalf. They must be assigned to this property and under their active checklist limit.`
+                : staff === undefined
+                  ? "You'll run this checklist yourself. Loading staff…"
+                  : eligibleWorkers.length === 0
+                    ? `You'll run this checklist yourself. No active ${WORKER_ROLE_LABEL[WORKER_ROLE_FOR_TYPE[type]].toLowerCase()}s to pick.`
+                    : `You'll run this checklist yourself, or pick an active ${WORKER_ROLE_LABEL[WORKER_ROLE_FOR_TYPE[type]].toLowerCase()}.`}
+            </p>
           </section>
 
           <div className="space-y-2">

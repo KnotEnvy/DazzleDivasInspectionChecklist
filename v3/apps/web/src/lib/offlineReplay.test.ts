@@ -1069,3 +1069,48 @@ describe("flushOfflineOutbox 3-photo weak-connection interruption", () => {
     expect(outboxState.items.map((item) => item.id)).toEqual(["photo-1"]);
   });
 });
+
+describe("flushOfflineOutbox queued checklist starts", () => {
+  beforeEach(() => {
+    outboxState.items = [];
+    outboxState.receiptCalls = [];
+  });
+
+  it("replays an admin's optional assigneeId and omits it when not queued", async () => {
+    outboxState.items = [
+      makeOutboxItem({
+        id: "create-for-worker",
+        type: "CREATE_INSPECTION",
+        status: "QUEUED",
+        attempts: 0,
+        createdAt: 1,
+        payload: { propertyId: "property-1", type: "CLEANING", assigneeId: "cleaner-1" },
+      }),
+      makeOutboxItem({
+        id: "create-for-self",
+        type: "CREATE_INSPECTION",
+        status: "QUEUED",
+        attempts: 0,
+        createdAt: 2,
+        payload: { propertyId: "property-1", type: "INSPECTION" },
+      }),
+    ];
+
+    const calls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+    const mutationMock = vi.fn(async (fn: unknown, args: Record<string, unknown>) => {
+      calls.push({ fn: String(fn), args });
+      return `inspection-${calls.length}`;
+    });
+
+    const result = await flushOfflineOutbox(
+      { mutation: mutationMock as never },
+      { authenticatedUserId: "admin-1", now: () => 10_000 }
+    );
+
+    expect(result.synced).toBe(2);
+    expect(calls).toEqual([
+      { fn: "inspections:create", args: { propertyId: "property-1", type: "CLEANING", assigneeId: "cleaner-1" } },
+      { fn: "inspections:create", args: { propertyId: "property-1", type: "INSPECTION" } },
+    ]);
+  });
+});

@@ -45,6 +45,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { statusTone } from "@/lib/statusColors";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
 import {
   urgencyBorderClass,
   urgencyLabelText,
@@ -68,6 +69,7 @@ type SavingAction =
   | "status"
   | "saveAll"
   | "checklist"
+  | "checklistSelf"
   | "complete"
   | "delete"
   | null;
@@ -116,6 +118,10 @@ type DispatchDetail = {
   checklistType: "CLEANING" | "INSPECTION" | null;
   canStartChecklist: boolean;
   checklistStartBlockReason?: string;
+  /** Admin-only info (early start, unassigned, worker at capacity). Never blocks. */
+  checklistStartNote?: string;
+  /** False when starting for the assigned worker would fail; the admin can still run it. */
+  canStartChecklistForAssignee?: boolean;
   servicePlan?: {
     defaultAssigneeRole: "CLEANER" | "INSPECTOR";
   } | null;
@@ -472,6 +478,7 @@ function buildDefaultCreateForm() {
 
 export function AdminSchedulePage() {
   const navigate = useNavigate();
+  const { user: currentUser } = useCurrentUser();
   // Spatial Bento ("edition-2") = multi-column runway + sticky cockpit inspector;
   // Focus Deck ("edition-1") = scannable day cards + step-by-step inspector.
   const { edition } = useEdition();
@@ -1167,7 +1174,7 @@ export function AdminSchedulePage() {
     }
   }
 
-  async function handleChecklist() {
+  async function handleChecklist(options?: { asSelf?: boolean }) {
     if (!selectedJob) {
       return;
     }
@@ -1179,24 +1186,34 @@ export function AdminSchedulePage() {
       toast.error("This job type does not support checklist execution");
       return;
     }
-    if ((selectedJob.assigneeIds ?? (selectedJob.assigneeId ? [selectedJob.assigneeId] : [])).length === 0) {
-      toast.error("Assign the job before starting a checklist");
+    if (selectedJob.status === "COMPLETED" || selectedJob.status === "CANCELLED") {
+      toast.error("This job cannot start a checklist");
       return;
     }
-
     if (!selectedJob.canStartChecklist) {
       toast.error(selectedJob.checklistStartBlockReason ?? "This checklist is not ready to start");
       return;
     }
 
-    setSavingAction("checklist");
+    const hasAssignee =
+      (selectedJob.assigneeIds ?? (selectedJob.assigneeId ? [selectedJob.assigneeId] : [])).length > 0;
+    // Unassigned jobs always run as the admin; assigned jobs run for the worker
+    // unless the admin explicitly steps in.
+    const asSelf = options?.asSelf === true || !hasAssignee;
+    if (asSelf && hasAssignee && !currentUser?._id) {
+      toast.error("Still loading your account. Try again in a moment.");
+      return;
+    }
+
+    setSavingAction(asSelf ? "checklistSelf" : "checklist");
     try {
       const inspectionId = await createInspection({
         propertyId: selectedJob.propertyId,
         type: selectedJob.checklistType,
         jobId: selectedJob._id,
+        ...(asSelf && currentUser?._id ? { assigneeId: currentUser._id } : {}),
       });
-      toast.success("Checklist started from dispatch");
+      toast.success(asSelf ? "Checklist started — you're running it" : "Checklist started from dispatch");
       navigate(`/checklists/${inspectionId}`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Failed to start checklist");
@@ -2262,20 +2279,30 @@ export function AdminSchedulePage() {
           </div>
         );
       }
-      case "status":
+      case "status": {
+        const hasChecklistAssignee =
+          (job.assigneeIds ?? (job.assigneeId ? [job.assigneeId] : [])).length > 0;
+        const checklistBusy = savingAction === "checklist" || savingAction === "checklistSelf";
+        const canLaunchChecklist =
+          !!job.linkedInspectionId ||
+          (job.checklistType !== null &&
+            job.status !== "COMPLETED" &&
+            job.status !== "CANCELLED" &&
+            job.canStartChecklist);
+        const assigneeCanStart = job.canStartChecklistForAssignee !== false;
+        const assignedToMe = !!currentUser?._id && job.assigneeId === currentUser._id;
+        // Primary action runs as the admin when the job is unassigned or the
+        // assigned worker can't take it (at their limit / unavailable).
+        const primaryRunsAsSelf =
+          !job.linkedInspectionId && (!hasChecklistAssignee || !assigneeCanStart);
+        const showStartAsSelf =
+          !job.linkedInspectionId && canLaunchChecklist && !primaryRunsAsSelf && !assignedToMe;
         return (
           <div className="space-y-3">
             <button
               className="field-button primary inline-flex min-h-[48px] w-full items-center justify-center gap-2 px-4"
-              disabled={
-                savingAction === "checklist" ||
-                job.checklistType === null ||
-                (job.assigneeIds ?? (job.assigneeId ? [job.assigneeId] : [])).length === 0 ||
-                (!job.linkedInspectionId && !job.canStartChecklist) ||
-                job.status === "COMPLETED" ||
-                job.status === "CANCELLED"
-              }
-              onClick={() => void handleChecklist()}
+              disabled={checklistBusy || !canLaunchChecklist}
+              onClick={() => void handleChecklist({ asSelf: primaryRunsAsSelf })}
               type="button"
             >
               {job.linkedInspectionId ? (
@@ -2283,16 +2310,35 @@ export function AdminSchedulePage() {
               ) : (
                 <Play aria-hidden className="h-4 w-4" />
               )}
-              {savingAction === "checklist"
+              {savingAction === "checklist" || (primaryRunsAsSelf && savingAction === "checklistSelf")
                 ? "Opening..."
                 : job.linkedInspectionId
                   ? "Open Linked Checklist"
-                  : "Start Checklist"}
+                  : primaryRunsAsSelf
+                    ? "Start Checklist as Myself"
+                    : "Start Checklist"}
             </button>
+            {showStartAsSelf ? (
+              <button
+                className="field-button secondary inline-flex min-h-[44px] w-full items-center justify-center gap-2 px-4"
+                disabled={checklistBusy}
+                onClick={() => void handleChecklist({ asSelf: true })}
+                type="button"
+              >
+                <UserCheck aria-hidden className="h-4 w-4" />
+                {savingAction === "checklistSelf" ? "Opening..." : "Start as Myself (Admin)"}
+              </button>
+            ) : null}
             {!job.linkedInspectionId && job.checklistStartBlockReason ? (
               <p className="flex items-start gap-2 text-sm text-amber-800">
                 <AlertTriangle aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
-                {job.checklistStartBlockReason}
+                <span className="min-w-0 break-words">{job.checklistStartBlockReason}</span>
+              </p>
+            ) : null}
+            {!job.linkedInspectionId && canLaunchChecklist && job.checklistStartNote ? (
+              <p className="flex items-start gap-2 text-sm text-slate-600" role="note">
+                <Clock3 aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                <span className="min-w-0 break-words">{job.checklistStartNote}</span>
               </p>
             ) : null}
 
@@ -2401,6 +2447,7 @@ export function AdminSchedulePage() {
             </div>
           </div>
         );
+      }
       case "notes": {
         const hasJobNotes = Boolean(job.notes || job.clientLabel);
         const hasPropertyNotes = Boolean(
