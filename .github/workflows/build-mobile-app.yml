@@ -1,0 +1,105 @@
+name: Build Downloadable Phone Apps (Android APK & iOS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      convex_url:
+        description: "Production VITE_CONVEX_URL (defaults to repository secret VITE_CONVEX_URL)"
+        required: false
+        type: string
+  push:
+    tags:
+      - "mobile-v*"
+
+jobs:
+  build-android-apk:
+    name: Build Downloadable Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2.0"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Install web & shared dependencies
+        working-directory: v3
+        run: bun install --frozen-lockfile
+
+      - name: Build production web bundle
+        working-directory: v3
+        env:
+          VITE_CONVEX_URL: ${{ inputs.convex_url || secrets.VITE_CONVEX_URL }}
+        run: |
+          if [ -z "$VITE_CONVEX_URL" ]; then
+            echo "Missing VITE_CONVEX_URL secret or workflow input" >&2
+            exit 1
+          fi
+          bun run build:web
+
+      - name: Install Capacitor mobile dependencies & sync Android
+        working-directory: v3/mobile
+        run: |
+          npm ci
+          npx cap sync android
+
+      - name: Build Android APK
+        working-directory: v3/mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../DazzleDivas-Android.apk
+
+      - name: Upload downloadable Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DazzleDivas-Android-APK
+          path: v3/mobile/DazzleDivas-Android.apk
+          retention-days: 30
+
+  verify-ios-project:
+    name: Verify iOS Xcode Build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2.0"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install web & shared dependencies
+        working-directory: v3
+        run: bun install --frozen-lockfile
+
+      - name: Build production web bundle
+        working-directory: v3
+        env:
+          VITE_CONVEX_URL: ${{ inputs.convex_url || secrets.VITE_CONVEX_URL || 'https://placeholder.convex.cloud' }}
+        run: bun run build:web
+
+      - name: Sync Capacitor iOS project & verify build
+        working-directory: v3/mobile
+        run: |
+          npm ci
+          npx cap sync ios
+          xcodebuild \
+            -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build

@@ -14,6 +14,18 @@ import { api } from "convex/_generated/api";
 import { flushOfflineOutbox, type OfflineReplayResult } from "@/lib/offlineReplay";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useOutboxCount } from "@/hooks/useOutboxCount";
+import {
+  readStoredPackSummary,
+  syncOfflineCacheIdentity,
+  type CachedUserSnapshot,
+  type OfflinePackSummary,
+} from "@/lib/offlineCache";
+import { prewarmOfflineShiftPack } from "@/lib/offlinePrewarmer";
+import {
+  requestPersistentStorage,
+  subscribeNativeAppResume,
+  updateAppBadge,
+} from "@/lib/nativeBridge";
 
 type FlushNowOptions = {
   /** User-initiated (Sync Now / pill tap): ignore backoff and retry limits. Defaults to true. */
@@ -24,6 +36,8 @@ type OfflineSyncContextValue = {
   syncing: boolean;
   lastReplayResult: OfflineReplayResult | null;
   flushNow: (options?: FlushNowOptions) => Promise<OfflineReplayResult>;
+  offlinePack: OfflinePackSummary;
+  refreshOfflinePack: () => Promise<OfflinePackSummary | null>;
 };
 
 type FlushRequest = {
@@ -33,13 +47,17 @@ type FlushRequest = {
 };
 
 /** Debounce after the outbox changes, so online work reaches other devices in ~1–2s. */
-const AUTO_FLUSH_DEBOUNCE_MS = 150;
+const AUTO_FLUSH_DEBOUNCE_MS = 120;
 /** Follow-up flush for work requested while a flush was already running. */
-const RERUN_DELAY_MS = 150;
+const RERUN_DELAY_MS = 120;
 /** Safety net: wake the sync loop so nothing can sit at "waiting" forever. */
 const WATCHDOG_INTERVAL_MS = 30_000;
 /** visibilitychange + focus + pageshow usually fire together on resume. */
 const RESUME_THROTTLE_MS = 1_000;
+/** Minimum interval between automatic shift pack refreshes while staying active. */
+const AUTO_PREWARM_INTERVAL_MS = 5 * 60_000;
+/** Concurrent photo upload lanes while online for ~3x faster room sync. */
+const LIVE_PHOTO_CONCURRENCY = 3;
 
 const OfflineSyncContext = createContext<OfflineSyncContextValue | null>(null);
 
@@ -56,6 +74,21 @@ function emptyReplayResult(): OfflineReplayResult {
   };
 }
 
+function defaultOfflinePackSummary(): OfflinePackSummary {
+  return (
+    readStoredPackSummary() ?? {
+      status: "idle",
+      jobCount: 0,
+      activeChecklistCount: 0,
+      roomCount: 0,
+      templateCount: 0,
+      lastSyncedAt: null,
+      storagePersisted: false,
+      storageUsageBytes: null,
+    }
+  );
+}
+
 /**
  * `navigator.onLine` is read directly (not only React state) so an `online`
  * event can flush before useNetworkStatus has re-rendered.
@@ -67,12 +100,18 @@ function isDeviceOnline() {
 export function OfflineSyncProvider({ children }: PropsWithChildren) {
   const convex = useConvex();
   const { isAuthenticated } = useConvexAuth();
-  const currentUser = useQuery(api.users.getMe, isAuthenticated ? {} : "skip");
+  const currentUser = useQuery(api.users.getMe, isAuthenticated ? {} : "skip") as
+    | CachedUserSnapshot
+    | null
+    | undefined;
   const isOnline = useNetworkStatus();
   const { count } = useOutboxCount();
   const [syncing, setSyncing] = useState(false);
   const [lastReplayResult, setLastReplayResult] = useState<OfflineReplayResult | null>(null);
+  const [offlinePack, setOfflinePack] = useState<OfflinePackSummary>(defaultOfflinePackSummary);
   const syncingRef = useRef(false);
+  const warmingRef = useRef(false);
+  const lastPrewarmAtRef = useRef(0);
   // A flush requested mid-flush is remembered, never dropped.
   const rerunRequestedRef = useRef(false);
   const rerunForceRef = useRef(false);
@@ -82,11 +121,12 @@ export function OfflineSyncProvider({ children }: PropsWithChildren) {
   const rerunTimerRef = useRef<number | null>(null);
   const lastResumeAtRef = useRef(0);
   const isMountedRef = useRef(true);
-  const latestStateRef = useRef({ isAuthenticated });
-  latestStateRef.current = { isAuthenticated };
+  const latestStateRef = useRef({ isAuthenticated, currentUser });
+  latestStateRef.current = { isAuthenticated, currentUser };
 
   useEffect(() => {
     isMountedRef.current = true;
+    void requestPersistentStorage();
     return () => {
       isMountedRef.current = false;
       for (const timerRef of [retryTimerRef, debounceTimerRef, rerunTimerRef]) {
@@ -99,6 +139,75 @@ export function OfflineSyncProvider({ children }: PropsWithChildren) {
       for (const resolve of waiters) resolve(emptyReplayResult());
     };
   }, []);
+
+  // Keep OS home-screen badge in sync with pending offline items.
+  useEffect(() => {
+    updateAppBadge(count);
+  }, [count]);
+
+  // Synchronize user-scoped local cache identity whenever the live user resolves.
+  useEffect(() => {
+    if (!currentUser?._id) return;
+    void syncOfflineCacheIdentity(currentUser).then(() => {
+      const stored = readStoredPackSummary();
+      if (stored && isMountedRef.current) {
+        setOfflinePack((prev) => (prev.lastSyncedAt ? prev : stored));
+      }
+    });
+  }, [currentUser]);
+
+  const runPrewarm = useEffectEvent(
+    async (options?: { force?: boolean }): Promise<OfflinePackSummary | null> => {
+      const user = latestStateRef.current.currentUser;
+      if (!isDeviceOnline() || !latestStateRef.current.isAuthenticated || !user?._id) {
+        return null;
+      }
+      if (warmingRef.current) {
+        return null;
+      }
+      const now = Date.now();
+      if (!options?.force && now - lastPrewarmAtRef.current < AUTO_PREWARM_INTERVAL_MS) {
+        return null;
+      }
+
+      warmingRef.current = true;
+      lastPrewarmAtRef.current = now;
+      if (isMountedRef.current) {
+        setOfflinePack((prev) => ({ ...prev, status: "warming" }));
+      }
+      try {
+        await syncOfflineCacheIdentity(user);
+        const summary = await prewarmOfflineShiftPack(convex, user);
+        if (isMountedRef.current) {
+          setOfflinePack(summary);
+        }
+        return summary;
+      } catch {
+        if (isMountedRef.current) {
+          setOfflinePack((prev) => ({
+            ...prev,
+            status: prev.lastSyncedAt ? "partial" : "idle",
+          }));
+        }
+        return null;
+      } finally {
+        warmingRef.current = false;
+      }
+    }
+  );
+
+  const refreshOfflinePack = useCallback(() => runPrewarm({ force: true }), []);
+
+  // Quietly pre-warm the full shift offline pack shortly after login / reconnect.
+  useEffect(() => {
+    if (!isOnline || !isAuthenticated || !currentUser?._id) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void runPrewarm({ force: false });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [currentUser?._id, isAuthenticated, isOnline]);
 
   function canSyncNow() {
     return (
@@ -184,6 +293,7 @@ export function OfflineSyncProvider({ children }: PropsWithChildren) {
         authenticatedUserId,
         ignoreBackoff: request.ignoreBackoff ?? manual,
         ignoreRetryLimit: request.ignoreRetryLimit ?? manual,
+        photoConcurrency: LIVE_PHOTO_CONCURRENCY,
       });
       if (isMountedRef.current) {
         setLastReplayResult(result);
@@ -223,7 +333,6 @@ export function OfflineSyncProvider({ children }: PropsWithChildren) {
   );
 
   // Outbox changed (new work, or items settled): flush shortly after.
-  // Uses its own timer so a scheduled backoff retry is never cancelled here.
   useEffect(() => {
     if (!isOnline || !isAuthenticated || !currentUser?._id || count === 0) {
       return;
@@ -242,8 +351,8 @@ export function OfflineSyncProvider({ children }: PropsWithChildren) {
     };
   }, [count, currentUser?._id, isAuthenticated, isOnline]);
 
-  // iOS PWA / tab resume and reconnect: anything interrupted by the camera,
-  // a locked screen or a dead zone resumes immediately.
+  // iOS/Android native app + PWA tab resume and reconnect: anything interrupted
+  // by the camera, a locked screen, or a dead zone resumes immediately.
   const handleResume = useEffectEvent(() => {
     if (!isDeviceOnline() || !isAuthenticated) {
       return;
@@ -254,6 +363,7 @@ export function OfflineSyncProvider({ children }: PropsWithChildren) {
     }
     lastResumeAtRef.current = now;
     void runFlush({ ignoreBackoff: true, ignoreRetryLimit: true });
+    void runPrewarm({ force: false });
   });
 
   useEffect(() => {
@@ -266,11 +376,13 @@ export function OfflineSyncProvider({ children }: PropsWithChildren) {
     window.addEventListener("focus", onResume);
     window.addEventListener("pageshow", onResume);
     window.addEventListener("online", onResume);
+    const unsubNative = subscribeNativeAppResume(onResume);
     return () => {
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", onResume);
       window.removeEventListener("pageshow", onResume);
       window.removeEventListener("online", onResume);
+      unsubNative();
     };
   }, []);
 
@@ -290,8 +402,8 @@ export function OfflineSyncProvider({ children }: PropsWithChildren) {
   }, [count, isAuthenticated, isOnline]);
 
   const value = useMemo(
-    () => ({ syncing, lastReplayResult, flushNow }),
-    [flushNow, lastReplayResult, syncing]
+    () => ({ syncing, lastReplayResult, flushNow, offlinePack, refreshOfflinePack }),
+    [flushNow, lastReplayResult, offlinePack, refreshOfflinePack, syncing]
   );
 
   return <OfflineSyncContext.Provider value={value}>{children}</OfflineSyncContext.Provider>;

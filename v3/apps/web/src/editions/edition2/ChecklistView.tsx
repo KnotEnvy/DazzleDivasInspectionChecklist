@@ -102,7 +102,7 @@ function RoomTasks({ controller, room, locked }: { controller: Controller; room:
 }
 
 function ProofStudio({ controller, room, locked, onSeal }: { controller: Controller; room: RoomDetailView; locked: boolean; onSeal: () => void }) {
-  const { cameraInputId, galleryInputId, prefersAndroidCamera } = usePhotoInputIds();
+  const { cameraInputId, galleryInputId, prefersAndroidCamera, useNativeCamera } = usePhotoInputIds();
   const photoCount = controller.effectiveRoomPhotoCount;
   const target = room.requiredPhotoMin;
   const segments = Math.min(target, 12);
@@ -126,12 +126,35 @@ function ProofStudio({ controller, room, locked, onSeal }: { controller: Control
         <div aria-label="Photo type" className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4" role="group">
           {PHOTO_KIND_OPTIONS.map((option) => <button aria-pressed={controller.photoKind === option.value} className={`focus-ring press-tactile min-h-12 min-w-0 break-words rounded-xl border px-1 text-sm font-extrabold leading-tight disabled:opacity-60 ${controller.photoKind === option.value ? "border-cyan-700 bg-cyan-800 text-white" : "border-cyan-200 bg-white text-cyan-900 hover:bg-accent-100"}`} disabled={captureDisabled} key={option.value} onClick={() => controller.setPhotoKind(option.value)} type="button">{option.label}</button>)}
         </div>
-        <input accept="image/*" capture={prefersAndroidCamera ? "environment" : undefined} className="hidden" disabled={captureDisabled} id={cameraInputId} multiple={!prefersAndroidCamera} onChange={(event) => void controller.uploadPhotos(event)} type="file" />
-        <label aria-disabled={captureDisabled} className={`${captureClass} ${captureDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`} htmlFor={cameraInputId} onKeyDown={(event) => handleFileLabelKeyActivate(event, captureDisabled)} role="button" tabIndex={captureDisabled ? -1 : 0}><Camera aria-hidden className="size-6 shrink-0" /> {prefersAndroidCamera ? "Open camera" : "Add photos"}</label>
-        {prefersAndroidCamera && <>
-          <input accept="image/*" className="hidden" disabled={captureDisabled} id={galleryInputId} multiple onChange={(event) => void controller.uploadPhotos(event)} type="file" />
-          <label aria-disabled={captureDisabled} className={`focus-ring press-tactile flex min-h-12 items-center justify-center gap-2 rounded-xl border border-cyan-200 bg-white px-3 text-sm font-extrabold text-cyan-900 hover:bg-accent-100 ${captureDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`} htmlFor={galleryInputId} onKeyDown={(event) => handleFileLabelKeyActivate(event, captureDisabled)} role="button" tabIndex={captureDisabled ? -1 : 0}><Images aria-hidden className="size-4" /> Choose from gallery</label>
-        </>}
+        {useNativeCamera ? (
+          <>
+            <button
+              className={`${captureClass} ${captureDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
+              disabled={captureDisabled}
+              onClick={() => void controller.captureNative("camera")}
+              type="button"
+            >
+              <Camera aria-hidden className="size-6 shrink-0" /> Take photo
+            </button>
+            <button
+              className={`focus-ring press-tactile flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-cyan-200 bg-white px-3 text-sm font-extrabold text-cyan-900 hover:bg-accent-100 ${captureDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
+              disabled={captureDisabled}
+              onClick={() => void controller.captureNative("gallery")}
+              type="button"
+            >
+              <Images aria-hidden className="size-4" /> Choose from gallery
+            </button>
+          </>
+        ) : (
+          <>
+            <input accept="image/*" capture={prefersAndroidCamera ? "environment" : undefined} className="hidden" disabled={captureDisabled} id={cameraInputId} multiple={!prefersAndroidCamera} onChange={(event) => void controller.uploadPhotos(event)} type="file" />
+            <label aria-disabled={captureDisabled} className={`${captureClass} ${captureDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`} htmlFor={cameraInputId} onKeyDown={(event) => handleFileLabelKeyActivate(event, captureDisabled)} role="button" tabIndex={captureDisabled ? -1 : 0}><Camera aria-hidden className="size-6 shrink-0" /> {prefersAndroidCamera ? "Open camera" : "Add photos"}</label>
+            {prefersAndroidCamera && <>
+              <input accept="image/*" className="hidden" disabled={captureDisabled} id={galleryInputId} multiple onChange={(event) => void controller.uploadPhotos(event)} type="file" />
+              <label aria-disabled={captureDisabled} className={`focus-ring press-tactile flex min-h-12 items-center justify-center gap-2 rounded-xl border border-cyan-200 bg-white px-3 text-sm font-extrabold text-cyan-900 hover:bg-accent-100 ${captureDisabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`} htmlFor={galleryInputId} onKeyDown={(event) => handleFileLabelKeyActivate(event, captureDisabled)} role="button" tabIndex={captureDisabled ? -1 : 0}><Images aria-hidden className="size-4" /> Choose from gallery</label>
+            </>}
+          </>
+        )}
         {controller.savingSelectedRoomPhotoCount > 0 && <p className="text-sm font-bold text-cyan-900" role="status">Saving photos to this device…</p>}
       </div>}
       {controller.roomFailuresCount > 0 && <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950"><p role="alert" className="font-bold">{controller.roomFailuresCount} {controller.roomFailuresCount === 1 ? "photo couldn’t" : "photos couldn’t"} save. Keep this checklist open and retry.</p><button className="field-button secondary mt-2 min-h-12 w-full px-3 text-sm sm:w-auto" disabled={controller.savingSelectedRoomPhotoCount > 0} onClick={controller.retryUnsavedPhotos} type="button">Retry saving photos</button></div>}

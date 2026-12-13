@@ -363,7 +363,7 @@ function TaskButton({
 /* ───────────────────────── Photo shutter + proof ───────────────────────── */
 
 function ShutterStrip({ controller, room, locked }: { controller: Controller; room: RoomDetailView; locked: boolean }) {
-  const { cameraInputId, galleryInputId, prefersAndroidCamera } = usePhotoInputIds();
+  const { cameraInputId, galleryInputId, prefersAndroidCamera, useNativeCamera } = usePhotoInputIds();
   const count = controller.effectiveRoomPhotoCount;
   const min = room.requiredPhotoMin;
   const saving = controller.savingSelectedRoomPhotoCount;
@@ -419,72 +419,110 @@ function ShutterStrip({ controller, room, locked }: { controller: Controller; ro
           </div>
 
           <div className="flex gap-2">
-            <label
-              aria-disabled={captureDisabled || undefined}
-              className={`press-tactile focus-ring relative flex min-h-[68px] min-w-0 flex-1 items-center justify-center gap-2.5 overflow-hidden rounded-2xl bg-[linear-gradient(135deg,#0f172a_0%,#334155_100%)] px-3 text-center text-base font-extrabold leading-tight text-white shadow-lift sm:gap-3 sm:text-lg ${
-                captureDisabled ? "pointer-events-none cursor-not-allowed opacity-60" : "cursor-pointer"
-              }`}
-              htmlFor={cameraInputId}
-              onClick={(event) => {
-                if (captureDisabled) event.preventDefault();
-              }}
-              onKeyDown={(event) => handleFileLabelKeyActivate(event, captureDisabled)}
-              role="button"
-              tabIndex={captureDisabled ? -1 : 0}
-            >
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15 ring-2 ring-white/50">
-                {saving > 0 ? (
-                  <LoaderCircle aria-hidden className="h-5 w-5 motion-safe:animate-spin" />
-                ) : (
-                  <Camera aria-hidden className="h-5 w-5" />
-                )}
-              </span>
-              {saving > 0
-                ? `Saving ${plural(saving, "photo")}…`
-                : `Snap ${PHOTO_KIND_OPTIONS.find((o) => o.value === controller.photoKind)?.label ?? ""} photo`}
-            </label>
-            {prefersAndroidCamera ? (
-              <label
-                aria-disabled={captureDisabled || undefined}
-                aria-label="Choose from gallery"
-                className={`press-tactile focus-ring flex min-h-[68px] w-[72px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl bg-white text-[11px] font-extrabold text-slate-700 ring-1 ring-slate-200 ${
-                  captureDisabled ? "pointer-events-none cursor-not-allowed opacity-60" : "cursor-pointer"
-                }`}
-                htmlFor={galleryInputId}
-                onClick={(event) => {
-                  if (captureDisabled) event.preventDefault();
-                }}
-                onKeyDown={(event) => handleFileLabelKeyActivate(event, captureDisabled)}
-                role="button"
-                tabIndex={captureDisabled ? -1 : 0}
-              >
-                <ImagePlus aria-hidden className="h-5 w-5" />
-                Gallery
-              </label>
-            ) : null}
-            <input
-              accept="image/*"
-              aria-label={prefersAndroidCamera ? "Take photo" : "Add photo"}
-              capture={prefersAndroidCamera ? "environment" : undefined}
-              className="hidden"
-              disabled={captureDisabled}
-              id={cameraInputId}
-              multiple={!prefersAndroidCamera}
-              onChange={(event) => void controller.uploadPhotos(event)}
-              type="file"
-            />
-            {prefersAndroidCamera ? (
-              <input
-                accept="image/*"
-                aria-label="Choose photo from gallery"
-                className="hidden"
-                disabled={captureDisabled}
-                id={galleryInputId}
-                multiple
-                onChange={(event) => void controller.uploadPhotos(event)}
-                type="file"
-              />
-            ) : null}
+            {useNativeCamera ? (
+              <>
+                <button
+                  className={`press-tactile focus-ring relative flex min-h-[68px] min-w-0 flex-1 items-center justify-center gap-2.5 overflow-hidden rounded-2xl bg-[linear-gradient(135deg,#0f172a_0%,#334155_100%)] px-3 text-center text-base font-extrabold leading-tight text-white shadow-lift sm:gap-3 sm:text-lg ${
+                    captureDisabled ? "pointer-events-none cursor-not-allowed opacity-60" : "cursor-pointer"
+                  }`}
+                  disabled={captureDisabled}
+                  onClick={() => void controller.captureNative("camera")}
+                  type="button"
+                >
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15 ring-2 ring-white/50">
+                    {saving > 0 ? (
+                      <LoaderCircle aria-hidden className="h-5 w-5 motion-safe:animate-spin" />
+                    ) : (
+                      <Camera aria-hidden className="h-5 w-5" />
+                    )}
+                  </span>
+                  {saving > 0
+                    ? `Saving ${plural(saving, "photo")}…`
+                    : `Snap ${PHOTO_KIND_OPTIONS.find((o) => o.value === controller.photoKind)?.label ?? ""} photo`}
+                </button>
+                <button
+                  aria-label="Choose from gallery"
+                  className={`press-tactile focus-ring flex min-h-[68px] w-[72px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl bg-white text-[11px] font-extrabold text-slate-700 ring-1 ring-slate-200 ${
+                    captureDisabled ? "pointer-events-none cursor-not-allowed opacity-60" : "cursor-pointer"
+                  }`}
+                  disabled={captureDisabled}
+                  onClick={() => void controller.captureNative("gallery")}
+                  type="button"
+                >
+                  <ImagePlus aria-hidden className="h-5 w-5" />
+                  Gallery
+                </button>
+              </>
+            ) : (
+              <>
+                <label
+                  aria-disabled={captureDisabled || undefined}
+                  className={`press-tactile focus-ring relative flex min-h-[68px] min-w-0 flex-1 items-center justify-center gap-2.5 overflow-hidden rounded-2xl bg-[linear-gradient(135deg,#0f172a_0%,#334155_100%)] px-3 text-center text-base font-extrabold leading-tight text-white shadow-lift sm:gap-3 sm:text-lg ${
+                    captureDisabled ? "pointer-events-none cursor-not-allowed opacity-60" : "cursor-pointer"
+                  }`}
+                  htmlFor={cameraInputId}
+                  onClick={(event) => {
+                    if (captureDisabled) event.preventDefault();
+                  }}
+                  onKeyDown={(event) => handleFileLabelKeyActivate(event, captureDisabled)}
+                  role="button"
+                  tabIndex={captureDisabled ? -1 : 0}
+                >
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15 ring-2 ring-white/50">
+                    {saving > 0 ? (
+                      <LoaderCircle aria-hidden className="h-5 w-5 motion-safe:animate-spin" />
+                    ) : (
+                      <Camera aria-hidden className="h-5 w-5" />
+                    )}
+                  </span>
+                  {saving > 0
+                    ? `Saving ${plural(saving, "photo")}…`
+                    : `Snap ${PHOTO_KIND_OPTIONS.find((o) => o.value === controller.photoKind)?.label ?? ""} photo`}
+                </label>
+                {prefersAndroidCamera ? (
+                  <label
+                    aria-disabled={captureDisabled || undefined}
+                    aria-label="Choose from gallery"
+                    className={`press-tactile focus-ring flex min-h-[68px] w-[72px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl bg-white text-[11px] font-extrabold text-slate-700 ring-1 ring-slate-200 ${
+                      captureDisabled ? "pointer-events-none cursor-not-allowed opacity-60" : "cursor-pointer"
+                    }`}
+                    htmlFor={galleryInputId}
+                    onClick={(event) => {
+                      if (captureDisabled) event.preventDefault();
+                    }}
+                    onKeyDown={(event) => handleFileLabelKeyActivate(event, captureDisabled)}
+                    role="button"
+                    tabIndex={captureDisabled ? -1 : 0}
+                  >
+                    <ImagePlus aria-hidden className="h-5 w-5" />
+                    Gallery
+                  </label>
+                ) : null}
+                <input
+                  accept="image/*"
+                  aria-label={prefersAndroidCamera ? "Take photo" : "Add photo"}
+                  capture={prefersAndroidCamera ? "environment" : undefined}
+                  className="hidden"
+                  disabled={captureDisabled}
+                  id={cameraInputId}
+                  multiple={!prefersAndroidCamera}
+                  onChange={(event) => void controller.uploadPhotos(event)}
+                  type="file"
+                />
+                {prefersAndroidCamera ? (
+                  <input
+                    accept="image/*"
+                    aria-label="Choose photo from gallery"
+                    className="hidden"
+                    disabled={captureDisabled}
+                    id={galleryInputId}
+                    multiple
+                    onChange={(event) => void controller.uploadPhotos(event)}
+                    type="file"
+                  />
+                ) : null}
+              </>
+            )}
           </div>
         </>
       ) : null}

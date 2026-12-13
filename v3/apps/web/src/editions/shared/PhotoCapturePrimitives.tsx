@@ -2,6 +2,8 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { Download, LoaderCircle, Smartphone, Trash2, TriangleAlert } from "lucide-react";
 import toast from "react-hot-toast";
 import type { PhotoKind, RoomPhotoItem } from "@/editions/shared/types";
+import { readPhotoBlobFromVault } from "@/lib/offlinePhotoVault";
+import { hasNativeCamera, sharePhotoNative } from "@/lib/nativeBridge";
 
 export const PHOTO_KIND_OPTIONS: ReadonlyArray<{ value: PhotoKind; label: string }> = [
   { value: "AFTER", label: "After" },
@@ -54,16 +56,29 @@ function triggerBlobDownload(blob: Blob, fileName: string) {
 }
 
 export async function saveLocalPhotoBackup(photo: {
+  _id?: string;
+  localPhotoId?: string;
   blob?: Blob;
   fileName: string;
   mimeType: string;
 }) {
-  if (!photo.blob) {
+  let blob = photo.blob && photo.blob.size > 0 ? photo.blob : null;
+  if (!blob) {
+    const vaultId = photo.localPhotoId ?? (photo._id?.startsWith("local-photo:") ? photo._id : undefined);
+    if (vaultId) {
+      blob = await readPhotoBlobFromVault(vaultId);
+    }
+  }
+  if (!blob) {
     throw new Error("Local photo backup is unavailable right now");
   }
 
-  const file = new File([photo.blob], photo.fileName, {
-    type: photo.mimeType || photo.blob.type || "application/octet-stream",
+  if (await sharePhotoNative({ blob, fileName: photo.fileName })) {
+    return "shared" as const;
+  }
+
+  const file = new File([blob], photo.fileName, {
+    type: photo.mimeType || blob.type || "application/octet-stream",
     lastModified: Date.now(),
   });
 
@@ -85,7 +100,7 @@ export async function saveLocalPhotoBackup(photo: {
     }
   }
 
-  triggerBlobDownload(photo.blob, photo.fileName);
+  triggerBlobDownload(blob, photo.fileName);
   return "downloaded" as const;
 }
 
@@ -106,16 +121,19 @@ export function usePhotoInputIds() {
     cameraInputId: `${baseId}-cam`,
     galleryInputId: `${baseId}-gal`,
     prefersAndroidCamera: detectAndroidDevice(),
+    useNativeCamera: hasNativeCamera(),
   };
 }
 
 export function PendingBlobImage({
   blob,
+  localPhotoId,
   alt,
   previewKey,
   className = "h-full w-full object-cover",
 }: {
   blob?: Blob;
+  localPhotoId?: string;
   alt: string;
   previewKey: string;
   className?: string;
@@ -124,19 +142,39 @@ export function PendingBlobImage({
   const blobRef = useRef(blob);
   blobRef.current = blob;
   const hasBlob = Boolean(blob && blob.size > 0);
+  const vaultKey =
+    localPhotoId ?? (previewKey.startsWith("local-photo:") ? previewKey : undefined);
 
   useEffect(() => {
-    const currentBlob = blobRef.current;
-    if (!currentBlob || currentBlob.size === 0) {
-      setPreviewUrl(null);
-      return;
-    }
-    const objectUrl = URL.createObjectURL(currentBlob);
-    setPreviewUrl(objectUrl);
-    return () => {
-      URL.revokeObjectURL(objectUrl);
+    let cancelled = false;
+    let objectUrl: string | null = null;
+
+    const mountBlob = (target: Blob | null) => {
+      if (cancelled) return;
+      if (!target || target.size === 0) {
+        setPreviewUrl(null);
+        return;
+      }
+      objectUrl = URL.createObjectURL(target);
+      setPreviewUrl(objectUrl);
     };
-  }, [previewKey, hasBlob]);
+
+    const currentBlob = blobRef.current;
+    if (currentBlob && currentBlob.size > 0) {
+      mountBlob(currentBlob);
+    } else if (vaultKey) {
+      void readPhotoBlobFromVault(vaultKey).then((vaultBlob) => mountBlob(vaultBlob));
+    } else {
+      setPreviewUrl(null);
+    }
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [previewKey, hasBlob, vaultKey]);
 
   if (!previewUrl) {
     return (
@@ -240,8 +278,13 @@ export function PhotoProofCard({
             loading="lazy"
             src={photo.url}
           />
-        ) : photo.blob ? (
-          <PendingBlobImage alt={photo.fileName} blob={photo.blob} previewKey={String(photo._id)} />
+        ) : photo.blob || photo.isPendingUpload ? (
+          <PendingBlobImage
+            alt={photo.fileName}
+            blob={photo.blob}
+            localPhotoId={String(photo._id)}
+            previewKey={String(photo._id)}
+          />
         ) : (
           <div className="flex h-full w-full items-center justify-center p-2 text-center text-xs font-semibold text-slate-500">
             {photo.hasConflict
@@ -272,7 +315,7 @@ export function PhotoProofCard({
 
       {!isLocked ? (
         <div className="mt-1.5 flex flex-col gap-1">
-          {photo.blob ? (
+          {photo.blob || photo.isPendingUpload ? (
             <button
               className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg bg-slate-100 px-2 text-[11px] font-bold text-slate-700 transition hover:bg-slate-200 disabled:opacity-60"
               disabled={savingBackup}

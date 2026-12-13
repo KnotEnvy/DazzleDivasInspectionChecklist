@@ -1,7 +1,9 @@
 import { type ReactNode, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { OFFLINE_CACHE_KEYS } from "@/lib/offlinePrewarmer";
 import {
   ChevronDown,
   ChevronLeft,
@@ -82,15 +84,24 @@ function formatMonthName(periodStart: number) {
 
 export function PayPage() {
   const currentYear = new Date().getFullYear();
+  const { user } = useCurrentUser();
   const { edition } = useEdition();
   const isBento = edition === "edition-2";
   const [selectedYear, setSelectedYear] = useState(currentYear);
   const [activeView, setActiveView] = useState<PayView>("WEEKLY");
   const range = useMemo(() => getPayHistoryQueryRange(selectedYear), [selectedYear]);
-  const history = useQuery(api.finance.getMyPayHistory, {
-    from: range.queryFrom,
-    to: range.queryTo,
-  }) as WorkerPayHistory | undefined;
+  const { data: history } = useCachedQuery(
+    api.finance.getMyPayHistory,
+    {
+      from: range.queryFrom,
+      to: range.queryTo,
+    },
+    {
+      cacheKey: OFFLINE_CACHE_KEYS.payHistoryYear(selectedYear),
+      category: "pay",
+      userId: user?._id ?? null,
+    }
+  ) as { data: WorkerPayHistory | undefined };
 
   const calendarYearEntries = useMemo(
     () => filterCalendarYear(history?.entries ?? [], range.yearStart, range.nextYearStart),

@@ -1009,27 +1009,26 @@ export const listPayroll = query({
     if (periodEnd <= args.weekStart || periodEnd - args.weekStart > 370 * DAY_MS) {
       throw new Error("Payroll period must be between 1 and 370 days");
     }
-    const financials = (await withFinanceReadFallback(
-      () =>
-        ctx.db
-          .query("jobFinancials")
-          .withIndex("by_status", (q) => q.eq("status", "APPROVED"))
-          .collect(),
-      [] as Array<Doc<"jobFinancials">>
-    )).filter(
-      (financial) =>
-        financial.financialScope === "CLEANING" || financial.financialScope === "INSPECTION"
+    const completedJobs = await ctx.db
+      .query("jobs")
+      .withIndex("by_status_completed_at", (q) =>
+        q
+          .eq("status", "COMPLETED")
+          .gte("completedAt", args.weekStart)
+          .lt("completedAt", periodEnd)
+      )
+      .collect();
+    const payrollJobs = completedJobs.filter((job) => isPayrollJob(job));
+    const financials = await Promise.all(
+      payrollJobs.map((job) => getJobFinancialByJobId(ctx, job._id))
     );
-
-    const jobs = await Promise.all(financials.map((financial) => ctx.db.get(financial.jobId)));
-    const relevantPairs = financials
-      .map((financial, index) => ({ financial, job: jobs[index] }))
+    const relevantPairs = payrollJobs
+      .map((job, index) => ({ financial: financials[index], job }))
       .filter(
-        (pair): pair is { financial: typeof financials[number]; job: Doc<"jobs"> } =>
-          !!pair.job &&
-          isPayrollJob(pair.job) &&
-          (pair.job.completedAt ?? 0) >= args.weekStart &&
-          (pair.job.completedAt ?? 0) < periodEnd
+        (pair): pair is { financial: Doc<"jobFinancials">; job: Doc<"jobs"> } =>
+          pair.financial?.status === "APPROVED" &&
+          (pair.financial.financialScope === "CLEANING" ||
+            pair.financial.financialScope === "INSPECTION")
       );
 
     const assigneeIds = [...new Set(relevantPairs.flatMap((pair) => getAssignedWorkerIds(pair.job)))];

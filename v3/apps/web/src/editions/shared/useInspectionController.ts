@@ -1,12 +1,14 @@
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useConvex, useMutation, useQuery } from "convex/react";
 import { useNavigate } from "react-router-dom";
 import type { Id } from "convex/_generated/dataModel";
 import { api } from "convex/_generated/api";
 import toast from "react-hot-toast";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useOutboxItems } from "@/hooks/useOutboxItems";
+import { useWakeLock } from "@/hooks/useWakeLock";
 import { useOfflineSync } from "@/app/OfflineSyncProvider";
 import { isLikelyNetworkFailure } from "@/lib/offlineReplay";
 import {
@@ -25,6 +27,15 @@ import {
 import { getNextHydratedDraft } from "@/lib/draftHydration";
 import { applyInspectionOutboxOverlay } from "@/lib/offlineInspectionState";
 import { saveCapturedPhoto } from "@/lib/photoUploadOptimization";
+import { writeCacheBatch } from "@/lib/offlineCache";
+import { OFFLINE_CACHE_KEYS } from "@/lib/offlinePrewarmer";
+import {
+  getProvisionalChecklist,
+  isProvisionalInspectionId,
+  provisionalRecordToViews,
+  type ProvisionalChecklistRecord,
+} from "@/lib/offlineProvisionalChecklist";
+import { captureNativePhotos, triggerHaptic } from "@/lib/nativeBridge";
 import type {
   CelebrationSignal,
   CompletedReviewData,
@@ -36,12 +47,29 @@ import type {
 
 type UnsavedCapture = { file: File; kind: PhotoKind; roomId: string; ownerId: string };
 
+type OptimisticOverlay = {
+  taskCompleted: Record<string, { roomId: string; completed: boolean; baseCompleted: boolean }>;
+  taskIssue: Record<
+    string,
+    { roomId: string; hasIssue: boolean; issueNotes?: string; baseHasIssue: boolean }
+  >;
+  roomNotes: Record<string, string>;
+  completedRoomIds: Record<string, boolean>;
+};
+
+const EMPTY_OPTIMISTIC: OptimisticOverlay = {
+  taskCompleted: {},
+  taskIssue: {},
+  roomNotes: {},
+  completedRoomIds: {},
+};
+
 /**
  * On lie-fi the Convex client can keep a mutation pending instead of failing.
- * After this long the action is also saved to the outbox (every checklist
- * mutation used here is idempotent, so a late server ack is harmless).
+ * 5s keeps optimistic work snappy and transitions cleanly to durable outbox
+ * replay (every checklist mutation used here is idempotent).
  */
-const ONLINE_MUTATION_TIMEOUT_MS = 12_000;
+const ONLINE_MUTATION_TIMEOUT_MS = 5_000;
 const SAVED_ON_PHONE_MESSAGE = "Saved on phone — will sync automatically";
 
 async function withNetworkTimeout<T>(promise: Promise<T>): Promise<T> {
@@ -103,40 +131,266 @@ export function getMomentumHeadline(percent: number, roomsRemaining: number) {
   return "Ready to make this home dazzle!";
 }
 
+function applyOptimisticOverlay(
+  inspection: InspectionDetailView | null | undefined,
+  selectedRoom: RoomDetailView | null | undefined,
+  optimistic: OptimisticOverlay
+): {
+  inspection: InspectionDetailView | null | undefined;
+  selectedRoom: RoomDetailView | null | undefined;
+} {
+  if (!inspection) {
+    return { inspection, selectedRoom };
+  }
+
+  const hasTaskDeltas = Object.keys(optimistic.taskCompleted).length > 0;
+  const hasIssueDeltas = Object.keys(optimistic.taskIssue).length > 0;
+  const hasNotes = Object.keys(optimistic.roomNotes).length > 0;
+  const hasCompletedRooms = Object.keys(optimistic.completedRoomIds).length > 0;
+
+  if (!hasTaskDeltas && !hasIssueDeltas && !hasNotes && !hasCompletedRooms) {
+    return { inspection, selectedRoom };
+  }
+
+  const taskDeltaByRoom = new Map<string, number>();
+  for (const entry of Object.values(optimistic.taskCompleted)) {
+    const delta =
+      entry.completed === entry.baseCompleted ? 0 : entry.completed ? 1 : -1;
+    if (delta !== 0) {
+      taskDeltaByRoom.set(entry.roomId, (taskDeltaByRoom.get(entry.roomId) ?? 0) + delta);
+    }
+  }
+
+  const issueDeltaByRoom = new Map<string, number>();
+  for (const entry of Object.values(optimistic.taskIssue)) {
+    const delta = entry.hasIssue === entry.baseHasIssue ? 0 : entry.hasIssue ? 1 : -1;
+    if (delta !== 0) {
+      issueDeltaByRoom.set(entry.roomId, (issueDeltaByRoom.get(entry.roomId) ?? 0) + delta);
+    }
+  }
+
+  const nextInspection: InspectionDetailView = {
+    ...inspection,
+    roomInspections: inspection.roomInspections.map((room) => ({
+      ...room,
+      status: optimistic.completedRoomIds[room._id] ? "COMPLETED" : room.status,
+      notes: optimistic.roomNotes[room._id] ?? room.notes,
+      completedTasks: Math.max(
+        0,
+        Math.min(room.totalTasks, room.completedTasks + (taskDeltaByRoom.get(room._id) ?? 0))
+      ),
+      issueCount: Math.max(0, (room.issueCount ?? 0) + (issueDeltaByRoom.get(room._id) ?? 0)),
+    })),
+  };
+
+  if (!selectedRoom) {
+    return { inspection: nextInspection, selectedRoom };
+  }
+
+  const nextSelectedRoom: RoomDetailView = {
+    ...selectedRoom,
+    status: optimistic.completedRoomIds[selectedRoom._id] ? "COMPLETED" : selectedRoom.status,
+    notes: optimistic.roomNotes[selectedRoom._id] ?? selectedRoom.notes,
+    taskResults: selectedRoom.taskResults.map((task) => {
+      const optComplete = optimistic.taskCompleted[task._id];
+      const optIssue = optimistic.taskIssue[task._id];
+      return {
+        ...task,
+        completed: optComplete ? optComplete.completed : task.completed,
+        hasIssue: optIssue ? optIssue.hasIssue : task.hasIssue,
+        issueNotes: optIssue ? optIssue.issueNotes : task.issueNotes,
+      };
+    }),
+  };
+
+  return { inspection: nextInspection, selectedRoom: nextSelectedRoom };
+}
+
 export function useInspectionController(inspectionId: Id<"inspections"> | undefined) {
+  const convex = useConvex();
   const navigate = useNavigate();
   const { user, isAdmin } = useCurrentUser();
   const isOnline = useNetworkStatus();
   const { items: outboxItems } = useOutboxItems();
   const { flushNow } = useOfflineSync();
+
+  const isProvisional = isProvisionalInspectionId(inspectionId);
+
   // Kick the outbox right away so online work shows up live on other devices.
   const kickSync = useCallback(() => {
     void flushNow({ manual: false }).catch(() => undefined);
   }, [flushNow]);
 
-  const inspection = useQuery(
+  // Local provisional checklist (started offline with cached templates)
+  const [provisionalState, setProvisionalState] = useState<{
+    id: string | null;
+    loaded: boolean;
+    record: ProvisionalChecklistRecord | null;
+  }>({ id: null, loaded: false, record: null });
+
+  useEffect(() => {
+    if (!isProvisional || !inspectionId) {
+      setProvisionalState({ id: null, loaded: true, record: null });
+      return;
+    }
+
+    let cancelled = false;
+    const load = () => {
+      void getProvisionalChecklist(String(inspectionId)).then((record) => {
+        if (cancelled) return;
+        if (record?.syncedServerInspectionId) {
+          navigate(`/checklists/${record.syncedServerInspectionId}`, { replace: true });
+          return;
+        }
+        setProvisionalState({ id: String(inspectionId), loaded: true, record });
+      });
+    };
+
+    load();
+    const onProvisionalChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ localInspectionId?: string; serverInspectionId?: string }>)
+        .detail;
+      if (detail?.localInspectionId === inspectionId && detail.serverInspectionId) {
+        navigate(`/checklists/${detail.serverInspectionId}`, { replace: true });
+        return;
+      }
+      load();
+    };
+    window.addEventListener("dazzle:provisional-changed", onProvisionalChanged);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("dazzle:provisional-changed", onProvisionalChanged);
+    };
+  }, [inspectionId, isProvisional, navigate]);
+
+  const provisionalViews = useMemo(
+    () => (provisionalState.record ? provisionalRecordToViews(provisionalState.record) : null),
+    [provisionalState.record]
+  );
+
+  // Cached Convex query for real inspections: renders in 0ms on reopen or offline!
+  const { data: queriedInspection, isFromCache: isInspectionFromCache } = useCachedQuery(
     api.inspections.getById,
-    inspectionId ? { inspectionId } : "skip"
+    inspectionId && !isProvisional ? { inspectionId } : "skip",
+    {
+      cacheKey: inspectionId && !isProvisional ? OFFLINE_CACHE_KEYS.inspection(inspectionId) : null,
+      category: "inspection",
+      userId: user?._id ?? null,
+    }
+  );
+
+  const inspection = (
+    isProvisional
+      ? provisionalState.loaded && provisionalState.id === inspectionId
+        ? provisionalViews?.inspection ?? null
+        : undefined
+      : queriedInspection
   ) as InspectionDetailView | null | undefined;
 
   const [selectedRoomId, setSelectedRoomId] = useState<Id<"roomInspections"> | null>(null);
   const hasAutoSelectedRoomRef = useRef<string | null>(null);
 
-  const isCompletedAdminReview = Boolean(isAdmin && inspection?.status === "COMPLETED");
+  const isCompletedAdminReview = Boolean(
+    !isProvisional && isAdmin && inspection?.status === "COMPLETED"
+  );
 
-  const selectedRoom = useQuery(
+  const { data: queriedSelectedRoom } = useCachedQuery(
     api.roomInspections.getById,
-    !isCompletedAdminReview && selectedRoomId ? { roomInspectionId: selectedRoomId } : "skip"
+    !isProvisional && !isCompletedAdminReview && selectedRoomId
+      ? { roomInspectionId: selectedRoomId }
+      : "skip",
+    {
+      cacheKey:
+        !isProvisional && selectedRoomId ? OFFLINE_CACHE_KEYS.roomDetail(selectedRoomId) : null,
+      category: "room",
+      userId: user?._id ?? null,
+    }
+  );
+
+  const selectedRoom = (
+    isProvisional
+      ? selectedRoomId && provisionalViews
+        ? provisionalViews.roomsById[String(selectedRoomId)] ?? null
+        : undefined
+      : queriedSelectedRoom
   ) as RoomDetailView | null | undefined;
+
+  // Keep phone screen awake while actively running a checklist
+  useWakeLock(Boolean(inspection && inspection.status === "IN_PROGRESS"));
+
+  // Proactively warm ALL rooms of this inspection into IndexedDB + memory the moment
+  // the checklist opens online, so switching rooms is 0ms instant & 100% offline-ready!
+  const warmedInspectionRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      !inspectionId ||
+      isProvisional ||
+      !isOnline ||
+      !user?._id ||
+      !inspection ||
+      inspection.status === "COMPLETED" ||
+      warmedInspectionRef.current === String(inspectionId)
+    ) {
+      return;
+    }
+    warmedInspectionRef.current = String(inspectionId);
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const full = (await convex.query(api.inspections.getFullById, {
+          inspectionId,
+        })) as { roomDetails?: RoomDetailView[] } | null;
+        if (cancelled || !full?.roomDetails?.length) return;
+        await writeCacheBatch(
+          full.roomDetails.map((room) => ({
+            cacheKey: OFFLINE_CACHE_KEYS.roomDetail(room._id),
+            data: room,
+            category: "room" as const,
+          })),
+          user._id
+        );
+      } catch {
+        // Fallback for older backend deployments without `getFullById`: prefetch each room.
+        const roomsToWarm = inspection.roomInspections.filter(
+          (room) => room._id !== selectedRoomId
+        );
+        for (let i = 0; i < roomsToWarm.length && !cancelled; i += 3) {
+          const slice = roomsToWarm.slice(i, i + 3);
+          const loaded = await Promise.all(
+            slice.map((room) =>
+              convex
+                .query(api.roomInspections.getById, { roomInspectionId: room._id })
+                .catch(() => null)
+            )
+          );
+          const entries = loaded
+            .filter((room): room is NonNullable<typeof room> => Boolean(room))
+            .map((room) => ({
+              cacheKey: OFFLINE_CACHE_KEYS.roomDetail(room._id),
+              data: room,
+              category: "room" as const,
+            }));
+          if (!cancelled && entries.length > 0) {
+            await writeCacheBatch(entries, user._id);
+          }
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [convex, inspection, inspectionId, isOnline, isProvisional, selectedRoomId, user?._id]);
 
   const completedReview = useQuery(
     api.inspections.getCompletedReview,
-    inspectionId && isCompletedAdminReview ? { inspectionId } : "skip"
+    !isProvisional && inspectionId && isCompletedAdminReview ? { inspectionId } : "skip"
   ) as CompletedReviewData | null | undefined;
 
   const financeReview = useQuery(
     api.finance.getInspectionReview,
-    inspectionId && isCompletedAdminReview ? { inspectionId } : "skip"
+    !isProvisional && inspectionId && isCompletedAdminReview ? { inspectionId } : "skip"
   ) as InspectionFinanceReview | null | undefined;
 
   const completeInspectionMut = useMutation(api.inspections.complete);
@@ -151,11 +405,13 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
   const approveJobFinancialMut = useMutation(api.finance.approveJobFinancial);
   const unlockJobFinancialMut = useMutation(api.finance.unlockJobFinancial);
 
+  const [optimistic, setOptimistic] = useState<OptimisticOverlay>(EMPTY_OPTIMISTIC);
   const [roomNotes, setRoomNotes] = useState("");
   const [inspectionNotes, setInspectionNotes] = useState("");
   const [taskIssueDrafts, setTaskIssueDrafts] = useState<Record<string, string>>({});
   const [photoKind, setPhotoKind] = useState<PhotoKind>("AFTER");
-  const [savingTaskId, setSavingTaskId] = useState<Id<"taskResults"> | null>(null);
+  // Keep savingTaskId null during optimistic taps so rapid multi-task tapping never blocks!
+  const [savingTaskId] = useState<Id<"taskResults"> | null>(null);
   const [savingIssueTaskId, setSavingIssueTaskId] = useState<Id<"taskResults"> | null>(null);
   const [savingNotes, setSavingNotes] = useState(false);
   const [removingPhotoId, setRemovingPhotoId] = useState<Id<"photos"> | null>(null);
@@ -163,7 +419,6 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
   const [completingInspection, setCompletingInspection] = useState(false);
   const [stoppingInspection, setStoppingInspection] = useState(false);
   const [showCompletionCelebration, setShowCompletionCelebration] = useState(false);
-  // Checklist whose queued finish (this session) awaits live server confirmation.
   const [awaitingCompletionFor, setAwaitingCompletionFor] = useState<string | null>(null);
   const [savingFinance, setSavingFinance] = useState(false);
   const [approvingFinance, setApprovingFinance] = useState(false);
@@ -176,6 +431,11 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
   const lastHydratedRoomId = useRef<string | null>(null);
   const lastHydratedInspectionNotes = useRef("");
   const lastHydratedInspectionId = useRef<string | null>(null);
+
+  // Clear optimistic overlay when switching checklists.
+  useEffect(() => {
+    setOptimistic(EMPTY_OPTIMISTIC);
+  }, [inspectionId]);
 
   const fireCelebration = useCallback(
     (kind: CelebrationSignal["kind"], message: string) => {
@@ -209,8 +469,18 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     [inspection, overlayOutboxItems, selectedRoom]
   );
 
-  const inspectionView = inspectionOverlay.inspection as InspectionDetailView | null | undefined;
-  const selectedRoomView = inspectionOverlay.selectedRoom as RoomDetailView | null | undefined;
+  const withOptimistic = useMemo(
+    () =>
+      applyOptimisticOverlay(
+        inspectionOverlay.inspection as InspectionDetailView | null | undefined,
+        inspectionOverlay.selectedRoom as RoomDetailView | null | undefined,
+        optimistic
+      ),
+    [inspectionOverlay.inspection, inspectionOverlay.selectedRoom, optimistic]
+  );
+
+  const inspectionView = withOptimistic.inspection;
+  const selectedRoomView = withOptimistic.selectedRoom;
 
   const savingPhotos = Object.values(savingByRoom).some(Boolean);
   const roomFailures = useMemo(
@@ -224,12 +494,15 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
   const inspectionQueueItems = useMemo(() => {
     if (!inspectionId) return [];
     return outboxItems.filter((item) => {
-      if (item.type === "CREATE_INSPECTION" || item.type === "UPDATE_MY_JOB_STATUS") {
+      if (item.type === "UPDATE_MY_JOB_STATUS") {
         return false;
+      }
+      if (item.type === "CREATE_INSPECTION") {
+        return isProvisional && item.payload.localInspectionId === inspectionId;
       }
       return "inspectionId" in item.payload && item.payload.inspectionId === inspectionId;
     });
-  }, [inspectionId, outboxItems]);
+  }, [inspectionId, isProvisional, outboxItems]);
 
   const totals = useMemo(() => {
     const rooms = inspectionView?.roomInspections ?? [];
@@ -299,7 +572,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
         selectedRoomView.taskResults.map((task) => [task._id, task.issueNotes ?? ""])
       )
     );
-  }, [selectedRoomView]);
+  }, [selectedRoomView?._id]);
 
   useEffect(() => {
     if (!inspectionView) {
@@ -325,84 +598,156 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
   const toggleTask = useCallback(
     async (taskResultId: Id<"taskResults">, completed: boolean) => {
       if (!inspectionId || !selectedRoomView) return;
-      setSavingTaskId(taskResultId);
+      const roomId = selectedRoomView._id;
+      const baseTask = (
+        inspectionOverlay.selectedRoom as RoomDetailView | null | undefined
+      )?.taskResults.find((c) => c._id === taskResultId);
+      const currentTask = selectedRoomView.taskResults.find((c) => c._id === taskResultId);
+      const baseCompleted = baseTask?.completed ?? currentTask?.completed ?? !completed;
+
+      // Instant frame-0 visual & haptic response!
+      const remainingAfter = completed
+        ? selectedRoomView.taskResults.filter((t) => t._id !== taskResultId && !t.completed).length
+        : 1;
+      triggerHaptic(completed && remainingAfter === 0 ? "success" : "light");
+      if (completed) {
+        fireCelebration(
+          "task",
+          remainingAfter === 0 ? "All room tasks checked!" : "Nice check!"
+        );
+      }
+
+      if (!isOnline || isProvisional) {
+        await queueSetTaskCompleted({
+          inspectionId,
+          roomInspectionId: roomId,
+          taskResultId,
+          completed,
+          previousCompleted: baseCompleted,
+        });
+        return;
+      }
+
+      // Apply instant optimistic overlay while mutation confirms in background.
+      setOptimistic((prev) => ({
+        ...prev,
+        taskCompleted: {
+          ...prev.taskCompleted,
+          [taskResultId]: { roomId, completed, baseCompleted },
+        },
+      }));
+
       try {
-        if (!isOnline) {
-          const task = selectedRoomView.taskResults.find((c) => c._id === taskResultId);
+        await withNetworkTimeout(setTaskCompletedMut({ taskResultId, completed }));
+        setOptimistic((prev) => {
+          const next = { ...prev.taskCompleted };
+          if (next[taskResultId]?.completed === completed) {
+            delete next[taskResultId];
+          }
+          return { ...prev, taskCompleted: next };
+        });
+      } catch (error) {
+        if (isLikelyNetworkFailure(error)) {
           await queueSetTaskCompleted({
             inspectionId,
-            roomInspectionId: selectedRoomView._id,
+            roomInspectionId: roomId,
             taskResultId,
             completed,
-            previousCompleted: task?.completed,
+            previousCompleted: baseCompleted,
           });
-        } else {
-          try {
-            await withNetworkTimeout(setTaskCompletedMut({ taskResultId, completed }));
-          } catch (error) {
-            if (!isLikelyNetworkFailure(error)) throw error;
-            const task = selectedRoomView.taskResults.find((c) => c._id === taskResultId);
-            await queueSetTaskCompleted({
-              inspectionId,
-              roomInspectionId: selectedRoomView._id,
-              taskResultId,
-              completed,
-              previousCompleted: task?.completed,
-            });
-            toast.success(SAVED_ON_PHONE_MESSAGE);
-            kickSync();
-          }
+          setOptimistic((prev) => {
+            const next = { ...prev.taskCompleted };
+            delete next[taskResultId];
+            return { ...prev, taskCompleted: next };
+          });
+          toast.success(SAVED_ON_PHONE_MESSAGE);
+          kickSync();
+          return;
         }
-        if (completed) {
-          const remainingAfter = selectedRoomView.taskResults.filter(
-            (t) => t._id !== taskResultId && !t.completed
-          ).length;
-          fireCelebration(
-            "task",
-            remainingAfter === 0 ? "All room tasks checked!" : "Nice check!"
-          );
-        }
-      } catch (error) {
+        // Revert optimistic state on genuine server rejection.
+        setOptimistic((prev) => {
+          const next = { ...prev.taskCompleted };
+          delete next[taskResultId];
+          return { ...prev, taskCompleted: next };
+        });
         toast.error(error instanceof Error ? error.message : "Failed to update task");
-      } finally {
-        setSavingTaskId(null);
       }
     },
-    [fireCelebration, inspectionId, isOnline, kickSync, selectedRoomView, setTaskCompletedMut]
+    [
+      fireCelebration,
+      inspectionId,
+      inspectionOverlay.selectedRoom,
+      isOnline,
+      isProvisional,
+      kickSync,
+      selectedRoomView,
+      setTaskCompletedMut,
+    ]
   );
 
   const saveTaskIssue = useCallback(
     async (taskResultId: Id<"taskResults">, hasIssue: boolean) => {
       if (!inspectionId || !selectedRoomView) return;
       setSavingIssueTaskId(taskResultId);
-      try {
-        const task = selectedRoomView.taskResults.find((c) => c._id === taskResultId);
-        const issueNotes = hasIssue ? taskIssueDrafts[taskResultId] ?? "" : "";
+      const roomId = selectedRoomView._id;
+      const baseTask = (
+        inspectionOverlay.selectedRoom as RoomDetailView | null | undefined
+      )?.taskResults.find((c) => c._id === taskResultId);
+      const baseHasIssue = Boolean(baseTask?.hasIssue);
+      const issueNotes = hasIssue ? taskIssueDrafts[taskResultId] ?? "" : "";
 
-        if (!isOnline) {
+      triggerHaptic(hasIssue ? "warning" : "light");
+
+      try {
+        if (!isOnline || isProvisional) {
           await queueSetTaskIssue({
             inspectionId,
-            roomInspectionId: selectedRoomView._id,
+            roomInspectionId: roomId,
             taskResultId,
             hasIssue,
             issueNotes,
-            previousHasIssue: task?.hasIssue,
+            previousHasIssue: baseHasIssue,
           });
-          toast.success(hasIssue ? "Task issue queued for sync" : "Issue clear queued for sync");
+          toast.success(hasIssue ? "Task issue saved on phone" : "Issue clear saved on phone");
           return;
         }
 
+        setOptimistic((prev) => ({
+          ...prev,
+          taskIssue: {
+            ...prev.taskIssue,
+            [taskResultId]: { roomId, hasIssue, issueNotes, baseHasIssue },
+          },
+        }));
+
         try {
           await withNetworkTimeout(setTaskIssueMut({ taskResultId, hasIssue, issueNotes }));
+          setOptimistic((prev) => {
+            const next = { ...prev.taskIssue };
+            delete next[taskResultId];
+            return { ...prev, taskIssue: next };
+          });
         } catch (error) {
-          if (!isLikelyNetworkFailure(error)) throw error;
+          if (!isLikelyNetworkFailure(error)) {
+            setOptimistic((prev) => {
+              const next = { ...prev.taskIssue };
+              delete next[taskResultId];
+              return { ...prev, taskIssue: next };
+            });
+            throw error;
+          }
           await queueSetTaskIssue({
             inspectionId,
-            roomInspectionId: selectedRoomView._id,
+            roomInspectionId: roomId,
             taskResultId,
             hasIssue,
             issueNotes,
-            previousHasIssue: task?.hasIssue,
+            previousHasIssue: baseHasIssue,
+          });
+          setOptimistic((prev) => {
+            const next = { ...prev.taskIssue };
+            delete next[taskResultId];
+            return { ...prev, taskIssue: next };
           });
           toast.success(SAVED_ON_PHONE_MESSAGE);
           kickSync();
@@ -415,35 +760,71 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
         setSavingIssueTaskId(null);
       }
     },
-    [inspectionId, isOnline, kickSync, selectedRoomView, setTaskIssueMut, taskIssueDrafts]
+    [
+      inspectionId,
+      inspectionOverlay.selectedRoom,
+      isOnline,
+      isProvisional,
+      kickSync,
+      selectedRoomView,
+      setTaskIssueMut,
+      taskIssueDrafts,
+    ]
   );
 
   const saveRoomNotes = useCallback(async () => {
     if (!inspectionId || !selectedRoomView) return;
     setSavingNotes(true);
+    const trimmed = roomNotes.trim();
+    const roomId = selectedRoomView._id;
+    triggerHaptic("light");
+
     try {
-      if (!isOnline) {
+      if (!isOnline || isProvisional) {
         await queueUpdateRoomNotes({
           inspectionId,
-          roomInspectionId: selectedRoomView._id,
-          notes: roomNotes.trim(),
+          roomInspectionId: roomId,
+          notes: trimmed,
         });
-        toast.success("Room notes saved offline");
+        toast.success("Room notes saved on phone");
         return;
       }
+
+      setOptimistic((prev) => ({
+        ...prev,
+        roomNotes: { ...prev.roomNotes, [roomId]: trimmed },
+      }));
+
       try {
         await withNetworkTimeout(
           updateRoomNotesMut({
-            roomInspectionId: selectedRoomView._id,
-            notes: roomNotes.trim(),
+            roomInspectionId: roomId,
+            notes: trimmed,
           })
         );
+        setOptimistic((prev) => {
+          const next = { ...prev.roomNotes };
+          delete next[roomId];
+          return { ...prev, roomNotes: next };
+        });
       } catch (error) {
-        if (!isLikelyNetworkFailure(error)) throw error;
+        if (!isLikelyNetworkFailure(error)) {
+          setOptimistic((prev) => {
+            const next = { ...prev.roomNotes };
+            delete next[roomId];
+            return { ...prev, roomNotes: next };
+          });
+          throw error;
+        }
         await queueUpdateRoomNotes({
           inspectionId,
-          roomInspectionId: selectedRoomView._id,
-          notes: roomNotes.trim(),
+          roomInspectionId: roomId,
+          notes: trimmed,
+        });
+        setOptimistic((prev) => {
+          const next = { ...prev.roomNotes };
+          delete next[roomId];
+          return { ...prev, roomNotes: next };
         });
         toast.success(SAVED_ON_PHONE_MESSAGE);
         kickSync();
@@ -455,7 +836,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     } finally {
       setSavingNotes(false);
     }
-  }, [inspectionId, isOnline, kickSync, roomNotes, selectedRoomView, updateRoomNotesMut]);
+  }, [inspectionId, isOnline, isProvisional, kickSync, roomNotes, selectedRoomView, updateRoomNotesMut]);
 
   const storeCapture = useCallback(
     async (capture: UnsavedCapture) => {
@@ -486,10 +867,8 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     [inspectionId]
   );
 
-  const uploadPhotos = useCallback(
-    async (event: ChangeEvent<HTMLInputElement>) => {
-      const files = Array.from(event.target.files ?? []);
-      event.target.value = "";
+  const persistPhotoFiles = useCallback(
+    async (files: File[]) => {
       if (!files.length || !selectedRoomView) return;
       if (!user) {
         toast.error("Open this checklist while signed in before taking photos.");
@@ -512,18 +891,48 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
       const saved = results.filter(Boolean).length;
       if (saved) {
         kickSync();
+        const metMinimum =
+          requiredMin > 0 && priorCount < requiredMin && priorCount + saved >= requiredMin;
+        triggerHaptic(metMinimum ? "success" : "medium");
         toast.success(`${saved} photo${saved === 1 ? "" : "s"} saved on this device`);
-        if (requiredMin > 0 && priorCount < requiredMin && priorCount + saved >= requiredMin) {
+        if (metMinimum) {
           fireCelebration("photo-min", "Photo minimum met!");
         } else {
           fireCelebration("task", "Photo captured!");
         }
       }
       if (saved !== files.length) {
+        triggerHaptic("error");
         toast.error("Some photos were not saved. Keep this checklist open and retry below.");
       }
     },
     [fireCelebration, kickSync, photoKind, selectedRoomView, storeCapture, user]
+  );
+
+  const uploadPhotos = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>) => {
+      const files = Array.from(event.target.files ?? []);
+      event.target.value = "";
+      await persistPhotoFiles(files);
+    },
+    [persistPhotoFiles]
+  );
+
+  const captureNative = useCallback(
+    async (mode: "camera" | "gallery") => {
+      if (!selectedRoomView || !user) return;
+      try {
+        const files = await captureNativePhotos(mode);
+        if (files && files.length > 0) {
+          await persistPhotoFiles(files);
+        }
+      } catch (error) {
+        toast.error(
+          error instanceof Error ? error.message : "Could not open camera on this device"
+        );
+      }
+    },
+    [persistPhotoFiles, selectedRoomView, user]
   );
 
   const retryUnsavedPhotos = useCallback(() => {
@@ -536,6 +945,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
   const removeRoomPhoto = useCallback(
     async (photo: { _id: string; isPendingUpload?: boolean }) => {
       if (!inspectionId || !selectedRoomView) return;
+      triggerHaptic("light");
       if (photo.isPendingUpload) {
         await removeQueuedLocalPhoto(photo._id);
         toast.success("Queued photo removed");
@@ -544,7 +954,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
 
       setRemovingPhotoId(photo._id as Id<"photos">);
       try {
-        if (!isOnline) {
+        if (!isOnline || isProvisional) {
           await queueRemovePhoto({
             inspectionId,
             roomInspectionId: selectedRoomView._id,
@@ -561,7 +971,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
         setRemovingPhotoId(null);
       }
     },
-    [inspectionId, isOnline, removePhotoMut, selectedRoomView]
+    [inspectionId, isOnline, isProvisional, removePhotoMut, selectedRoomView]
   );
 
   const rooms = inspectionView?.roomInspections ?? [];
@@ -600,18 +1010,20 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
       if (!inspectionId || !selectedRoomView) return;
       if (savingByRoom[selectedRoomView._id] || roomFailures.length) return;
 
-      setCompletingRoomId(selectedRoomView._id);
+      const roomId = selectedRoomView._id;
+      const currentRoomName = selectedRoomView.roomName;
+      setCompletingRoomId(roomId);
+      triggerHaptic("success");
+
       try {
-        const currentRoomName = selectedRoomView.roomName;
-        // If unsaved room notes were typed, persist them cleanly alongside room completion
         const trimmedDraft = roomNotes.trim();
         const serverDraft = (selectedRoomView.notes ?? "").trim();
-        let queueRest = !isOnline;
+        let queueRest = !isOnline || isProvisional;
         if (trimmedDraft !== serverDraft) {
           const queueNotes = () =>
             queueUpdateRoomNotes({
               inspectionId,
-              roomInspectionId: selectedRoomView._id,
+              roomInspectionId: roomId,
               notes: trimmedDraft,
             });
           if (queueRest) {
@@ -620,7 +1032,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
             try {
               await withNetworkTimeout(
                 updateRoomNotesMut({
-                  roomInspectionId: selectedRoomView._id,
+                  roomInspectionId: roomId,
                   notes: trimmedDraft,
                 })
               );
@@ -633,15 +1045,15 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
         }
 
         const pending = (await getOutboxItems()).some(
-          (item) =>
-            "roomInspectionId" in item.payload &&
-            item.payload.roomInspectionId === selectedRoomView._id
+          (item) => "roomInspectionId" in item.payload && item.payload.roomInspectionId === roomId
         );
 
         const queueRoom = async () => {
-          await queueCompleteRoom({ inspectionId, roomInspectionId: selectedRoomView._id });
+          await queueCompleteRoom({ inspectionId, roomInspectionId: roomId });
           toast.success(
-            isOnline ? `${currentRoomName} saved — syncing now` : `${currentRoomName} saved on phone!`
+            isOnline && !isProvisional
+              ? `${currentRoomName} saved — syncing now`
+              : `${currentRoomName} saved on phone!`
           );
           kickSync();
         };
@@ -649,10 +1061,24 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
         if (pending || queueRest) {
           await queueRoom();
         } else {
+          setOptimistic((prev) => ({
+            ...prev,
+            completedRoomIds: { ...prev.completedRoomIds, [roomId]: true },
+          }));
           try {
-            await withNetworkTimeout(completeRoomMut({ roomInspectionId: selectedRoomView._id }));
+            await withNetworkTimeout(completeRoomMut({ roomInspectionId: roomId }));
+            setOptimistic((prev) => {
+              const next = { ...prev.completedRoomIds };
+              delete next[roomId];
+              return { ...prev, completedRoomIds: next };
+            });
             toast.success(`${currentRoomName} complete!`);
           } catch (error) {
+            setOptimistic((prev) => {
+              const next = { ...prev.completedRoomIds };
+              delete next[roomId];
+              return { ...prev, completedRoomIds: next };
+            });
             if (!isLikelyNetworkFailure(error)) throw error;
             await queueRoom();
           }
@@ -661,22 +1087,21 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
         fireCelebration("room", `${currentRoomName} sparkles!`);
 
         if (options?.autoAdvance !== false && inspectionView) {
-          const idx = inspectionView.roomInspections.findIndex(
-            (r) => r._id === selectedRoomView._id
-          );
+          const idx = inspectionView.roomInspections.findIndex((r) => r._id === roomId);
           const nextAfter =
             idx >= 0
               ? inspectionView.roomInspections
                   .slice(idx + 1)
-                  .find((r) => r.status !== "COMPLETED" && r._id !== selectedRoomView._id)
+                  .find((r) => r.status !== "COMPLETED" && r._id !== roomId)
               : undefined;
           const fallbackPending = inspectionView.roomInspections.find(
-            (r) => r.status !== "COMPLETED" && r._id !== selectedRoomView._id
+            (r) => r.status !== "COMPLETED" && r._id !== roomId
           );
           const nextRoom = nextAfter ?? fallbackPending ?? null;
           setSelectedRoomId(nextRoom ? nextRoom._id : null);
         }
       } catch (error) {
+        triggerHaptic("error");
         toast.error(error instanceof Error ? error.message : "Failed to complete room");
       } finally {
         setCompletingRoomId(null);
@@ -688,6 +1113,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
       inspectionId,
       inspectionView,
       isOnline,
+      isProvisional,
       kickSync,
       roomFailures.length,
       roomNotes,
@@ -712,6 +1138,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
   const finishInspection = useCallback(async () => {
     if (!inspectionId) return;
     if (roomsRemaining > 0) {
+      triggerHaptic("warning");
       toast.error(
         `Complete the remaining ${roomsRemaining} room${roomsRemaining === 1 ? "" : "s"} before finishing the checklist`
       );
@@ -719,17 +1146,17 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     }
 
     setCompletingInspection(true);
+    triggerHaptic("success");
     try {
       const notes = inspectionNotes.trim() || undefined;
       const queueFinish = async () => {
         await queueCompleteInspection({ inspectionId, notes });
-        // Confirm once the live server status flips to COMPLETED.
         setAwaitingCompletionFor(inspectionId);
-        fireCelebration("checklist", "Checklist queued to sync!");
+        fireCelebration("checklist", "Checklist saved on phone!");
         toast.success(
-          isOnline
+          isOnline && !isProvisional
             ? "Checklist saved — finishing as soon as photos sync"
-            : "Checklist completion queued for sync"
+            : "Checklist complete! Saved on phone and ready to sync"
         );
         kickSync();
       };
@@ -737,7 +1164,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
       const pending = (await getOutboxItems()).some(
         (item) => "inspectionId" in item.payload && item.payload.inspectionId === inspectionId
       );
-      if (!isOnline || pending) {
+      if (!isOnline || isProvisional || pending) {
         await queueFinish();
         return;
       }
@@ -754,6 +1181,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
       setShowCompletionCelebration(true);
       window.setTimeout(() => navigate("/history"), 1850);
     } catch (error) {
+      triggerHaptic("error");
       toast.error(error instanceof Error ? error.message : "Failed to complete checklist");
     } finally {
       setCompletingInspection(false);
@@ -764,18 +1192,18 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     inspectionId,
     inspectionNotes,
     isOnline,
+    isProvisional,
     kickSync,
     navigate,
     roomsRemaining,
   ]);
 
-  // Live completion handoff: a finish queued in this session behind photo
-  // uploads gets a clean confirmation when the server marks it COMPLETED.
   const rawInspectionStatus = inspection?.status;
   const completionNavTimerRef = useRef<number | null>(null);
   useEffect(
     () => () => {
-      if (completionNavTimerRef.current !== null) window.clearTimeout(completionNavTimerRef.current);
+      if (completionNavTimerRef.current !== null)
+        window.clearTimeout(completionNavTimerRef.current);
     },
     []
   );
@@ -788,6 +1216,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
       return;
     }
     setAwaitingCompletionFor(null);
+    triggerHaptic("success");
     fireCelebration("checklist", "Property 100% Dazzling!");
     toast.success("Checklist synced and completed");
     setShowCompletionCelebration(true);
@@ -795,7 +1224,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
   }, [awaitingCompletionFor, fireCelebration, inspectionId, navigate, rawInspectionStatus]);
 
   const stopInspection = useCallback(async () => {
-    if (!inspectionId || !isOnline) {
+    if (!inspectionId || !isOnline || isProvisional) {
       toast.error("Connect to the internet before stopping this checklist");
       return;
     }
@@ -825,6 +1254,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     inspectionQueueItems,
     isAdmin,
     isOnline,
+    isProvisional,
     navigate,
     savingPhotos,
     stopUnstartedInspectionMut,
@@ -910,6 +1340,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
 
   const stopDisabled =
     !isOnline ||
+    isProvisional ||
     roomNotes.trim().length > 0 ||
     inspectionNotes.trim().length > 0 ||
     inspectionQueueItems.some(isOutboxActionable) ||
@@ -920,6 +1351,8 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     user,
     isAdmin,
     isOnline,
+    isProvisional,
+    isInspectionFromCache,
     rawInspectionStatus,
     inspectionView,
     selectedRoomId,
@@ -945,7 +1378,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     savingPhotos,
     unsavedTotalCount: unsaved.length,
     inspectionQueueItems,
-    showChecklistSyncStatus: !isOnline || inspectionQueueItems.length > 0,
+    showChecklistSyncStatus: !isOnline || isProvisional || inspectionQueueItems.length > 0,
     roomNotes,
     setRoomNotes,
     inspectionNotes,
@@ -971,6 +1404,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     saveTaskIssue,
     saveRoomNotes,
     uploadPhotos,
+    captureNative,
     retryUnsavedPhotos,
     removeRoomPhoto,
     completeCurrentRoom,

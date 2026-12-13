@@ -2,20 +2,46 @@ export const PHOTO_UPLOAD_MAX_DIMENSION = 1600;
 export const PHOTO_UPLOAD_JPEG_QUALITY = 0.8;
 export const PHOTO_UPLOAD_REENCODE_MIN_BYTES = 350 * 1024;
 
-let captureTail: Promise<void> = Promise.resolve();
+/**
+ * Serialized capture lane (`1` at a time) so rapid multi-photo bursts keep
+ * deterministic order and never spike peak memory on lower-tier phones, while
+ * `createImageBitmap` + `OffscreenCanvas` accelerates each encode off-DOM.
+ */
+const MAX_CONCURRENT_CAPTURES = 1;
+let activeCaptures = 0;
+const captureQueue: Array<() => void> = [];
 
-export function saveCapturedPhoto(file: File, persist: (photo: Awaited<ReturnType<typeof optimizePhotoForUpload>>) => Promise<unknown>) {
-  const save = captureTail.then(async () => {
+async function withCaptureSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeCaptures >= MAX_CONCURRENT_CAPTURES) {
+    await new Promise<void>((resolve) => captureQueue.push(resolve));
+  }
+  activeCaptures += 1;
+  try {
+    return await task();
+  } finally {
+    activeCaptures -= 1;
+    const next = captureQueue.shift();
+    if (next) next();
+  }
+}
+
+export function saveCapturedPhoto(
+  file: File,
+  persist: (photo: Awaited<ReturnType<typeof optimizePhotoForUpload>>) => Promise<unknown>
+) {
+  return withCaptureSlot(async () => {
     if (!file.size) throw new Error("The camera returned an empty photo");
     const bytes = await file.arrayBuffer();
     if (bytes.byteLength !== file.size) throw new Error("The photo could not be read in full");
     const mimeType = file.type || "application/octet-stream";
     const owned = new Blob([bytes], { type: mimeType });
-    const photo = await optimizePhotoForUpload({ file: owned, fileName: file.name || `photo-${Date.now()}`, mimeType });
+    const photo = await optimizePhotoForUpload({
+      file: owned,
+      fileName: file.name || `photo-${Date.now()}`,
+      mimeType,
+    });
     await persist(photo);
   });
-  captureTail = save.catch(() => undefined);
-  return save;
 }
 
 export function getUploadPhotoDimensions(
@@ -88,6 +114,76 @@ function shouldBypassOptimization(blob: Blob, mimeType: string) {
   );
 }
 
+/**
+ * Hardware-accelerated fast path using `createImageBitmap` + `OffscreenCanvas`.
+ * Decodes off the main thread and encodes directly without touching the DOM.
+ */
+async function tryFastBitmapOptimize(params: {
+  file: Blob;
+  normalizedMimeType: string;
+}): Promise<{ blob: Blob; mimeType: string; wasOptimized: boolean } | null> {
+  if (
+    typeof createImageBitmap !== "function" ||
+    typeof OffscreenCanvas !== "function"
+  ) {
+    return null;
+  }
+
+  let bitmap: ImageBitmap | null = null;
+  try {
+    bitmap = await createImageBitmap(params.file);
+    const nextSize = getUploadPhotoDimensions(bitmap.width, bitmap.height);
+    const nextMimeType = getOptimizedUploadMimeType(params.normalizedMimeType);
+    const shouldResize =
+      nextSize.width !== bitmap.width || nextSize.height !== bitmap.height;
+    const shouldReencode =
+      shouldResize ||
+      nextMimeType !== params.normalizedMimeType ||
+      params.file.size >= PHOTO_UPLOAD_REENCODE_MIN_BYTES;
+
+    if (!shouldReencode) {
+      return {
+        blob: params.file,
+        mimeType: params.normalizedMimeType,
+        wasOptimized: false,
+      };
+    }
+
+    const canvas = new OffscreenCanvas(nextSize.width, nextSize.height);
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, nextSize.width, nextSize.height);
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(bitmap, 0, 0, nextSize.width, nextSize.height);
+
+    const optimizedBlob = await canvas.convertToBlob({
+      type: nextMimeType,
+      quality: nextMimeType === "image/jpeg" ? PHOTO_UPLOAD_JPEG_QUALITY : undefined,
+    });
+
+    if (optimizedBlob.size <= 0 || optimizedBlob.size >= params.file.size) {
+      return {
+        blob: params.file,
+        mimeType: params.normalizedMimeType,
+        wasOptimized: false,
+      };
+    }
+
+    return {
+      blob: optimizedBlob,
+      mimeType: nextMimeType,
+      wasOptimized: true,
+    };
+  } catch {
+    return null;
+  } finally {
+    bitmap?.close();
+  }
+}
+
 function loadImageFromBlob(blob: Blob) {
   return new Promise<HTMLImageElement>((resolve, reject) => {
     const objectUrl = URL.createObjectURL(blob);
@@ -158,6 +254,21 @@ export async function optimizePhotoForUpload(params: {
 
   if (shouldBypassOptimization(params.file, normalizedMimeType)) {
     return makePhotoPayload(params.file, params.fileName, normalizedMimeType, false);
+  }
+
+  const fastResult = await tryFastBitmapOptimize({
+    file: params.file,
+    normalizedMimeType,
+  });
+  if (fastResult) {
+    return makePhotoPayload(
+      fastResult.blob,
+      fastResult.wasOptimized
+        ? getOptimizedUploadFileName(params.fileName, fastResult.mimeType)
+        : params.fileName,
+      fastResult.mimeType,
+      fastResult.wasOptimized
+    );
   }
 
   try {

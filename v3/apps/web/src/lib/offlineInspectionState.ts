@@ -55,6 +55,7 @@ export type PendingDisplayPhoto = {
   mimeType: string;
   kind?: PhotoKind;
   url: string | null;
+  localPhotoId?: string;
   isPendingUpload?: boolean;
   hasConflict?: boolean;
   blob?: Blob;
@@ -167,10 +168,11 @@ export function applyInspectionOutboxOverlay<
         const pendingPhotos = uploadedPhotosByRoom.get(item.payload.roomInspectionId) ?? [];
         pendingPhotos.push({
           _id: item.payload.localPhotoId,
+          localPhotoId: item.payload.localPhotoId,
           fileName: item.payload.fileName,
           mimeType: item.payload.mimeType,
           kind: item.payload.kind,
-          url: null,
+          url: item.payload.previewUrl ?? null,
           isPendingUpload: true,
           blob: item.payload.file,
         });
@@ -201,10 +203,11 @@ export function applyInspectionOutboxOverlay<
     const conflictedPhotos = conflictedPhotosByRoom.get(item.payload.roomInspectionId) ?? [];
     conflictedPhotos.push({
       _id: item.payload.localPhotoId,
+      localPhotoId: item.payload.localPhotoId,
       fileName: item.payload.fileName,
       mimeType: item.payload.mimeType,
       kind: item.payload.kind,
-      url: null,
+      url: item.payload.previewUrl ?? null,
       isPendingUpload: true,
       hasConflict: true,
       blob: item.payload.file,

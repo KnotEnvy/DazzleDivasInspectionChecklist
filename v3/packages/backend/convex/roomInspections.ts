@@ -11,19 +11,20 @@ export const getById = query({
       args.roomInspectionId
     );
 
-    const taskResults = await ctx.db
-      .query("taskResults")
-      .withIndex("by_room_inspection", (q) =>
-        q.eq("roomInspectionId", args.roomInspectionId)
-      )
-      .collect();
-
-    const photos = await ctx.db
-      .query("photos")
-      .withIndex("by_room_inspection", (q) =>
-        q.eq("roomInspectionId", args.roomInspectionId)
-      )
-      .collect();
+    const [taskResults, photos] = await Promise.all([
+      ctx.db
+        .query("taskResults")
+        .withIndex("by_room_inspection", (q) =>
+          q.eq("roomInspectionId", args.roomInspectionId)
+        )
+        .collect(),
+      ctx.db
+        .query("photos")
+        .withIndex("by_room_inspection", (q) =>
+          q.eq("roomInspectionId", args.roomInspectionId)
+        )
+        .collect(),
+    ]);
 
     const photosWithUrls = await Promise.all(
       photos.map(async (photo) => {

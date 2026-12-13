@@ -9,6 +9,7 @@ import App from "./App";
 import { getValidatedConvexUrl } from "@/lib/runtimeConfig";
 import "./index.css";
 import { stashPasswordSetupCodeFromUrl } from "@/lib/passwordSetupCode";
+import { initializeNativeChrome, isNativeApp } from "@/lib/nativeBridge";
 
 /**
  * Installed PWAs check for a new build when reopened, at most once a minute.
@@ -30,28 +31,33 @@ function isEditingField() {
   );
 }
 
-registerSW({
-  immediate: true,
-  onRegisteredSW(_swUrl, registration) {
-    if (!registration) return;
-    let lastCheckAt = Date.now();
-    let hiddenAt: number | null = null;
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") {
-        hiddenAt = Date.now();
-        return;
-      }
-      const now = Date.now();
-      const hiddenForMs = hiddenAt === null ? 0 : now - hiddenAt;
-      hiddenAt = null;
-      if (hiddenForMs < SW_UPDATE_MIN_HIDDEN_MS) return;
-      if (now - lastCheckAt < SW_UPDATE_CHECK_INTERVAL_MS) return;
-      if (navigator.onLine === false || isEditingField()) return;
-      lastCheckAt = now;
-      void registration.update().catch(() => undefined);
-    });
-  },
-});
+// Native Capacitor apps load bundled assets locally from disk, so only register
+// the Workbox service worker in browser / PWA contexts.
+if (!isNativeApp()) {
+  registerSW({
+    immediate: true,
+    onRegisteredSW(_swUrl, registration) {
+      if (!registration) return;
+      let lastCheckAt = Date.now();
+      let hiddenAt: number | null = null;
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") {
+          hiddenAt = Date.now();
+          return;
+        }
+        const now = Date.now();
+        const hiddenForMs = hiddenAt === null ? 0 : now - hiddenAt;
+        hiddenAt = null;
+        if (hiddenForMs < SW_UPDATE_MIN_HIDDEN_MS) return;
+        if (now - lastCheckAt < SW_UPDATE_CHECK_INTERVAL_MS) return;
+        if (navigator.onLine === false || isEditingField()) return;
+        lastCheckAt = now;
+        void registration.update().catch(() => undefined);
+      });
+    },
+  });
+}
+initializeNativeChrome();
 stashPasswordSetupCodeFromUrl();
 
 function BootstrapError({ message }: { message: string }) {

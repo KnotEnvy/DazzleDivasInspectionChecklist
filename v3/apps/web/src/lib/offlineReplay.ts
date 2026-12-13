@@ -4,6 +4,7 @@ import type { ConvexReactClient } from "convex/react";
 import {
   describeOutboxItem,
   getOutboxItems,
+  remapProvisionalOutboxIds,
   setOutboxItemProcessing,
   setOutboxItemResult,
   setPhotoUploadReceipt as persistPhotoUploadReceipt,
@@ -11,8 +12,16 @@ import {
   type UploadPhotoOutboxItem,
   resetProcessingItemsToQueued,
 } from "@/lib/offlineOutbox";
+import { readPhotoBytesFromVault } from "@/lib/offlinePhotoVault";
+import {
+  getProvisionalChecklist,
+  isProvisionalEntityId,
+  markProvisionalChecklistSynced,
+  matchProvisionalToServerIds,
+} from "@/lib/offlineProvisionalChecklist";
 
-type ReplayClient = Pick<ConvexReactClient, "mutation">;
+type ReplayClient = Pick<ConvexReactClient, "mutation"> &
+  Partial<Pick<ConvexReactClient, "query">>;
 
 type PhotoUploadReceiptSetter = (id: string, storageId: string) => Promise<void>;
 
@@ -65,6 +74,11 @@ export type FlushOfflineOutboxOptions = {
    * auto-sync never abandons a FAILED item (it falls back to steady retries).
    */
   maxAttempts?: number;
+  /**
+   * Max concurrent photo uploads per wave. Defaults to 1 for deterministic
+   * sequential replay; live sync passes 3 for ~3x faster multi-photo uploads.
+   */
+  photoConcurrency?: number;
   now?: () => number;
   setPhotoUploadReceipt?: PhotoUploadReceiptSetter;
 };
@@ -373,11 +387,28 @@ async function readQueuedPhotoBytes(payload: UploadPhotoPayloadWithMetadata) {
   try {
     if (payload.fileBytes && payload.fileBytes.byteLength > 0) {
       bytes = payload.fileBytes;
-    } else if (payload.file) {
-      bytes =
+    } else if (payload.vaulted && payload.localPhotoId) {
+      const vaultEntry = await readPhotoBytesFromVault(payload.localPhotoId);
+      if (vaultEntry && vaultEntry.bytes.byteLength > 0) {
+        bytes = vaultEntry.bytes;
+      }
+    }
+
+    if ((!bytes || bytes.byteLength === 0) && payload.file) {
+      const candidate =
         typeof payload.file.arrayBuffer === "function"
           ? await payload.file.arrayBuffer()
           : await new Response(payload.file).arrayBuffer();
+      if (candidate.byteLength > 0) {
+        bytes = candidate;
+      }
+    }
+
+    if ((!bytes || bytes.byteLength === 0) && payload.localPhotoId && !payload.vaulted) {
+      const vaultEntry = await readPhotoBytesFromVault(payload.localPhotoId);
+      if (vaultEntry && vaultEntry.bytes.byteLength > 0) {
+        bytes = vaultEntry.bytes;
+      }
     }
   } catch {
     bytes = undefined;
@@ -552,6 +583,70 @@ async function replayUploadPhoto(
   }
 }
 
+async function reconcileProvisionalInspection(
+  client: ReplayClient,
+  localInspectionId: string,
+  serverInspectionId: string
+) {
+  const provisional = await getProvisionalChecklist(localInspectionId);
+  if (!provisional || typeof client.query !== "function") {
+    await markProvisionalChecklistSynced(localInspectionId, serverInspectionId);
+    return;
+  }
+
+  type ServerRoomWithTasks = {
+    _id: string;
+    roomName: string;
+    taskResults: Array<{ _id: string; taskDescription: string }>;
+  };
+
+  let serverRooms: ServerRoomWithTasks[] = [];
+  try {
+    const full = (await client.query(api.inspections.getFullById, {
+      inspectionId: serverInspectionId as Id<"inspections">,
+    })) as { roomDetails?: ServerRoomWithTasks[] } | null;
+    if (full?.roomDetails) {
+      serverRooms = full.roomDetails;
+    }
+  } catch {
+    // Backwards-compatible fallback when backend hasn't deployed `getFullById` yet.
+    try {
+      const summary = (await client.query(api.inspections.getById, {
+        inspectionId: serverInspectionId as Id<"inspections">,
+      })) as { roomInspections?: Array<{ _id: string; roomName: string }> } | null;
+      if (summary?.roomInspections?.length) {
+        const details = await Promise.all(
+          summary.roomInspections.map((room) =>
+            client.query!(api.roomInspections.getById, {
+              roomInspectionId: room._id as Id<"roomInspections">,
+            }) as Promise<ServerRoomWithTasks | null>
+          )
+        );
+        serverRooms = details.filter((room): room is ServerRoomWithTasks => room !== null);
+      }
+    } catch {
+      // If loading server rooms fails transiently, keep the map minimal; items will wait.
+      throw new Error("Network error: could not load newly created checklist rooms to finish sync");
+    }
+  }
+
+  const mapping = matchProvisionalToServerIds(provisional, serverInspectionId, serverRooms);
+  if (typeof remapProvisionalOutboxIds === "function") {
+    await remapProvisionalOutboxIds(mapping);
+  }
+  await markProvisionalChecklistSynced(localInspectionId, serverInspectionId);
+}
+
+function itemUsesProvisionalIds(item: OutboxItem): boolean {
+  if (item.type === "CREATE_INSPECTION") return false;
+  const payload = item.payload as Record<string, unknown>;
+  return (
+    isProvisionalEntityId(payload.inspectionId as string | undefined) ||
+    isProvisionalEntityId(payload.roomInspectionId as string | undefined) ||
+    isProvisionalEntityId(payload.taskResultId as string | undefined)
+  );
+}
+
 async function replayItem(
   client: ReplayClient,
   item: OutboxItem,
@@ -570,7 +665,15 @@ async function replayItem(
           ? { assigneeId: item.payload.assigneeId as Id<"users"> }
           : {}),
       });
-      return result ? String(result) : undefined;
+      const serverInspectionId = result ? String(result) : undefined;
+      if (serverInspectionId && item.payload.localInspectionId) {
+        await reconcileProvisionalInspection(
+          client,
+          item.payload.localInspectionId,
+          serverInspectionId
+        );
+      }
+      return serverInspectionId;
     }
 
     case "SET_TASK_COMPLETED":
@@ -640,6 +743,7 @@ export async function flushOfflineOutbox(
 
   const nowFn = options?.now ?? Date.now;
   const maxAttempts = options?.maxAttempts ?? Number.POSITIVE_INFINITY;
+  const photoConcurrency = Math.max(1, Math.min(6, options?.photoConcurrency ?? 1));
   const ignoreBackoff = options?.ignoreBackoff ?? false;
   const ignoreRetryLimit = options?.ignoreRetryLimit ?? false;
   const setPhotoUploadReceipt =
@@ -675,6 +779,61 @@ export async function flushOfflineOutbox(
   // Completions still waiting on room/checklist evidence at their last check.
   const heldIds = new Set<string>();
 
+  const isItemReadyForAttempt = (snapshotItem: OutboxItem): boolean => {
+    if (snapshotItem.status === "FAILED") {
+      if (!ignoreRetryLimit && snapshotItem.attempts >= maxAttempts) {
+        visitedIds.add(snapshotItem.id);
+        return false;
+      }
+
+      if (!ignoreBackoff) {
+        const retryAt = getItemNextRetryAt(
+          snapshotItem,
+          ignoreRetryLimit ? Number.POSITIVE_INFINITY : maxAttempts
+        );
+        if (retryAt !== null && nowFn() < retryAt) {
+          recordNextRetryAt(retryAt);
+          visitedIds.add(snapshotItem.id);
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+
+  const executeClaimedItem = async (item: OutboxItem) => {
+    result.attempted += 1;
+    try {
+      const replayResultId = await replayItem(client, item, {
+        authenticatedUserId: options?.authenticatedUserId,
+        setPhotoUploadReceipt,
+      });
+      await setOutboxItemResult(item.id, {
+        status: "SYNCED",
+        resultId: replayResultId,
+      });
+      return { outcome: "SYNCED" as const };
+    } catch (error) {
+      const message = toErrorMessage(error);
+      const failureStatus = classifyReplayFailureStatus(message, item.type);
+      const processedAt = nowFn();
+      const nextAttempts = item.attempts + 1;
+
+      await setOutboxItemResult(item.id, {
+        status: failureStatus,
+        lastError: message,
+      });
+
+      return {
+        outcome: failureStatus,
+        nextRetryAt:
+          failureStatus === "FAILED" && (ignoreRetryLimit || nextAttempts < maxAttempts)
+            ? processedAt + getAutoRetryDelayMs(nextAttempts)
+            : null,
+      };
+    }
+  };
+
   for (let pass = 0; pass < MAX_REPLAY_PASSES && !result.stoppedByNetwork; pass += 1) {
     // Re-read each pass so photos captured while earlier ones were uploading
     // (and completions queued after them) sync in this same run.
@@ -684,10 +843,18 @@ export async function flushOfflineOutbox(
     );
     let progressed = false;
 
-    for (const snapshotItem of pendingItems) {
+    for (let idx = 0; idx < pendingItems.length; idx += 1) {
+      const snapshotItem = pendingItems[idx]!;
       if (isBrowserOffline()) {
         result.stoppedByNetwork = true;
         break;
+      }
+
+      // Items belonging to an offline-started provisional checklist must wait
+      // until its CREATE_INSPECTION item syncs and remaps their local IDs.
+      if (itemUsesProvisionalIds(snapshotItem)) {
+        heldIds.add(snapshotItem.id);
+        continue;
       }
 
       if (isCompletionItem(snapshotItem)) {
@@ -699,23 +866,64 @@ export async function flushOfflineOutbox(
         }
       }
 
-      if (snapshotItem.status === "FAILED") {
-        if (!ignoreRetryLimit && snapshotItem.attempts >= maxAttempts) {
-          visitedIds.add(snapshotItem.id);
+      if (!isItemReadyForAttempt(snapshotItem)) {
+        continue;
+      }
+
+      // Parallel photo upload burst when photoConcurrency > 1:
+      // claim up to `photoConcurrency` adjacent ready UPLOAD_PHOTO items so a
+      // 12-photo room finishes ~3x faster without violating completion ordering.
+      if (photoConcurrency > 1 && snapshotItem.type === "UPLOAD_PHOTO") {
+        const batch: OutboxItem[] = [];
+        let cursor = idx;
+        while (cursor < pendingItems.length && batch.length < photoConcurrency) {
+          const candidate = pendingItems[cursor]!;
+          if (candidate.type !== "UPLOAD_PHOTO" || itemUsesProvisionalIds(candidate)) {
+            break;
+          }
+          if (!isItemReadyForAttempt(candidate)) {
+            cursor += 1;
+            continue;
+          }
+          visitedIds.add(candidate.id);
+          heldIds.delete(candidate.id);
+          const claimed = await setOutboxItemProcessing(candidate.id);
+          if (claimed) {
+            batch.push(claimed);
+          }
+          cursor += 1;
+        }
+        idx = cursor - 1;
+
+        if (batch.length === 0) {
           continue;
         }
 
-        if (!ignoreBackoff) {
-          const retryAt = getItemNextRetryAt(
-            snapshotItem,
-            ignoreRetryLimit ? Number.POSITIVE_INFINITY : maxAttempts
-          );
-          if (retryAt !== null && nowFn() < retryAt) {
-            recordNextRetryAt(retryAt);
-            visitedIds.add(snapshotItem.id);
-            continue;
+        progressed = true;
+        const outcomes = await Promise.all(batch.map((claimed) => executeClaimedItem(claimed)));
+
+        for (const entry of outcomes) {
+          if (entry.outcome === "SYNCED") {
+            result.synced += 1;
+            consecutiveFailures = 0;
+          } else if (entry.outcome === "FAILED") {
+            result.failed += 1;
+            consecutiveFailures += 1;
+            recordNextRetryAt(entry.nextRetryAt);
+          } else {
+            consecutiveFailures = 0;
+            result.conflicts += 1;
           }
         }
+
+        if (
+          result.failed > 0 &&
+          (isBrowserOffline() || consecutiveFailures >= MAX_CONSECUTIVE_TRANSPORT_FAILURES)
+        ) {
+          result.stoppedByNetwork = true;
+          break;
+        }
+        continue;
       }
 
       visitedIds.add(snapshotItem.id);
@@ -729,51 +937,33 @@ export async function flushOfflineOutbox(
         continue;
       }
 
-      result.attempted += 1;
       progressed = true;
+      const entry = await executeClaimedItem(item);
 
-      try {
-        const replayResultId = await replayItem(client, item, {
-          authenticatedUserId: options?.authenticatedUserId,
-          setPhotoUploadReceipt,
-        });
-        await setOutboxItemResult(item.id, {
-          status: "SYNCED",
-          resultId: replayResultId,
-        });
+      if (entry.outcome === "SYNCED") {
         result.synced += 1;
         consecutiveFailures = 0;
-      } catch (error) {
-        const message = toErrorMessage(error);
-        const failureStatus = classifyReplayFailureStatus(message, item.type);
-        const processedAt = nowFn();
-        const nextAttempts = item.attempts + 1;
-
-        await setOutboxItemResult(item.id, {
-          status: failureStatus,
-          lastError: message,
-        });
-
-        if (failureStatus === "FAILED") {
-          result.failed += 1;
-          consecutiveFailures += 1;
-          if (ignoreRetryLimit || nextAttempts < maxAttempts) {
-            recordNextRetryAt(processedAt + getAutoRetryDelayMs(nextAttempts));
-          }
-          // One failure while online is item-level (a single dropped photo
-          // POST): keep syncing other rooms. Its own room/checklist completion
-          // stays held by isCompletionHeldByPrerequisite. Stop only when the
-          // device is offline or failures repeat back to back.
-          if (
-            isBrowserOffline() ||
-            consecutiveFailures >= MAX_CONSECUTIVE_TRANSPORT_FAILURES
-          ) {
-            result.stoppedByNetwork = true;
-            break;
-          }
-          continue;
+        // If a provisional CREATE_INSPECTION just remapped child items, immediately
+        // start a fresh pass so remapped items are read with their new server IDs.
+        if (item.type === "CREATE_INSPECTION" && item.payload.localInspectionId) {
+          break;
         }
-
+      } else if (entry.outcome === "FAILED") {
+        result.failed += 1;
+        consecutiveFailures += 1;
+        recordNextRetryAt(entry.nextRetryAt);
+        // One failure while online is item-level (a single dropped photo
+        // POST): keep syncing other rooms. Its own room/checklist completion
+        // stays held by isCompletionHeldByPrerequisite. Stop only when the
+        // device is offline or failures repeat back to back.
+        if (
+          isBrowserOffline() ||
+          consecutiveFailures >= MAX_CONSECUTIVE_TRANSPORT_FAILURES
+        ) {
+          result.stoppedByNetwork = true;
+          break;
+        }
+      } else {
         // A conflict is still a server response: the connection works.
         consecutiveFailures = 0;
         result.conflicts += 1;
@@ -810,6 +1000,7 @@ async function hasReadyPendingItems(visitedIds: Set<string>) {
     (item) =>
       item.status === "QUEUED" &&
       !visitedIds.has(item.id) &&
+      !itemUsesProvisionalIds(item) &&
       !(isCompletionItem(item) && isCompletionHeldByPrerequisite(item, liveItems))
   );
 }

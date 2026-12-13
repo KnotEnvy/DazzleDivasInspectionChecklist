@@ -1,15 +1,18 @@
 import { FormEvent, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import type { Id } from "convex/_generated/dataModel";
 import { api } from "convex/_generated/api";
 import toast from "react-hot-toast";
 import { Check, ClipboardCheck, Search, Sparkles, UserRound, WifiOff, type LucideIcon } from "lucide-react";
 import { CHECKLIST_TYPES } from "@dazzle/shared";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
-import { queueCreateInspection } from "@/lib/offlineOutbox";
 import { useOutboxCount } from "@/hooks/useOutboxCount";
+import { OFFLINE_CACHE_KEYS } from "@/lib/offlinePrewarmer";
+import { startChecklistOffline } from "@/lib/offlineTemplateResolver";
+import { triggerHaptic } from "@/lib/nativeBridge";
 import { ButterflyEmptyState } from "@/components/ButterflyEmptyState";
 import { DazzleButterfly } from "@/components/DazzleButterfly";
 
@@ -56,17 +59,29 @@ export function NewChecklistPage() {
   const isOnline = useNetworkStatus();
   const { refresh } = useOutboxCount();
 
-  const properties = useQuery(api.properties.listForCurrentUser) as
-    | PropertyOption[]
-    | undefined;
+  const { data: properties } = useCachedQuery(
+    api.properties.listForCurrentUser,
+    {},
+    {
+      cacheKey: OFFLINE_CACHE_KEYS.userProperties,
+      category: "properties",
+      userId: user?._id ?? null,
+    }
+  ) as { data: PropertyOption[] | undefined };
   const sortedProperties = useMemo(
     () => sortPropertiesByName(properties ?? []),
     [properties]
   );
   const createInspection = useMutation(api.inspections.create);
-  const staff = useQuery(api.users.listActiveStaff, isAdmin ? {} : "skip") as
-    | StaffOption[]
-    | undefined;
+  const { data: staff } = useCachedQuery(
+    api.users.listActiveStaff,
+    isAdmin ? {} : "skip",
+    {
+      cacheKey: isAdmin ? OFFLINE_CACHE_KEYS.activeStaff : null,
+      category: "admin",
+      userId: user?._id ?? null,
+    }
+  ) as { data: StaffOption[] | undefined };
 
   const [propertyId, setPropertyId] = useState("");
   const [propertySearch, setPropertySearch] = useState("");
@@ -129,13 +144,24 @@ export function NewChecklistPage() {
 
     try {
       if (!isOnline) {
-        await queueCreateInspection({
+        const selectedProperty = sortedProperties.find((p) => p._id === propertyId);
+        const selectedAssignee = eligibleWorkers.find((w) => w._id === assigneeId);
+        const offlineResult = await startChecklistOffline({
+          ownerId: user?._id ?? "admin",
           propertyId,
+          propertyName: selectedProperty?.name ?? "Property Checklist",
           type,
           ...(assigneeId ? { assigneeId } : {}),
+          assigneeName: selectedAssignee?.name ?? user?.name ?? "Admin",
         });
         await refresh();
-        toast.success("Queued for sync when connection is back");
+        triggerHaptic("success");
+        if (offlineResult.localInspectionId) {
+          toast.success("Started offline! Work & photos will sync when back online.");
+          navigate(`/checklists/${offlineResult.localInspectionId}`);
+        } else {
+          toast.success("Queued for sync when connection is back");
+        }
         setPending(false);
         return;
       }

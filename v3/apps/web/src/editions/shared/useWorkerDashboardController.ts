@@ -1,14 +1,23 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { useNavigate } from "react-router-dom";
 import type { Id } from "convex/_generated/dataModel";
 import { api } from "convex/_generated/api";
 import toast from "react-hot-toast";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useOutboxItems } from "@/hooks/useOutboxItems";
-import { queueCreateInspection, queueUpdateMyJobStatus } from "@/lib/offlineOutbox";
+import { queueUpdateMyJobStatus } from "@/lib/offlineOutbox";
 import { buildJobStatusOverlay } from "@/lib/offlineInspectionState";
+import { isLikelyNetworkFailure } from "@/lib/offlineReplay";
+import { OFFLINE_CACHE_KEYS } from "@/lib/offlinePrewarmer";
+import {
+  listProvisionalChecklistsForUser,
+  type ProvisionalChecklistRecord,
+} from "@/lib/offlineProvisionalChecklist";
+import { startChecklistOffline } from "@/lib/offlineTemplateResolver";
+import { triggerHaptic } from "@/lib/nativeBridge";
 import type {
   ActiveInspectionSummary,
   AssignedPropertyItem,
@@ -47,7 +56,9 @@ export function formatWorkerTime(timestamp: number) {
   return new Date(timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-export function formatWorkerTimeRange(job: Pick<WorkerScheduleJob, "scheduledStart" | "scheduledEnd">) {
+export function formatWorkerTimeRange(
+  job: Pick<WorkerScheduleJob, "scheduledStart" | "scheduledEnd">
+) {
   return `${formatWorkerTime(job.scheduledStart)} – ${formatWorkerTime(job.scheduledEnd)}`;
 }
 
@@ -142,7 +153,6 @@ export function canLaunchJobChecklist(
   if (!job) return false;
   if (job.status === "COMPLETED" || job.status === "CANCELLED") return false;
   if (job.linkedInspectionId) return true;
-  // Admins run jobs like cleaners, but may start unassigned jobs (as themselves).
   if (options.isAdmin === true) {
     return Boolean(job.checklistType !== null && job.canStartChecklist);
   }
@@ -155,9 +165,13 @@ export function getChecklistCtaLabel(
   queued = false
 ) {
   if (!job) return "Open Checklist";
+  if (job.linkedInspectionId) {
+    const noun = job.checklistType === "INSPECTION" || isInspector ? "Inspection" : "Checklist";
+    return `Resume ${noun}`;
+  }
   if (queued) return "Checklist Queued";
   const noun = job.checklistType === "INSPECTION" || isInspector ? "Inspection" : "Checklist";
-  return job.linkedInspectionId ? `Resume ${noun}` : `Start ${noun}`;
+  return `Start ${noun}`;
 }
 
 export function buildDirectionsHref(address?: string | null) {
@@ -177,6 +191,25 @@ export function useWorkerDashboardController() {
   const [startingJobId, setStartingJobId] = useState<Id<"jobs"> | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState<WorkerEditableStatus | null>(null);
   const [celebration, setCelebration] = useState<CelebrationSignal | null>(null);
+  const [provisionalChecklists, setProvisionalChecklists] = useState<
+    ProvisionalChecklistRecord[]
+  >([]);
+
+  // Load any offline-started provisional checklists so they show immediately on Today / Active!
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      void listProvisionalChecklistsForUser(user?._id ?? null).then((records) => {
+        if (!cancelled) setProvisionalChecklists(records);
+      });
+    };
+    load();
+    window.addEventListener("dazzle:provisional-changed", load);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("dazzle:provisional-changed", load);
+    };
+  }, [user?._id]);
 
   const windowStart = useMemo(() => startOfDayLocal(new Date(scheduleAnchor)), [scheduleAnchor]);
   const windowEnd = useMemo(
@@ -188,34 +221,90 @@ export function useWorkerDashboardController() {
     [windowStart]
   );
 
-  const rawJobs = useQuery(api.jobs.listMyUpcoming, {
-    from: overdueWindowStart,
-    to: windowEnd.getTime(),
-  }) as WorkerScheduleJob[] | undefined;
+  const { data: rawJobs } = useCachedQuery(
+    api.jobs.listMyUpcoming,
+    {
+      from: overdueWindowStart,
+      to: windowEnd.getTime(),
+    },
+    {
+      cacheKey: OFFLINE_CACHE_KEYS.upcomingJobs,
+      category: "schedule",
+      userId: user?._id ?? null,
+    }
+  );
 
-  const activeInspections = useQuery(api.inspections.listActive) as
-    | ActiveInspectionSummary[]
-    | undefined;
+  const { data: queriedActiveInspections } = useCachedQuery(
+    api.inspections.listActive,
+    {},
+    {
+      cacheKey: OFFLINE_CACHE_KEYS.activeInspections,
+      category: "inspection",
+      userId: user?._id ?? null,
+    }
+  );
 
-  const assignedProperties = useQuery(
+  const { data: assignedProperties } = useCachedQuery(
     api.propertyAssignments.listMine,
-    isAdmin ? "skip" : undefined
-  ) as AssignedPropertyItem[] | undefined;
+    isAdmin ? "skip" : {},
+    {
+      cacheKey: isAdmin ? null : OFFLINE_CACHE_KEYS.assignedProperties,
+      category: "properties",
+      userId: user?._id ?? null,
+    }
+  );
+
+  const provisionalByJobId = useMemo(() => {
+    const map = new Map<string, ProvisionalChecklistRecord>();
+    for (const record of provisionalChecklists) {
+      if (record.jobId) map.set(record.jobId, record);
+    }
+    return map;
+  }, [provisionalChecklists]);
+
+  // Merge offline-started provisional checklists right into Active Checklists!
+  const activeInspections = useMemo<ActiveInspectionSummary[] | undefined>(() => {
+    const base = (queriedActiveInspections ?? []) as ActiveInspectionSummary[];
+    if (queriedActiveInspections === undefined && provisionalChecklists.length === 0) {
+      return undefined;
+    }
+    const existingIds = new Set(base.map((item) => String(item._id)));
+    const localSummaries: ActiveInspectionSummary[] = provisionalChecklists
+      .filter((record) => !existingIds.has(record.localInspectionId))
+      .map((record) => ({
+        _id: record.localInspectionId as Id<"inspections">,
+        _creationTime: record.createdAt,
+        propertyName: record.propertyName,
+        type: record.type,
+        status: "IN_PROGRESS",
+        assigneeName: record.assigneeName,
+      }));
+    return [...localSummaries, ...base];
+  }, [provisionalChecklists, queriedActiveInspections]);
 
   const outboxOverlay = useMemo(() => buildJobStatusOverlay(outboxItems), [outboxItems]);
 
   const effectiveJobs = useMemo(() => {
     if (!rawJobs) return undefined;
-    return rawJobs
+    return (rawJobs as WorkerScheduleJob[])
       .filter((job) => job.status !== "CANCELLED")
-      .map((job) => ({
-        ...job,
-        status: outboxOverlay.latestStatusByJobId.get(job._id) ?? job.status,
-      }));
-  }, [rawJobs, outboxOverlay.latestStatusByJobId]);
+      .map((job) => {
+        const provisional = provisionalByJobId.get(String(job._id));
+        return {
+          ...job,
+          linkedInspectionId:
+            job.linkedInspectionId ??
+            (provisional ? (provisional.localInspectionId as Id<"inspections">) : undefined),
+          status:
+            outboxOverlay.latestStatusByJobId.get(job._id) ??
+            (provisional && job.status === "SCHEDULED" ? "IN_PROGRESS" : job.status),
+        };
+      });
+  }, [outboxOverlay.latestStatusByJobId, provisionalByJobId, rawJobs]);
 
   const weekDays = useMemo(
-    () => Array.from({ length: 7 }, (_, idx) => new Date(windowStart.getTime() + idx * WORKER_DAY_MS)),
+    () =>
+      Array.from({ length: 7 }, (_, idx) => new Date(windowStart.getTime() + idx * WORKER_DAY_MS)),
     [windowStart]
   );
 
@@ -298,20 +387,30 @@ export function useWorkerDashboardController() {
     }
   }, [focusedJob, weekDays]);
 
-  const selectedJobDetailRaw = useQuery(
+  const { data: selectedJobDetailRaw } = useCachedQuery(
     api.jobs.getById,
-    focusedJob?._id ? { jobId: focusedJob._id } : "skip"
-  ) as WorkerJobDetail | null | undefined;
+    focusedJob?._id ? { jobId: focusedJob._id } : "skip",
+    {
+      cacheKey: focusedJob?._id ? OFFLINE_CACHE_KEYS.jobDetail(focusedJob._id) : null,
+      category: "jobDetail",
+      userId: user?._id ?? null,
+    }
+  );
 
   const selectedJobDetail = useMemo(() => {
-    if (!selectedJobDetailRaw) return selectedJobDetailRaw;
+    if (!selectedJobDetailRaw) return selectedJobDetailRaw as WorkerJobDetail | null | undefined;
+    const raw = selectedJobDetailRaw as WorkerJobDetail;
+    const provisional = provisionalByJobId.get(String(raw._id));
     return {
-      ...selectedJobDetailRaw,
+      ...raw,
+      linkedInspectionId:
+        raw.linkedInspectionId ??
+        (provisional ? (provisional.localInspectionId as Id<"inspections">) : undefined),
       status:
-        outboxOverlay.latestStatusByJobId.get(selectedJobDetailRaw._id) ??
-        selectedJobDetailRaw.status,
+        outboxOverlay.latestStatusByJobId.get(raw._id) ??
+        (provisional && raw.status === "SCHEDULED" ? "IN_PROGRESS" : raw.status),
     };
-  }, [outboxOverlay.latestStatusByJobId, selectedJobDetailRaw]);
+  }, [outboxOverlay.latestStatusByJobId, provisionalByJobId, selectedJobDetailRaw]);
 
   const createInspection = useMutation(api.inspections.create);
   const updateMyStatus = useMutation(api.jobs.updateMyStatus);
@@ -328,9 +427,16 @@ export function useWorkerDashboardController() {
         | "canStartChecklist"
         | "checklistStartBlockReason"
         | "canStartChecklistForAssignee"
-      >
+      > &
+        Partial<
+          Pick<
+            WorkerScheduleJob,
+            "propertyName" | "propertyBedrooms" | "propertyBathrooms" | "assigneeName"
+          >
+        >
     ) => {
       if (job.linkedInspectionId) {
+        triggerHaptic("light");
         navigate(`/checklists/${job.linkedInspectionId}`);
         return;
       }
@@ -350,29 +456,45 @@ export function useWorkerDashboardController() {
         return;
       }
 
-      // Admins run unassigned jobs (or jobs whose assignee can't take it right
-      // now) as themselves; otherwise the backend starts it for the assignee.
       const runAsSelf =
         isAdmin && (!job.assigneeId || job.canStartChecklistForAssignee === false);
       const selfAssignee = runAsSelf && user?._id ? { assigneeId: user._id } : {};
 
-      if (!isOnline) {
-        await queueCreateInspection({
-          propertyId: job.propertyId,
-          type: job.checklistType,
-          jobId: job._id,
+      const launchOffline = async () => {
+        const result = await startChecklistOffline({
+          ownerId: user?._id ?? "anonymous",
+          propertyId: String(job.propertyId),
+          propertyName: job.propertyName ?? focusedJob?.propertyName ?? "Property Checklist",
+          type: job.checklistType!,
+          jobId: String(job._id),
           ...selfAssignee,
+          assigneeName: runAsSelf
+            ? user?.name ?? "Admin"
+            : job.assigneeName ?? user?.name ?? "Crew",
+          bedrooms: job.propertyBedrooms,
+          bathrooms: job.propertyBathrooms,
         });
-        setCelebration((prev) => ({
-          seq: (prev?.seq ?? 0) + 1,
-          kind: "task",
-          message: "Queued on phone!",
-        }));
-        toast.success("Checklist start queued for sync");
+        triggerHaptic("success");
+        if (result.localInspectionId) {
+          toast.success("Started offline! Work & photos will sync automatically.");
+          navigate(`/checklists/${result.localInspectionId}`);
+        } else {
+          setCelebration((prev) => ({
+            seq: (prev?.seq ?? 0) + 1,
+            kind: "task",
+            message: "Queued on phone!",
+          }));
+          toast.success("Checklist start queued for sync");
+        }
+      };
+
+      if (!isOnline) {
+        await launchOffline();
         return;
       }
 
       setStartingJobId(job._id);
+      triggerHaptic("medium");
       try {
         const inspectionId = await createInspection({
           propertyId: job.propertyId,
@@ -380,29 +502,43 @@ export function useWorkerDashboardController() {
           jobId: job._id,
           ...selfAssignee,
         });
+        triggerHaptic("success");
         toast.success("Let's make it sparkle!");
         navigate(`/checklists/${inspectionId}`);
       } catch (error) {
+        if (isLikelyNetworkFailure(error)) {
+          await launchOffline();
+          return;
+        }
+        triggerHaptic("error");
         toast.error(error instanceof Error ? error.message : "Failed to open checklist");
       } finally {
         setStartingJobId(null);
       }
     },
-    [createInspection, isAdmin, isOnline, navigate, user?._id]
+    [createInspection, focusedJob?.propertyName, isAdmin, isOnline, navigate, user?._id, user?.name]
   );
 
   const changeJobStatus = useCallback(
     async (jobId: Id<"jobs">, status: WorkerEditableStatus) => {
       setUpdatingStatus(status);
+      triggerHaptic(status === "IN_PROGRESS" ? "medium" : "warning");
       try {
         if (!isOnline) {
           await queueUpdateMyJobStatus({ jobId, status });
           toast.success(
-            status === "IN_PROGRESS" ? "Status queued: in progress" : "Status queued: blocked"
+            status === "IN_PROGRESS" ? "Status saved on phone: in progress" : "Status saved on phone: blocked"
           );
           return;
         }
-        await updateMyStatus({ jobId, status });
+        try {
+          await updateMyStatus({ jobId, status });
+        } catch (error) {
+          if (!isLikelyNetworkFailure(error)) throw error;
+          await queueUpdateMyJobStatus({ jobId, status });
+          toast.success("Saved on phone — will sync automatically");
+          return;
+        }
         if (status === "IN_PROGRESS") {
           setCelebration((prev) => ({
             seq: (prev?.seq ?? 0) + 1,
@@ -430,7 +566,6 @@ export function useWorkerDashboardController() {
     [outboxItems]
   );
 
-  // Admins can run (and update status on) any open job, exactly like its cleaner.
   const focusedJobIsMine = Boolean(
     selectedJobDetail &&
       user?._id &&
@@ -477,7 +612,7 @@ export function useWorkerDashboardController() {
     selectedJobDetail,
     focusedJobIsMine,
     activeInspections,
-    assignedProperties,
+    assignedProperties: assignedProperties as AssignedPropertyItem[] | undefined,
     startingJobId,
     updatingStatus,
     celebration,

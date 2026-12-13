@@ -5,6 +5,12 @@ import type { Id } from "convex/_generated/dataModel";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
+import { useNetworkStatus } from "@/hooks/useNetworkStatus";
+import { OFFLINE_CACHE_KEYS } from "@/lib/offlinePrewarmer";
+import { startChecklistOffline } from "@/lib/offlineTemplateResolver";
+import { isLikelyNetworkFailure } from "@/lib/offlineReplay";
+import { triggerHaptic } from "@/lib/nativeBridge";
 import { getTimeGreeting } from "@/lib/motivation";
 import type {
   ActiveInspectionSummary,
@@ -208,6 +214,7 @@ export function useAdminTodayController(activeInspectionsProp?: ActiveInspection
   const [startingChecklistJobId, setStartingChecklistJobId] = useState<string | null>(null);
   const navigate = useNavigate();
   const { user } = useCurrentUser();
+  const isOnline = useNetworkStatus();
 
   const dispatchWindow = useMemo(() => {
     const startDate = new Date(todayStart);
@@ -227,23 +234,52 @@ export function useAdminTodayController(activeInspectionsProp?: ActiveInspection
     };
   }, [dispatchWindow.to, todayStart]);
 
-  const queriedActive = useQuery(
+  const { data: queriedActive } = useCachedQuery(
     api.inspections.listActive,
-    activeInspectionsProp === undefined ? {} : "skip"
-  ) as ActiveInspectionSummary[] | undefined;
-  const activeInspections = activeInspectionsProp ?? queriedActive;
+    activeInspectionsProp === undefined ? {} : "skip",
+    {
+      cacheKey: activeInspectionsProp === undefined ? OFFLINE_CACHE_KEYS.activeInspections : null,
+      category: "inspection",
+      userId: user?._id ?? null,
+    }
+  );
+  const activeInspections = (activeInspectionsProp ?? queriedActive) as
+    | ActiveInspectionSummary[]
+    | undefined;
 
-  const adminStats = useQuery(api.admin.stats) as AdminStatsSummary | undefined;
-  const adminDispatch = useQuery(api.jobs.listAdminDispatch, dispatchWindow) as
-    | AdminDispatchJob[]
-    | undefined;
-  const allStaff = useQuery(api.users.listActiveStaff) as StaffUser[] | undefined;
-  const workOrderRows = useQuery(api.workOrderUpdates.list, { view: "today" }) as
-    | WorkOrderTodayRow[]
-    | undefined;
-  const gmailStatus = useQuery(api.workOrderUpdates.gmailStatus, {}) as
-    | GmailStatusSummary
-    | undefined;
+  const { data: adminStats } = useCachedQuery(api.admin.stats, {}, {
+    cacheKey: OFFLINE_CACHE_KEYS.adminStats,
+    category: "admin",
+    userId: user?._id ?? null,
+  }) as { data: AdminStatsSummary | undefined };
+  const { data: adminDispatch } = useCachedQuery(api.jobs.listAdminDispatch, dispatchWindow, {
+    cacheKey: OFFLINE_CACHE_KEYS.adminDispatchWeek,
+    category: "admin",
+    userId: user?._id ?? null,
+  }) as { data: AdminDispatchJob[] | undefined };
+  const { data: allStaff } = useCachedQuery(api.users.listActiveStaff, {}, {
+    cacheKey: OFFLINE_CACHE_KEYS.activeStaff,
+    category: "admin",
+    userId: user?._id ?? null,
+  }) as { data: StaffUser[] | undefined };
+  const { data: workOrderRows } = useCachedQuery(
+    api.workOrderUpdates.list,
+    { view: "today" },
+    {
+      cacheKey: OFFLINE_CACHE_KEYS.workOrderToday,
+      category: "admin",
+      userId: user?._id ?? null,
+    }
+  ) as { data: WorkOrderTodayRow[] | undefined };
+  const { data: gmailStatus } = useCachedQuery(
+    api.workOrderUpdates.gmailStatus,
+    {},
+    {
+      cacheKey: OFFLINE_CACHE_KEYS.gmailStatus,
+      category: "admin",
+      userId: user?._id ?? null,
+    }
+  ) as { data: GmailStatusSummary | undefined };
   const financeOverview = useQuery(
     api.finance.getOverview,
     showFinanceTotals ? financeWindow : "skip"
@@ -486,7 +522,35 @@ export function useAdminTodayController(activeInspectionsProp?: ActiveInspection
       // Unassigned jobs, or jobs whose assignee can't take it right now, run as the admin.
       const needsSelf =
         getJobAssigneeIds(job).length === 0 || job.canStartChecklistForAssignee === false;
+
+      const launchOffline = async () => {
+        const result = await startChecklistOffline({
+          ownerId: user?._id ?? "admin",
+          propertyId: String(job.propertyId),
+          propertyName: job.propertyName,
+          type: checklistType,
+          jobId: String(job._id),
+          ...(needsSelf && user?._id ? { assigneeId: user._id } : {}),
+          assigneeName: needsSelf
+            ? user?.name ?? "Admin"
+            : job.assigneeName ?? user?.name ?? "Admin",
+        });
+        triggerHaptic("success");
+        if (result.localInspectionId) {
+          toast.success("Started offline! Work & photos will sync automatically.");
+          navigate(`/checklists/${result.localInspectionId}`);
+        } else {
+          toast.success("Checklist start queued for sync");
+        }
+      };
+
+      if (!isOnline) {
+        await launchOffline();
+        return;
+      }
+
       setStartingChecklistJobId(job._id);
+      triggerHaptic("medium");
       try {
         const inspectionId = await createInspection({
           propertyId: job.propertyId as Id<"properties">,
@@ -494,15 +558,20 @@ export function useAdminTodayController(activeInspectionsProp?: ActiveInspection
           jobId: job._id as Id<"jobs">,
           ...(needsSelf && user?._id ? { assigneeId: user._id } : {}),
         });
+        triggerHaptic("success");
         toast.success("Checklist started — let's make it sparkle!");
         navigate(`/checklists/${inspectionId}`);
       } catch (error) {
+        if (isLikelyNetworkFailure(error)) {
+          await launchOffline();
+          return;
+        }
         toast.error(error instanceof Error ? error.message : "Could not start the checklist.");
       } finally {
         setStartingChecklistJobId(null);
       }
     },
-    [createInspection, navigate, user?._id]
+    [createInspection, isOnline, navigate, user?._id, user?.name]
   );
 
   return {

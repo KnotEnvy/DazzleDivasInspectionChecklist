@@ -1,6 +1,5 @@
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuthActions } from "@convex-dev/auth/react";
-import { useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import {
   AlertTriangle,
@@ -10,7 +9,9 @@ import {
   ClipboardList,
   ClipboardPenLine,
   Clock3,
+  CloudDownload,
   DollarSign,
+  Download,
   House,
   Inbox,
   LogOut,
@@ -30,14 +31,25 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useCachedQuery } from "@/hooks/useCachedQuery";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useOutboxCount } from "@/hooks/useOutboxCount";
-import { useOutboxItems } from "@/hooks/useOutboxItems";
+import { useOutboxConflicts } from "@/hooks/useOutboxConflicts";
+import { useInstallPrompt } from "@/hooks/useInstallPrompt";
 import { useOfflineSync } from "@/app/OfflineSyncProvider";
 import { AdminNotificationBell } from "@/components/AdminNotificationBell";
 import { DazzleButterfly } from "@/components/DazzleButterfly";
+import { OfflineCenterSheet } from "@/components/OfflineCenterSheet";
 import { EditionSwitcher } from "@/editions/EditionSwitcher";
 import { getOutboxReviewHref } from "@/lib/offlineReplay";
+import { clearAllOfflineCachesOnSignOut } from "@/lib/offlineCache";
+import { OFFLINE_CACHE_KEYS } from "@/lib/offlinePrewarmer";
+import { prefetchCoreRoutesIdle, prefetchRoute } from "@/lib/routePrefetch";
+import {
+  exitNativeApp,
+  subscribeNativeBackButton,
+  triggerHaptic,
+} from "@/lib/nativeBridge";
 
 const statusPill =
   "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-bold shadow-[0_1px_2px_rgba(15,23,42,0.05)] transition-colors";
@@ -84,8 +96,9 @@ function prefersReducedMotion() {
 }
 
 /**
- * One plain-language sync pill instead of separate Online / Queue / Conflicts counters.
- * Order matters: a problem the cleaner must act on outranks "offline", which outranks "syncing".
+ * Interactive plain-language sync pill. Tapping always opens the Offline & Sync
+ * Center (or jumps straight to conflict review), giving crew 1-tap visibility
+ * into offline shift readiness, queued uploads, and phone app installation.
  */
 function SyncStatusPill({
   isOnline,
@@ -93,14 +106,16 @@ function SyncStatusPill({
   unsentCount,
   attentionCount,
   attentionHref,
-  onSyncNow,
+  offlineReady,
+  onOpenCenter,
 }: {
   isOnline: boolean;
   syncing: boolean;
   unsentCount: number;
   attentionCount: number;
   attentionHref: string | null;
-  onSyncNow: () => void;
+  offlineReady: boolean;
+  onOpenCenter: () => void;
 }) {
   if (attentionCount > 0) {
     const text = `${attentionCount} need${attentionCount === 1 ? "s" : ""} attention`;
@@ -116,40 +131,48 @@ function SyncStatusPill({
         {content}
       </Link>
     ) : (
-      <span className={className} role="status">{content}</span>
+      <button className={`${className} press-tactile focus-ring cursor-pointer hover:bg-rose-100`} onClick={onOpenCenter} type="button">
+        {content}
+      </button>
     );
   }
 
   if (!isOnline) {
     return (
-      <span
-        aria-label={unsentCount > 0 ? `Offline. ${unsentCount} saved on this phone, waiting to sync.` : "Offline"}
-        className={`${statusPill} border-slate-300 bg-slate-100 text-slate-700`}
-        role="status"
-        title={unsentCount > 0 ? "Saved on this phone. It will sync when you're back online." : undefined}
+      <button
+        aria-label={unsentCount > 0 ? `Offline. ${unsentCount} saved on this phone, waiting to sync. Open offline center.` : "Offline. Open offline center."}
+        className={`${statusPill} press-tactile focus-ring cursor-pointer border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200`}
+        onClick={onOpenCenter}
+        title="Tap to open Offline & Sync Center"
+        type="button"
       >
         {unsentCount > 0 ? <Smartphone aria-hidden className="h-3.5 w-3.5" /> : <WifiOff aria-hidden className="h-3.5 w-3.5" />}
         {unsentCount > 0 ? `Offline · ${unsentCount} saved` : "Offline"}
-      </span>
+      </button>
     );
   }
 
   if (syncing) {
     return (
-      <span aria-label="Syncing now" className={`${statusPill} border-brand-200 bg-brand-50 text-brand-800`} role="status">
+      <button
+        aria-label="Syncing now. Tap for details."
+        className={`${statusPill} press-tactile focus-ring cursor-pointer border-brand-200 bg-brand-50 text-brand-800`}
+        onClick={onOpenCenter}
+        type="button"
+      >
         <RefreshCw aria-hidden className="h-3.5 w-3.5 motion-safe:animate-spin" />
         Syncing now
-      </span>
+      </button>
     );
   }
 
   if (unsentCount > 0) {
     return (
       <button
-        aria-label={`${unsentCount} saved on this phone, waiting to sync. Tap to sync now.`}
+        aria-label={`${unsentCount} saved on this phone, waiting to sync. Tap to open sync center.`}
         className={`${statusPill} press-tactile focus-ring min-h-[44px] cursor-pointer border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100 sm:min-h-0`}
-        onClick={onSyncNow}
-        title="Tap to sync now"
+        onClick={onOpenCenter}
+        title="Tap to open sync center"
         type="button"
       >
         <Smartphone aria-hidden className="h-3.5 w-3.5" />
@@ -160,10 +183,12 @@ function SyncStatusPill({
   }
 
   return (
-    <span
-      aria-label="Online, everything synced"
-      className={`${statusPill} border-emerald-200 bg-white/80 text-emerald-800`}
-      role="status"
+    <button
+      aria-label={offlineReady ? "Online, ready for offline use. Tap to open Offline Center." : "Online, everything synced. Tap to open Offline Center."}
+      className={`${statusPill} press-tactile focus-ring cursor-pointer border-emerald-200 bg-white/80 text-emerald-800 hover:bg-emerald-50`}
+      onClick={onOpenCenter}
+      title={offlineReady ? "Shift downloaded for offline use — tap for details" : "Tap to open Offline Center"}
+      type="button"
     >
       <span aria-hidden className="relative flex h-2 w-2">
         <span className="absolute inset-0 rounded-full bg-emerald-400 opacity-60 motion-safe:animate-ping [animation-duration:2.4s]" />
@@ -171,23 +196,33 @@ function SyncStatusPill({
       </span>
       <Wifi aria-hidden className="hidden h-3.5 w-3.5 sm:block" />
       Online
-    </span>
+    </button>
   );
 }
 
 export function AppShell() {
   const { signOut } = useAuthActions();
+  const navigate = useNavigate();
   const { user, isAdmin } = useCurrentUser();
   const isOnline = useNetworkStatus();
   const { count } = useOutboxCount();
-  const { items } = useOutboxItems();
-  const { syncing, flushNow } = useOfflineSync();
-  const pendingUpdates = useQuery(api.workOrderUpdates.list, user?.role === "ADMIN" ? { view: "pending" } : "skip");
+  const { conflicts: conflictItems, conflictCount } = useOutboxConflicts();
+  const { syncing, flushNow, offlinePack } = useOfflineSync();
+  const install = useInstallPrompt();
+  const { data: pendingUpdates } = useCachedQuery(
+    api.workOrderUpdates.list,
+    user?.role === "ADMIN" ? { view: "pending" } : "skip",
+    {
+      cacheKey: user?.role === "ADMIN" ? OFFLINE_CACHE_KEYS.workOrderPending : null,
+      category: "admin",
+      userId: user?._id ?? null,
+    }
+  );
   const pendingInboxCount = pendingUpdates?.length ?? 0;
-  const conflictItems = items.filter((item) => item.status === "CONFLICT");
-  const conflictCount = conflictItems.length;
   const { pathname } = useLocation();
   const moreIsActive = isUnderPath(pathname, isAdmin ? ADMIN_MORE_PATHS : WORKER_MORE_PATHS);
+
+  const [offlineCenterOpen, setOfflineCenterOpen] = useState(false);
 
   // "More" bottom sheet: closed → open → closing (exit animation) → closed.
   const [sheet, setSheet] = useState<"closed" | "open" | "closing">("closed");
@@ -195,6 +230,31 @@ export function AppShell() {
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<number | undefined>(undefined);
+
+  // Pre-warm the user's top route JS chunks during idle time for 0ms tab switches.
+  useEffect(() => {
+    if (!user?._id) return;
+    prefetchCoreRoutesIdle(isAdmin);
+  }, [isAdmin, user?._id]);
+
+  // Native Android hardware back button support inside the Capacitor phone app.
+  useEffect(() => {
+    return subscribeNativeBackButton((canGoBack) => {
+      if (offlineCenterOpen) {
+        setOfflineCenterOpen(false);
+        return;
+      }
+      if (sheet === "open") {
+        setSheet("closed");
+        return;
+      }
+      if (canGoBack && pathname !== "/") {
+        navigate(-1);
+      } else {
+        exitNativeApp();
+      }
+    });
+  }, [navigate, offlineCenterOpen, pathname, sheet]);
 
   const closeMore = useCallback((restoreFocus = true) => {
     setSheet((current) => {
@@ -208,6 +268,7 @@ export function AppShell() {
   }, []);
 
   const toggleMore = useCallback(() => {
+    triggerHaptic("selection");
     if (sheet === "open") {
       closeMore();
     } else {
@@ -243,7 +304,10 @@ export function AppShell() {
 
   const handleSignOut = useCallback(() => {
     setSheet("closed");
-    void signOut();
+    setOfflineCenterOpen(false);
+    void clearAllOfflineCachesOnSignOut().finally(() => {
+      void signOut();
+    });
   }, [signOut]);
 
   const desktopNav: NavItem[] = isAdmin
@@ -302,12 +366,15 @@ export function AppShell() {
       toast("Still offline — work is saved on this phone");
       return;
     }
+    triggerHaptic("medium");
     const toastId = toast.loading(`Syncing ${plural(count)}…`);
     try {
       const result = await flushNow({ manual: true });
       if (result.conflicts > 0) {
+        triggerHaptic("warning");
         toast.error(`${plural(result.conflicts)} need${result.conflicts === 1 ? "s" : ""} attention`, { id: toastId });
       } else if (result.failed > 0 || result.stoppedByNetwork) {
+        triggerHaptic("warning");
         toast.error(
           result.synced > 0
             ? `Synced ${plural(result.synced)} — weak signal, the rest is saved and will keep retrying`
@@ -315,6 +382,7 @@ export function AppShell() {
           { id: toastId }
         );
       } else if (result.synced > 0) {
+        triggerHaptic("success");
         toast.success(`Synced ${plural(result.synced)}`, { id: toastId });
       } else if (result.heldCompletions > 0) {
         toast("Finishing rooms after their photos upload", { id: toastId });
@@ -332,7 +400,11 @@ export function AppShell() {
       attentionCount={conflictCount}
       attentionHref={conflictItems[0] ? getOutboxReviewHref(conflictItems[0]) : null}
       isOnline={isOnline}
-      onSyncNow={() => void handleSyncNow()}
+      offlineReady={offlinePack.status === "ready"}
+      onOpenCenter={() => {
+        triggerHaptic("light");
+        setOfflineCenterOpen(true);
+      }}
       syncing={syncing}
       unsentCount={count}
     />
@@ -353,6 +425,7 @@ export function AppShell() {
           <Link
             aria-label="Dazzle Divas Cleaning Hub — go to dashboard"
             className="focus-ring group flex min-w-0 items-center gap-2.5 rounded-2xl md:gap-3"
+            onPointerEnter={() => prefetchRoute("/")}
             to="/"
           >
             <span className="logo-halo flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] p-0.5 transition-transform duration-500 ease-spring group-hover:scale-105 md:h-12 md:w-12 md:rounded-2xl">
@@ -378,6 +451,26 @@ export function AppShell() {
           </Link>
 
           <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
+            {install.canPromptNativeInstall ? (
+              <button
+                aria-label="Install Dazzle Divas app on this device"
+                className={`${statusPill} press-tactile focus-ring hidden cursor-pointer border-brand-200 bg-brand-50 text-brand-800 hover:bg-brand-100 md:inline-flex`}
+                onClick={() => {
+                  triggerHaptic("medium");
+                  void install.triggerInstall().then((outcome) => {
+                    if (outcome === "accepted") {
+                      triggerHaptic("success");
+                      toast.success("Dazzle Divas app installed!");
+                    }
+                  });
+                }}
+                title="Install Dazzle Divas as a standalone app"
+                type="button"
+              >
+                <Download aria-hidden className="h-3.5 w-3.5" />
+                Install App
+              </button>
+            ) : null}
             {syncPill}
             {isAdmin ? <AdminNotificationBell /> : null}
             <div className="hidden items-center rounded-full border border-border bg-white/85 p-1 shadow-[0_1px_2px_rgba(15,23,42,0.05)] md:flex">
@@ -396,7 +489,7 @@ export function AppShell() {
               </span>
               <button
                 className="focus-ring press-tactile inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold text-slate-600 transition-colors hover:bg-brand-50 hover:text-brand-800"
-                onClick={() => void signOut()}
+                onClick={handleSignOut}
                 type="button"
               >
                 <LogOut aria-hidden className="h-3.5 w-3.5" />
@@ -414,6 +507,8 @@ export function AppShell() {
                 key={item.to}
                 className={({ isActive }) => `segmented-item${isActive ? " is-active" : ""}`}
                 end={item.end}
+                onFocus={() => prefetchRoute(item.to)}
+                onPointerEnter={() => prefetchRoute(item.to)}
                 to={item.to}
               >
                 <item.icon aria-hidden className="h-4 w-4" />
@@ -428,6 +523,44 @@ export function AppShell() {
           </div>
         </nav>
       </header>
+
+      {/* Compact browser-only banner to install Dazzle Divas as a full-screen phone app */}
+      {install.showInstallBanner ? (
+        <div className="mb-3 flex items-center gap-2.5 rounded-2xl border border-brand-200 bg-gradient-to-r from-brand-50 via-white to-accent-50 px-3 py-2 shadow-sm">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white">
+            <Download className="h-4 w-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-extrabold text-slate-900">
+              Install Dazzle Divas App
+            </p>
+            <p className="truncate text-[11px] font-semibold text-slate-600">
+              Works on phones & desktop — faster launch, full offline checklists & camera vault
+            </p>
+          </div>
+          <button
+            className="focus-ring press-tactile shrink-0 rounded-xl bg-brand-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-brand-700"
+            onClick={() => {
+              if (install.canPromptNativeInstall) {
+                void install.triggerInstall();
+              } else {
+                setOfflineCenterOpen(true);
+              }
+            }}
+            type="button"
+          >
+            {install.canPromptNativeInstall ? "Install" : "How to"}
+          </button>
+          <button
+            aria-label="Dismiss install prompt"
+            className="focus-ring inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+            onClick={install.dismissBanner}
+            type="button"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      ) : null}
 
       <div className="mb-3 md:mb-4">
         <EditionSwitcher isAdmin={isAdmin} />
@@ -526,6 +659,7 @@ export function AppShell() {
                   data-sheet-action
                   end={item.end}
                   onClick={() => closeMore(false)}
+                  onTouchStart={() => prefetchRoute(item.to)}
                   to={item.to}
                 >
                   <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-brand-700 shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-brand-100">
@@ -539,6 +673,20 @@ export function AppShell() {
                   ) : null}
                 </NavLink>
               ))}
+              <button
+                className="press-tactile focus-ring relative flex min-h-[84px] flex-col items-center justify-center gap-2 rounded-2xl border border-slate-200/80 bg-slate-50/70 px-2 py-3 text-center text-[12px] font-bold leading-tight text-slate-700 transition-colors hover:border-brand-200 hover:bg-brand-50/60"
+                data-sheet-action
+                onClick={() => {
+                  closeMore(false);
+                  setOfflineCenterOpen(true);
+                }}
+                type="button"
+              >
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-emerald-700 shadow-[0_1px_2px_rgba(15,23,42,0.06)] ring-1 ring-emerald-100">
+                  <CloudDownload aria-hidden className="h-[18px] w-[18px]" />
+                </span>
+                Offline & App
+              </button>
             </div>
 
             <button
@@ -554,6 +702,12 @@ export function AppShell() {
           </div>
         </div>
       ) : null}
+
+      <OfflineCenterSheet
+        onClose={() => setOfflineCenterOpen(false)}
+        onSyncNow={handleSyncNow}
+        open={offlineCenterOpen}
+      />
     </div>
   );
 }
@@ -564,6 +718,10 @@ function DockLink({ item }: { item: NavItem }) {
     <NavLink
       className={({ isActive }) => `dock-item${isActive ? " is-active" : ""}`}
       end={item.end}
+      onClick={() => triggerHaptic("selection")}
+      onFocus={() => prefetchRoute(item.to)}
+      onPointerEnter={() => prefetchRoute(item.to)}
+      onTouchStart={() => prefetchRoute(item.to)}
       to={item.to}
     >
       {({ isActive }) => (
