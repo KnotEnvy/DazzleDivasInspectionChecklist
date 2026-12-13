@@ -31,6 +31,12 @@ function isEditingField() {
   );
 }
 
+// Purge legacy v1 photo cache that could contain opaque (status 0) responses
+// from no-cors <img> loads before upgrading to the CORS-only v2 photo cache.
+if (typeof caches !== "undefined") {
+  void caches.delete("dazzle-proof-photos-v1").catch(() => undefined);
+}
+
 // Native Capacitor apps load bundled assets locally from disk, so only register
 // the Workbox service worker in browser / PWA contexts.
 if (!isNativeApp()) {

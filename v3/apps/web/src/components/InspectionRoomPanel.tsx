@@ -680,6 +680,7 @@ export function InspectionRoomPanel(props: InspectionRoomPanelProps) {
                       <img
                         alt={photo.fileName}
                         className="h-full w-full object-cover"
+                        crossOrigin="anonymous"
                         decoding="async"
                         loading="lazy"
                         src={photo.url}

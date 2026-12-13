@@ -13,7 +13,7 @@ import { requestPersistentStorage } from "@/lib/nativeBridge";
 import type { OfflinePropertyTemplateBundleItem } from "@/lib/offlineProvisionalChecklist";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const PHOTO_CACHE_NAME = "dazzle-proof-photos-v1";
+const PHOTO_CACHE_NAME = "dazzle-proof-photos-cors-v2";
 const MAX_PREWARM_JOB_DETAILS = 20;
 const MAX_PREWARM_PHOTOS = 36;
 
@@ -59,7 +59,7 @@ async function warmProofPhotoCache(urls: string[]) {
         const existing = await cache.match(url);
         if (existing) return;
         const response = await fetch(url, { mode: "cors", credentials: "omit" });
-        if (response.ok) {
+        if (response.ok && response.status === 200 && response.type !== "opaque") {
           await cache.put(url, response);
         }
       } catch {

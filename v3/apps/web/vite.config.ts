@@ -116,19 +116,22 @@ export default defineConfig({
             },
           },
           {
-            // Cache Convex storage proof photos so confirmed room thumbnails
-            // render instantaneously on repeat views and stay visible offline.
-            urlPattern: /^https:\/\/[^/]+\.convex\.cloud\/api\/storage\//,
+            // Only cache CORS 200 responses from Convex storage — NEVER opaque
+            // (status 0) no-cors responses, which break Safari fetch() during
+            // photo downloads & ZIP export ("Response served by service worker is opaque").
+            urlPattern: ({ url, request }) =>
+              request.mode === "cors" &&
+              /^https:\/\/[^/]+\.convex\.cloud\/api\/storage\//.test(url.href),
             method: "GET",
             handler: "CacheFirst",
             options: {
-              cacheName: "dazzle-proof-photos-v1",
+              cacheName: "dazzle-proof-photos-cors-v2",
               expiration: {
                 maxEntries: 200,
                 maxAgeSeconds: 14 * 24 * 60 * 60,
                 purgeOnQuotaError: true,
               },
-              cacheableResponse: { statuses: [0, 200] },
+              cacheableResponse: { statuses: [200] },
             },
           },
         ],

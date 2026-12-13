@@ -201,17 +201,46 @@ function canShareFiles(files: File[]) {
   }
 }
 
+/**
+ * Fetches a review photo via CORS and self-heals if a stale Service Worker cache
+ * ever returns an opaque response ("Response served by service worker is opaque").
+ */
+async function fetchReviewPhotoBlob(url: string, exportFileName: string): Promise<Blob> {
+  const attempt = async (cacheMode?: RequestCache) => {
+    const response = await fetch(url, {
+      mode: "cors",
+      credentials: "omit",
+      ...(cacheMode ? { cache: cacheMode } : {}),
+    });
+    if (response.type === "opaque") {
+      throw new Error("Response served by service worker is opaque");
+    }
+    if (!response.ok) {
+      throw new Error(`Download failed for ${exportFileName}`);
+    }
+    return await response.blob();
+  };
+
+  try {
+    return await attempt();
+  } catch (error) {
+    const message = error instanceof Error ? error.message.toLowerCase() : "";
+    if (message.includes("opaque") || message.includes("service worker")) {
+      if (typeof caches !== "undefined") {
+        await caches.delete("dazzle-proof-photos-v1").catch(() => undefined);
+      }
+      return await attempt("reload");
+    }
+    throw error;
+  }
+}
+
 async function buildIphoneSizedFile(photo: ReviewPhoto) {
   if (!photo.url) {
     throw new Error("Photo preview is unavailable right now");
   }
 
-  const response = await fetch(photo.url);
-  if (!response.ok) {
-    throw new Error(`Download failed for ${photo.export_file_name}`);
-  }
-
-  const sourceBlob = await response.blob();
+  const sourceBlob = await fetchReviewPhotoBlob(photo.url, photo.export_file_name);
   const download = await buildIphoneSizedDownload(photo, sourceBlob);
 
   return new File([download.blob], download.fileName, {
@@ -250,12 +279,7 @@ async function downloadReviewPhoto(photo: ReviewPhoto) {
     throw new Error("Photo preview is unavailable right now");
   }
 
-  const response = await fetch(photo.url);
-  if (!response.ok) {
-    throw new Error(`Download failed for ${photo.export_file_name}`);
-  }
-
-  const sourceBlob = await response.blob();
+  const sourceBlob = await fetchReviewPhotoBlob(photo.url, photo.export_file_name);
   const download = await buildIphoneSizedDownload(photo, sourceBlob);
   triggerBlobDownload(download.blob, download.fileName);
 }
@@ -556,11 +580,7 @@ export function CompletedInspectionReview({
 
       for (let index = 0; index < validPhotos.length; index += 1) {
         const photo = validPhotos[index]!;
-        const response = await fetch(photo.url!);
-        if (!response.ok) {
-          throw new Error(`Download failed for ${photo.export_file_name}`);
-        }
-        const sourceBlob = await response.blob();
+        const sourceBlob = await fetchReviewPhotoBlob(photo.url!, photo.export_file_name);
         const sized = await buildIphoneSizedDownload(photo, sourceBlob);
         const buffer = await sized.blob.arrayBuffer();
         entries.push({
@@ -1026,6 +1046,7 @@ export function CompletedInspectionReview({
                             <img
                               alt={photo.export_file_name}
                               className="h-full w-full object-cover transition duration-300 motion-safe:group-hover:scale-105"
+                              crossOrigin="anonymous"
                               decoding="async"
                               loading="lazy"
                               src={photo.url}
@@ -1261,6 +1282,7 @@ function PhotoLightbox({
             className={`animate-fade-in rounded-lg object-contain shadow-2xl transition-transform duration-200 ${
               zoomed ? "max-h-none max-w-none scale-150 cursor-zoom-out" : "max-h-full max-w-full cursor-zoom-in"
             }`}
+            crossOrigin="anonymous"
             onClick={() => setZoomed((current) => !current)}
             src={photo.url}
           />
