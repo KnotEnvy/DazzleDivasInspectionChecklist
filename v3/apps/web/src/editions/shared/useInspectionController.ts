@@ -404,6 +404,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
   const saveJobFinancialDraftMut = useMutation(api.finance.saveJobFinancialDraft);
   const approveJobFinancialMut = useMutation(api.finance.approveJobFinancial);
   const unlockJobFinancialMut = useMutation(api.finance.unlockJobFinancial);
+  const setJobBillingModeOverrideMut = useMutation(api.finance.setJobBillingModeOverride);
 
   const [optimistic, setOptimistic] = useState<OptimisticOverlay>(EMPTY_OPTIMISTIC);
   const [roomNotes, setRoomNotes] = useState("");
@@ -423,6 +424,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
   const [savingFinance, setSavingFinance] = useState(false);
   const [approvingFinance, setApprovingFinance] = useState(false);
   const [unlockingFinance, setUnlockingFinance] = useState(false);
+  const [updatingBillingMode, setUpdatingBillingMode] = useState(false);
   const [savingByRoom, setSavingByRoom] = useState<Record<string, number>>({});
   const [unsaved, setUnsaved] = useState<UnsavedCapture[]>([]);
   const [celebration, setCelebration] = useState<CelebrationSignal | null>(null);
@@ -1338,6 +1340,29 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     [financeReview, unlockJobFinancialMut]
   );
 
+  const updateJobBillingMode = useCallback(
+    async (billingModeOverride: "PER_JOB" | "MONTHLY" | "EXTERNAL_AUTO" | "NO_INVOICE" | null) => {
+      if (!financeReview) return;
+      setUpdatingBillingMode(true);
+      try {
+        await setJobBillingModeOverrideMut({
+          jobId: financeReview.jobId as Id<"jobs">,
+          billingModeOverride,
+        });
+        toast.success(
+          billingModeOverride === null
+            ? "Reset job billing to property default"
+            : "Updated job billing method"
+        );
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Failed to update billing method");
+      } finally {
+        setUpdatingBillingMode(false);
+      }
+    },
+    [financeReview, setJobBillingModeOverrideMut]
+  );
+
   const stopDisabled =
     !isOnline ||
     isProvisional ||
@@ -1399,6 +1424,7 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     savingFinance,
     approvingFinance,
     unlockingFinance,
+    updatingBillingMode,
     celebration,
     toggleTask,
     saveTaskIssue,
@@ -1413,5 +1439,6 @@ export function useInspectionController(inspectionId: Id<"inspections"> | undefi
     saveFinanceDraft,
     approveFinance,
     unlockFinance,
+    updateJobBillingMode,
   };
 }

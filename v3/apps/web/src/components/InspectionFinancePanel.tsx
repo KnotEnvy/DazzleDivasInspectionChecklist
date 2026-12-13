@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
+  Building2,
   Calculator,
+  CalendarRange,
   CheckCircle2,
   Clock3,
   DollarSign,
@@ -15,9 +17,16 @@ import {
   Users,
 } from "lucide-react";
 import { DazzleButterfly } from "@/components/DazzleButterfly";
+import {
+  BILLING_MODE_OPTIONS,
+  formatServiceMonthLabel,
+  getBillingModeMeta,
+  type BillingMode,
+} from "@/lib/billingModes";
 
 export type InspectionFinanceReview = {
   jobId: string;
+  propertyId?: string;
   jobType: "CLEANING" | "INSPECTION";
   financialScope: "CLEANING" | "INSPECTION";
   inspectionId: string;
@@ -29,6 +38,12 @@ export type InspectionFinanceReview = {
   completedAt?: number;
   jobStatus: string;
   financeStatus: "FORECAST" | "PENDING_REVIEW" | "APPROVED";
+  billingMode?: BillingMode;
+  propertyBillingMode?: BillingMode;
+  billingModeOverride?: BillingMode;
+  linkedInvoiceId?: string;
+  linkedInvoiceNumber?: string;
+  linkedInvoiceStatus?: string;
   revenueAmount?: number;
   roomComboUnits?: number;
   perRoomComboRate?: number;
@@ -88,11 +103,23 @@ export function InspectionFinancePanel(props: {
   saving: boolean;
   approving: boolean;
   unlocking: boolean;
+  updatingBillingMode?: boolean;
   onSave: (draft: FinanceDraft) => Promise<void>;
   onApprove: (draft: FinanceDraft) => Promise<void>;
   onUnlock: (reason: string) => Promise<void>;
+  onChangeBillingMode?: (override: BillingMode | null) => Promise<void>;
 }) {
-  const { review, saving, approving, unlocking, onSave, onApprove, onUnlock } = props;
+  const {
+    review,
+    saving,
+    approving,
+    unlocking,
+    updatingBillingMode = false,
+    onSave,
+    onApprove,
+    onUnlock,
+    onChangeBillingMode,
+  } = props;
   const navigate = useNavigate();
   const [draft, setDraft] = useState<FinanceDraft>({
     revenueAmount: "",
@@ -187,6 +214,12 @@ export function InspectionFinancePanel(props: {
 
   const locked = review.financeStatus === "APPROVED";
   const tracksRevenue = review.financialScope === "CLEANING";
+  const effectiveBillingMode: BillingMode =
+    review.billingMode ?? review.billingModeOverride ?? review.propertyBillingMode ?? "PER_JOB";
+  const propertyDefaultBillingMode: BillingMode = review.propertyBillingMode ?? "PER_JOB";
+  const effectiveBillingMeta = getBillingModeMeta(effectiveBillingMode);
+  const propertyDefaultMeta = getBillingModeMeta(propertyDefaultBillingMode);
+  const serviceMonthLabel = formatServiceMonthLabel(review.completedAt ?? review.scheduledStart);
   const splitCount = review.assignmentCount ?? 1;
   const workerLabel =
     review.assigneeNames && review.assigneeNames.length > 0
@@ -253,6 +286,14 @@ export function InspectionFinancePanel(props: {
                     {splitCount > 1 ? ` · Split ${splitCount} ways` : ""}
                   </span>
                 </span>
+                {tracksRevenue ? (
+                  <span
+                    className={`inline-flex max-w-full items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${effectiveBillingMeta.pillClass}`}
+                  >
+                    {effectiveBillingMeta.shortLabel}
+                    {review.billingModeOverride ? " (Override)" : ""}
+                  </span>
+                ) : null}
               </div>
               <h2 className="mt-1.5 font-display text-lg font-extrabold text-slate-900 sm:text-xl">
                 {tracksRevenue ? "Job Financials & Payroll Approval" : "Inspector Pay Approval"}
@@ -266,14 +307,39 @@ export function InspectionFinancePanel(props: {
           </div>
 
           {locked && tracksRevenue ? (
-            <button
-              className="field-button primary inline-flex w-full items-center justify-center gap-2 px-4 text-sm sm:w-auto sm:shrink-0"
-              onClick={() => navigate(`/invoices/new?jobId=${review.jobId}`)}
-              type="button"
-            >
-              <ReceiptText className="h-4 w-4 shrink-0" />
-              Create Invoice From Job
-            </button>
+            review.linkedInvoiceId && review.linkedInvoiceNumber ? (
+              <Link
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-white px-4 text-sm font-bold text-emerald-800 shadow-2xs transition hover:border-emerald-300 hover:bg-emerald-50 sm:w-auto sm:shrink-0"
+                to={`/invoices/${review.linkedInvoiceId}`}
+              >
+                <ReceiptText className="h-4 w-4 shrink-0 text-emerald-700" />
+                Invoiced #{review.linkedInvoiceNumber}
+              </Link>
+            ) : effectiveBillingMode === "PER_JOB" ? (
+              <button
+                className="field-button primary inline-flex w-full items-center justify-center gap-2 px-4 text-sm sm:w-auto sm:shrink-0"
+                onClick={() => navigate(`/invoices/new?jobId=${review.jobId}`)}
+                type="button"
+              >
+                <ReceiptText className="h-4 w-4 shrink-0" />
+                Create Invoice From Job
+              </button>
+            ) : effectiveBillingMode === "MONTHLY" ? (
+              <Link
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-cyan-200 bg-cyan-50/90 px-4 text-xs font-bold text-cyan-900 transition hover:border-cyan-300 hover:bg-cyan-100 sm:w-auto sm:shrink-0"
+                to="/invoices?tab=monthly"
+              >
+                <CalendarRange className="h-4 w-4 shrink-0 text-cyan-700" />
+                Monthly Batch · {serviceMonthLabel}
+              </Link>
+            ) : (
+              <span className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white/90 px-3.5 text-xs font-bold text-slate-700 sm:w-auto sm:shrink-0">
+                <Building2 className="h-4 w-4 shrink-0 text-slate-500" />
+                {effectiveBillingMode === "EXTERNAL_AUTO"
+                  ? "Auto-billed externally · No invoice needed"
+                  : "No invoice needed"}
+              </span>
+            )
           ) : null}
         </div>
 
@@ -426,6 +492,48 @@ export function InspectionFinancePanel(props: {
           />
         </label>
 
+        {/* Per-Job Billing Method Control (works before or after payroll approval!) */}
+        {tracksRevenue && onChangeBillingMode ? (
+          <div className="rounded-2xl border border-border bg-slate-50/75 p-3.5">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+                  Client Billing Method
+                </p>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Revenue &amp; payroll stay tracked. Choose whether this clean needs a Dazzle
+                  invoice or follows the property default ({propertyDefaultMeta.label}).
+                </p>
+              </div>
+              <select
+                aria-label="Billing method for this job"
+                className="input min-h-[44px] w-full bg-white text-sm font-semibold sm:w-64 sm:shrink-0"
+                disabled={updatingBillingMode || Boolean(review.linkedInvoiceId)}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  void onChangeBillingMode(value === "DEFAULT" ? null : (value as BillingMode));
+                }}
+                value={review.billingModeOverride ?? "DEFAULT"}
+              >
+                <option value="DEFAULT">
+                  Property default ({propertyDefaultMeta.label})
+                </option>
+                {BILLING_MODE_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    This job only: {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {review.linkedInvoiceId && review.linkedInvoiceNumber ? (
+              <p className="mt-2 text-xs font-semibold text-emerald-700">
+                Attached to Invoice #{review.linkedInvoiceNumber}. Void or edit that invoice to
+                change billing treatment.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
         {/* Payroll Guardrail */}
         <div className="flex items-start gap-2 rounded-2xl border border-cyan-200/70 bg-cyan-50/60 px-3.5 py-2.5 text-xs font-semibold text-cyan-950">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-cyan-700" />
@@ -468,15 +576,26 @@ export function InspectionFinancePanel(props: {
                   {review.approvedAt ? `on ${new Date(review.approvedAt).toLocaleString()}` : ""}
                 </span>
               </p>
-              {tracksRevenue ? (
-                <button
-                  className="field-button primary inline-flex w-full items-center justify-center gap-2 px-4 text-xs sm:w-auto sm:shrink-0"
-                  onClick={() => navigate(`/invoices/new?jobId=${review.jobId}`)}
-                  type="button"
+              {tracksRevenue && review.linkedInvoiceId && review.linkedInvoiceNumber ? (
+                <Link
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-white px-3.5 text-xs font-bold text-emerald-800 transition hover:border-emerald-300 hover:bg-emerald-50"
+                  to={`/invoices/${review.linkedInvoiceId}`}
                 >
-                  <ReceiptText className="h-4 w-4 shrink-0" />
-                  Create Invoice From Job
-                </button>
+                  <ReceiptText className="h-3.5 w-3.5 shrink-0" />
+                  View Invoice #{review.linkedInvoiceNumber}
+                </Link>
+              ) : tracksRevenue && effectiveBillingMode === "MONTHLY" ? (
+                <Link
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-cyan-200 bg-white px-3.5 text-xs font-bold text-cyan-800 transition hover:border-cyan-300 hover:bg-cyan-50"
+                  to="/invoices?tab=monthly"
+                >
+                  <CalendarRange className="h-3.5 w-3.5 shrink-0" />
+                  Ready in Monthly Batch ({serviceMonthLabel})
+                </Link>
+              ) : tracksRevenue && effectiveBillingMode === "EXTERNAL_AUTO" ? (
+                <span className="text-xs font-semibold text-slate-600">
+                  Auto-billed externally — switch override above for a one-off invoice
+                </span>
               ) : null}
             </div>
 

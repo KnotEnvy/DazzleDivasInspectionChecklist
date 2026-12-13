@@ -8,7 +8,7 @@ import {
   assertPropertyAccessForChecklist,
 } from "./lib/permissions";
 import { getPropertySummaryMetrics } from "./lib/propertySummaries";
-import { propertyTypeValidator } from "./lib/validators";
+import { billingModeValidator, propertyTypeValidator } from "./lib/validators";
 
 function sortPropertiesByName<T extends { name: string }>(properties: T[]) {
   return properties.slice().sort((left, right) =>
@@ -203,6 +203,7 @@ export const create = mutation({
     accessInstructions: v.optional(v.string()),
     entryMethod: v.optional(v.string()),
     serviceNotes: v.optional(v.string()),
+    billingMode: v.optional(billingModeValidator),
   },
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
@@ -229,6 +230,7 @@ export const create = mutation({
         : {}),
       ...(args.entryMethod !== undefined ? { entryMethod: args.entryMethod } : {}),
       ...(args.serviceNotes !== undefined ? { serviceNotes: args.serviceNotes } : {}),
+      ...(args.billingMode !== undefined ? { billingMode: args.billingMode } : {}),
     });
   },
 });
@@ -248,6 +250,7 @@ export const update = mutation({
     accessInstructions: v.optional(v.string()),
     entryMethod: v.optional(v.string()),
     serviceNotes: v.optional(v.string()),
+    billingMode: v.optional(billingModeValidator),
     isArchived: v.optional(v.boolean()),
     isActive: v.optional(v.boolean()),
   },
@@ -280,6 +283,75 @@ export const archive = mutation({
       isArchived,
       isActive: !isArchived,
     });
+  },
+});
+
+export const bulkSetBillingMode = mutation({
+  args: {
+    billingMode: billingModeValidator,
+    clientLabel: v.optional(v.string()),
+    invoiceClientId: v.optional(v.id("invoiceClients")),
+    propertyIds: v.optional(v.array(v.id("properties"))),
+  },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+
+    const normalizedClientLabel = args.clientLabel?.trim().toLowerCase() || undefined;
+    const explicitIds = args.propertyIds ?? [];
+
+    if (!normalizedClientLabel && !args.invoiceClientId && explicitIds.length === 0) {
+      throw new Error("Choose a client group, billing client, or at least one property");
+    }
+
+    const matchedIds = new Set<Doc<"properties">["_id"]>();
+
+    for (const propertyId of explicitIds) {
+      const property = await ctx.db.get(propertyId);
+      if (property && property.isArchived !== true) {
+        matchedIds.add(property._id);
+      }
+    }
+
+    if (args.invoiceClientId) {
+      const mappings = await ctx.db
+        .query("invoiceClientProperties")
+        .withIndex("by_client", (q) => q.eq("clientId", args.invoiceClientId!))
+        .collect();
+      const mappedProperties = await Promise.all(
+        mappings.map((mapping) => ctx.db.get(mapping.propertyId))
+      );
+      for (const property of mappedProperties) {
+        if (property && property.isArchived !== true) {
+          matchedIds.add(property._id);
+        }
+      }
+    }
+
+    if (normalizedClientLabel) {
+      const allProperties = await ctx.db.query("properties").collect();
+      for (const property of allProperties) {
+        if (
+          property.isArchived !== true &&
+          property.clientLabel?.trim().toLowerCase() === normalizedClientLabel
+        ) {
+          matchedIds.add(property._id);
+        }
+      }
+    }
+
+    const targetIds = Array.from(matchedIds);
+    await Promise.all(
+      targetIds.map((propertyId) =>
+        ctx.db.patch(propertyId, {
+          billingMode: args.billingMode,
+        })
+      )
+    );
+
+    return {
+      updatedCount: targetIds.length,
+      propertyIds: targetIds,
+    };
   },
 });
 

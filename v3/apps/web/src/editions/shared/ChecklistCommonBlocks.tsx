@@ -165,11 +165,13 @@ export function CompletedAdminReviewView({ controller }: { controller: Controlle
       <InspectionFinancePanel
         approving={controller.approvingFinance}
         onApprove={controller.approveFinance}
+        onChangeBillingMode={controller.updateJobBillingMode}
         onSave={controller.saveFinanceDraft}
         onUnlock={controller.unlockFinance}
         review={controller.financeReview}
         saving={controller.savingFinance}
         unlocking={controller.unlockingFinance}
+        updatingBillingMode={controller.updatingBillingMode}
       />
 
       <CompletedInspectionReview review={controller.completedReview as any} />

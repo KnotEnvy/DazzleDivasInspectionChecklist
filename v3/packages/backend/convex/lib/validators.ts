@@ -76,6 +76,13 @@ export const jobIntakeSourceValidator = v.union(
   v.literal("MANUAL")
 );
 
+export const billingModeValidator = v.union(
+  v.literal("PER_JOB"),
+  v.literal("MONTHLY"),
+  v.literal("EXTERNAL_AUTO"),
+  v.literal("NO_INVOICE")
+);
+
 export function assignmentRoleForChecklistType(type: "CLEANING" | "INSPECTION") {
   return type === "CLEANING" ? "CLEANER" : "INSPECTOR";
 }

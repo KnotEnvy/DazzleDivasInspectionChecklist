@@ -2,6 +2,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { authTables } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { propertyChecklistOverrideValidator } from "./lib/checklistTemplates";
+import { billingModeValidator } from "./lib/validators";
 
 const schema = defineSchema({
   ...authTables,
@@ -60,6 +61,7 @@ const schema = defineSchema({
     activeInspectorAssignments: v.optional(v.number()),
     activeServicePlans: v.optional(v.number()),
     checklistOverrides: v.optional(propertyChecklistOverrideValidator),
+    billingMode: v.optional(billingModeValidator),
     isArchived: v.optional(v.boolean()),
     isActive: v.boolean(),
   })
@@ -358,6 +360,7 @@ const schema = defineSchema({
     perRoomComboRateSnapshot: v.optional(v.number()),
     unitBonusSnapshot: v.optional(v.number()),
     payrollAmountSnapshot: v.optional(v.number()),
+    billingModeOverride: v.optional(billingModeValidator),
     adminNotes: v.optional(v.string()),
     status: v.union(v.literal("DRAFT"), v.literal("PENDING_REVIEW"), v.literal("APPROVED")),
     approvedAt: v.optional(v.number()),

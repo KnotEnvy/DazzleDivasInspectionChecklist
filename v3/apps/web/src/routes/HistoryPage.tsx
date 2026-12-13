@@ -28,8 +28,8 @@ const FILTER_OPTIONS: ReadonlyArray<{ value: HistoryFilter; label: string; admin
   { value: "ALL", label: "All", adminOnly: false },
   { value: "TODAY", label: "Today", adminOnly: false },
   { value: "FLAGGED", label: "Flagged Issues", adminOnly: false },
-  { value: "APPROVED", label: "Approved", adminOnly: true },
-  { value: "NEEDS_APPROVAL", label: "Needs Approval", adminOnly: true },
+  { value: "APPROVED", label: "Payroll Approved", adminOnly: true },
+  { value: "NEEDS_APPROVAL", label: "Payroll Review", adminOnly: true },
 ];
 
 function isSameLocalDay(timestamp: number, referenceDate: Date) {
@@ -166,12 +166,18 @@ function HistorySection({
                     )}
                     {isAdmin ? (
                       item.financialApproved ? (
-                        <span className="rounded-full border border-emerald-200 bg-white px-3 py-1 text-xs font-semibold text-emerald-700">
-                          Approved
+                        <span
+                          className="rounded-full border border-emerald-200 bg-white px-3 py-1 text-xs font-semibold text-emerald-700"
+                          title="Revenue & payroll approved"
+                        >
+                          Payroll approved
                         </span>
                       ) : (
-                        <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">
-                          Needs approval
+                        <span
+                          className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800"
+                          title="Needs revenue & payroll review (not an invoice prompt)"
+                        >
+                          Payroll review
                         </span>
                       )
                     ) : null}

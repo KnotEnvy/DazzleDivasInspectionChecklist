@@ -40,3 +40,10 @@ export const JOB_STATUSES = [
 
 export const JOB_PRIORITIES = ["LOW", "MEDIUM", "HIGH", "URGENT"] as const;
 
+export const BILLING_MODES = [
+  "PER_JOB",
+  "MONTHLY",
+  "EXTERNAL_AUTO",
+  "NO_INVOICE",
+] as const;
+

@@ -8,6 +8,7 @@ import { getMaxActiveChecklistsForRole } from "./lib/jobLifecycle";
 import { getResendConfiguration } from "./lib/resendService";
 import { checklistTypeForJobType } from "./lib/validators";
 import { readFinanceOverview } from "./finance";
+import { resolveEffectiveBillingMode } from "./lib/billing";
 import { approveWorkOrderUpdate, buildPropertyLocalWindow, findVictoriaCleaner, formatWorkDate, listWorkOrderUpdates } from "./workOrderUpdates";
 
 const DAY_MS = 86_400_000;
@@ -262,20 +263,64 @@ async function readTool(ctx: QueryCtx, call: DazzleCall, source: Source) {
     }
     case "dazzle_list_invoices": {
       const { status } = call.args;
-      const [invoices, approved, activeClients, clientProperties, lines] = await Promise.all([
+      const [invoices, approved, activeClients, clientProperties, lines, properties] = await Promise.all([
         ctx.db.query("invoices").collect(),
         ctx.db.query("jobFinancials").withIndex("by_status", (index) => index.eq("status", "APPROVED")).collect(),
         ctx.db.query("invoiceClients").withIndex("by_active", (index) => index.eq("isActive", true)).collect(),
-        ctx.db.query("invoiceClientProperties").collect(), ctx.db.query("invoiceLineItems").collect(),
+        ctx.db.query("invoiceClientProperties").collect(),
+        ctx.db.query("invoiceLineItems").collect(),
+        ctx.db.query("properties").collect(),
       ]);
       const nonVoidInvoices = new Set(invoices.filter((invoice) => invoice.status !== "VOID").map((invoice) => invoice._id));
       const invoiced = new Set(lines.filter((line) => nonVoidInvoices.has(line.invoiceId)).map((line) => line.jobId));
       const clients = new Set(activeClients.map((client) => client._id));
       const eligibleProperties = new Set(clientProperties.filter((row) => clients.has(row.clientId)).map((row) => row.propertyId));
-      const candidates = [...new Set(approved.filter((row) => row.jobType === "CLEANING" && !invoiced.has(row.jobId) && eligibleProperties.has(row.propertyId)).map((row) => row.jobId))];
-      const jobs = await Promise.all(candidates.map((id) => ctx.db.get(id)));
-      const eligibleUninvoicedApprovedCleaningJobs = jobs.filter((job) => job?.status === "COMPLETED" && job.jobType === "CLEANING").length;
-      return { eligibleUninvoicedApprovedCleaningJobs,
+      const propertyById = new Map(properties.map((property) => [property._id, property]));
+      const latestApprovedByJob = new Map<Id<"jobs">, Doc<"jobFinancials">>();
+      for (const row of approved) {
+        if (row.jobType !== "CLEANING" || invoiced.has(row.jobId)) {
+          continue;
+        }
+        const prev = latestApprovedByJob.get(row.jobId);
+        if (!prev || row._creationTime > prev._creationTime) {
+          latestApprovedByJob.set(row.jobId, row);
+        }
+      }
+      const candidateEntries = Array.from(latestApprovedByJob.values());
+      const jobs = await Promise.all(candidateEntries.map((row) => ctx.db.get(row.jobId)));
+      let eligibleUninvoicedApprovedCleaningJobs = 0;
+      let monthlyBatchQueuedCleaningJobs = 0;
+      let externallyBilledApprovedCleaningJobs = 0;
+      for (let index = 0; index < candidateEntries.length; index += 1) {
+        const financial = candidateEntries[index]!;
+        const job = jobs[index];
+        if (!job || job.status !== "COMPLETED" || job.jobType !== "CLEANING") {
+          continue;
+        }
+        const property = propertyById.get(job.propertyId);
+        const billingMode = resolveEffectiveBillingMode(
+          financial.billingModeOverride,
+          property?.billingMode
+        );
+        if (billingMode === "EXTERNAL_AUTO") {
+          externallyBilledApprovedCleaningJobs += 1;
+          continue;
+        }
+        if (billingMode === "NO_INVOICE") {
+          continue;
+        }
+        if (billingMode === "MONTHLY") {
+          monthlyBatchQueuedCleaningJobs += 1;
+          continue;
+        }
+        if (eligibleProperties.has(job.propertyId)) {
+          eligibleUninvoicedApprovedCleaningJobs += 1;
+        }
+      }
+      return {
+        eligibleUninvoicedApprovedCleaningJobs,
+        monthlyBatchQueuedCleaningJobs,
+        externallyBilledApprovedCleaningJobs,
         invoices: invoices.filter((invoice) => !status || status === invoice.status).sort((left, right) => right.issueDate - left.issueDate)
           .map(({ _id, invoiceNumber, clientId, clientName, status, issueDate, dueDate, total, paidAt, paidAmount }) => ({
             _id, invoiceNumber, clientId, clientName, status, issueDate, dueDate, total, paidAt, paidAmount, overdue: status === "OPEN" && dueDate < now,

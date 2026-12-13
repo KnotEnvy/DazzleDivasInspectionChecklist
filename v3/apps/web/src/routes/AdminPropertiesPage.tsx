@@ -41,6 +41,11 @@ import { ButterflyEmptyState } from "@/components/ButterflyEmptyState";
 import { DazzleButterfly } from "@/components/DazzleButterfly";
 import { PropertyChecklistOverridesSection } from "@/components/PropertyChecklistOverridesSection";
 import { useEdition } from "@/editions/EditionContext";
+import {
+  BILLING_MODE_OPTIONS,
+  getBillingModeMeta,
+  type BillingMode,
+} from "@/lib/billingModes";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -65,6 +70,7 @@ type AdminProperty = {
   name: string;
   address: string;
   clientLabel?: string;
+  billingMode?: BillingMode;
   propertyType: "RESIDENTIAL" | "COMMERCIAL";
   bedrooms?: number;
   bathrooms?: number;
@@ -104,6 +110,7 @@ type PropertyFormState = {
   name: string;
   address: string;
   clientLabel: string;
+  billingMode: BillingMode;
   propertyType: "RESIDENTIAL" | "COMMERCIAL";
   bedrooms: string;
   bathrooms: string;
@@ -385,6 +392,7 @@ export function AdminPropertiesPage() {
     name: "",
     address: "",
     clientLabel: "",
+    billingMode: "PER_JOB" as BillingMode,
     propertyType: "RESIDENTIAL" as "RESIDENTIAL" | "COMMERCIAL",
     bedrooms: "",
     bathrooms: "",
@@ -405,6 +413,7 @@ export function AdminPropertiesPage() {
     name: "",
     address: "",
     clientLabel: "",
+    billingMode: "PER_JOB",
     propertyType: "RESIDENTIAL" as "RESIDENTIAL" | "COMMERCIAL",
     bedrooms: "",
     bathrooms: "",
@@ -440,6 +449,7 @@ export function AdminPropertiesPage() {
       name: selectedProperty.name,
       address: selectedProperty.address,
       clientLabel: selectedProperty.clientLabel ?? "",
+      billingMode: selectedProperty.billingMode ?? "PER_JOB",
       propertyType: selectedProperty.propertyType,
       bedrooms: selectedProperty.bedrooms ? String(selectedProperty.bedrooms) : "",
       bathrooms: selectedProperty.bathrooms ? String(selectedProperty.bathrooms) : "",
@@ -453,6 +463,7 @@ export function AdminPropertiesPage() {
     selectedProperty?.name,
     selectedProperty?.address,
     selectedProperty?.clientLabel,
+    selectedProperty?.billingMode,
     selectedProperty?.propertyType,
     selectedProperty?.bedrooms,
     selectedProperty?.bathrooms,
@@ -490,6 +501,7 @@ export function AdminPropertiesPage() {
         current.name === selectedPropertyFormDefaults.name &&
         current.address === selectedPropertyFormDefaults.address &&
         current.clientLabel === selectedPropertyFormDefaults.clientLabel &&
+        current.billingMode === selectedPropertyFormDefaults.billingMode &&
         current.propertyType === selectedPropertyFormDefaults.propertyType &&
         current.bedrooms === selectedPropertyFormDefaults.bedrooms &&
         current.bathrooms === selectedPropertyFormDefaults.bathrooms &&
@@ -700,6 +712,7 @@ export function AdminPropertiesPage() {
         propertyType: createForm.propertyType,
         timezone: createForm.timezone.trim(),
         ...buildOptionalField("clientLabel", createForm.clientLabel.trim() || undefined),
+        billingMode: createForm.billingMode,
         ...buildOptionalField("bedrooms", bedrooms),
         ...buildOptionalField("bathrooms", bathrooms),
         ...buildOptionalField(
@@ -725,6 +738,7 @@ export function AdminPropertiesPage() {
         name: "",
         address: "",
         clientLabel: "",
+        billingMode: "PER_JOB",
         propertyType: "RESIDENTIAL",
         bedrooms: "",
         bathrooms: "",
@@ -767,6 +781,7 @@ export function AdminPropertiesPage() {
         propertyType: editForm.propertyType,
         timezone: editForm.timezone.trim(),
         ...buildOptionalField("clientLabel", editForm.clientLabel.trim() || undefined),
+        billingMode: editForm.billingMode,
         ...buildOptionalField("bedrooms", bedrooms),
         ...buildOptionalField("bathrooms", bathrooms),
         ...buildOptionalField(
@@ -1301,17 +1316,38 @@ export function AdminPropertiesPage() {
                   value={createForm.address}
                 />
               </label>
-              <label className="block text-sm font-semibold text-slate-700">
-                Client / Account
-                <input
-                  className="input mt-1"
-                  onChange={(event) =>
-                    setCreateForm((current) => ({ ...current, clientLabel: event.target.value }))
-                  }
-                  placeholder="Optional"
-                  value={createForm.clientLabel}
-                />
-              </label>
+              <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                <label className="block text-sm font-semibold text-slate-700">
+                  Client / Account
+                  <input
+                    className="input mt-1"
+                    onChange={(event) =>
+                      setCreateForm((current) => ({ ...current, clientLabel: event.target.value }))
+                    }
+                    placeholder="Optional (e.g. Great Ocean)"
+                    value={createForm.clientLabel}
+                  />
+                </label>
+                <label className="block text-sm font-semibold text-slate-700">
+                  Billing Method
+                  <select
+                    className="input mt-1"
+                    onChange={(event) =>
+                      setCreateForm((current) => ({
+                        ...current,
+                        billingMode: event.target.value as BillingMode,
+                      }))
+                    }
+                    value={createForm.billingMode}
+                  >
+                    {BILLING_MODE_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
               <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
                 <label className="block text-sm font-semibold text-slate-700">
                   Property Type
@@ -1616,6 +1652,14 @@ export function AdminPropertiesPage() {
                         <span className="pill-badge max-w-full truncate">{property.clientLabel}</span>
                       ) : null}
 
+                      {property.billingMode && property.billingMode !== "PER_JOB" ? (
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-bold ${getBillingModeMeta(property.billingMode).pillClass}`}
+                        >
+                          {getBillingModeMeta(property.billingMode).shortLabel}
+                        </span>
+                      ) : null}
+
                       <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-bold text-slate-700">
                         <BedDouble aria-hidden className="h-3 w-3 text-slate-500" />
                         {property.bedrooms ?? 1}
@@ -1723,6 +1767,14 @@ export function AdminPropertiesPage() {
                         >
                           {selectedProperty.isArchived ? "Archived" : "Active"}
                         </span>
+                        {selectedProperty.billingMode &&
+                        selectedProperty.billingMode !== "PER_JOB" ? (
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold ${getBillingModeMeta(selectedProperty.billingMode).pillClass}`}
+                          >
+                            {getBillingModeMeta(selectedProperty.billingMode).label}
+                          </span>
+                        ) : null}
                       </div>
                       <p className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-sm text-slate-600">
                         <span className="inline-flex min-w-0 items-center gap-1">
@@ -2110,6 +2162,26 @@ export function AdminPropertiesPage() {
                               />
                             </label>
                           </div>
+
+                          <label className="block text-sm font-semibold text-slate-700">
+                            Client Billing Method
+                            <select
+                              className="input mt-1"
+                              onChange={(event) =>
+                                setEditForm((current) => ({
+                                  ...current,
+                                  billingMode: event.target.value as BillingMode,
+                                }))
+                              }
+                              value={editForm.billingMode}
+                            >
+                              {BILLING_MODE_OPTIONS.map((option) => (
+                                <option key={option.value} value={option.value}>
+                                  {option.label} — {option.description}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
 
                           <button
                             className="field-button primary inline-flex min-h-[44px] items-center gap-2 px-5"

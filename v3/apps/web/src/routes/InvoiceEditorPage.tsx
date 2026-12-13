@@ -25,6 +25,7 @@ import {
 import { DazzleButterfly } from "@/components/DazzleButterfly";
 import { InvoiceDocument, type InvoiceDocumentData } from "@/components/InvoiceDocument";
 import { useEdition } from "@/editions/EditionContext";
+import { getBillingModeMeta, type BillingMode } from "@/lib/billingModes";
 
 type EditableLine = {
   key: string;
@@ -53,6 +54,8 @@ type EligibleJob = {
   propertyName: string;
   propertyAddress: string;
   clientLabel?: string;
+  billingMode?: BillingMode;
+  serviceMonth?: string;
   serviceDate: number;
   revenueAmount: number;
   description: string;
@@ -230,6 +233,7 @@ export function InvoiceEditorPage() {
   const [correctionReason, setCorrectionReason] = useState("");
   const [voidReason, setVoidReason] = useState("");
   const [celebrateTick, setCelebrateTick] = useState(0);
+  const [includeExcludedBillingJobs, setIncludeExcludedBillingJobs] = useState(false);
 
   const initializedInvoiceRef = useRef<string | null>(null);
   const defaultsSeededRef = useRef(false);
@@ -241,6 +245,7 @@ export function InvoiceEditorPage() {
       ? {
           clientId: clientId as Id<"invoiceClients">,
           includeInvoiceId: invoiceId,
+          includeExcluded: includeExcludedBillingJobs,
         }
       : "skip"
   ) as EligibleJob[] | undefined;
@@ -1081,16 +1086,26 @@ export function InvoiceEditorPage() {
                       {eligibleJobs.length} available
                     </span>
                   </div>
-                  {eligibleJobs.length > 1 ? (
-                    <button
-                      className="field-button secondary inline-flex w-full items-center justify-center gap-1.5 px-3 text-xs sm:w-auto"
-                      onClick={importAllEligibleJobs}
-                      type="button"
-                    >
-                      <Link2 className="h-3.5 w-3.5 shrink-0" />
-                      Import All ({eligibleJobs.length})
-                    </button>
-                  ) : null}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-full border border-cyan-200/80 bg-white px-3 text-[11px] font-bold text-slate-700">
+                      <input
+                        checked={includeExcludedBillingJobs}
+                        onChange={(event) => setIncludeExcludedBillingJobs(event.target.checked)}
+                        type="checkbox"
+                      />
+                      Include auto-billed / no-invoice
+                    </label>
+                    {eligibleJobs.length > 1 ? (
+                      <button
+                        className="field-button secondary inline-flex w-full items-center justify-center gap-1.5 px-3 text-xs sm:w-auto"
+                        onClick={importAllEligibleJobs}
+                        type="button"
+                      >
+                        <Link2 className="h-3.5 w-3.5 shrink-0" />
+                        Import All ({eligibleJobs.length})
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
 
                 {eligibleJobsQuery === undefined ? (
@@ -1109,9 +1124,18 @@ export function InvoiceEditorPage() {
                         type="button"
                       >
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-bold text-slate-900">
-                            {job.propertyName}
-                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="truncate text-sm font-bold text-slate-900">
+                              {job.propertyName}
+                            </p>
+                            {job.billingMode && job.billingMode !== "PER_JOB" ? (
+                              <span
+                                className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${getBillingModeMeta(job.billingMode).pillClass}`}
+                              >
+                                {getBillingModeMeta(job.billingMode).shortLabel}
+                              </span>
+                            ) : null}
+                          </div>
                           <p className="inline-flex items-center gap-1 text-xs text-slate-500">
                             <CalendarDays className="h-3 w-3 shrink-0" />
                             {toDateInput(job.serviceDate)}

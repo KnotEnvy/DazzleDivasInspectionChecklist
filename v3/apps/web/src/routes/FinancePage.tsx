@@ -1,5 +1,5 @@
 import { type ReactNode, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "convex/_generated/api";
 import type { Id } from "convex/_generated/dataModel";
@@ -35,6 +35,11 @@ import {
 import { ButterflyEmptyState } from "@/components/ButterflyEmptyState";
 import { DazzleButterfly } from "@/components/DazzleButterfly";
 import { useEdition } from "@/editions/EditionContext";
+import {
+  BILLING_MODE_OPTIONS,
+  getBillingModeMeta,
+  type BillingMode,
+} from "@/lib/billingModes";
 
 type FinanceOverview = {
   forecastRevenue: number;
@@ -70,6 +75,11 @@ type FinanceJob = {
   completedAt?: number;
   jobStatus: "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED" | "BLOCKED";
   financeStatus: "FORECAST" | "PENDING_REVIEW" | "APPROVED";
+  billingMode?: BillingMode;
+  propertyBillingMode?: BillingMode;
+  billingModeOverride?: BillingMode;
+  linkedInvoiceId?: Id<"invoices">;
+  linkedInvoiceNumber?: string;
   revenueAmount?: number;
   roomComboUnits?: number;
   perRoomComboRate?: number;
@@ -139,8 +149,15 @@ type AdminProperty = {
   name: string;
   address: string;
   clientLabel?: string;
+  billingMode?: BillingMode;
   bedrooms?: number;
   bathrooms?: number;
+};
+
+type BillingClientOption = {
+  _id: Id<"invoiceClients">;
+  name: string;
+  propertyIds: Array<Id<"properties">>;
 };
 
 type PropertyFinanceConfig = {
@@ -161,7 +178,7 @@ type RateConfigDraft = {
 type FinanceWorkspaceTab = "jobs" | "payroll" | "revenue" | "configs";
 type JobQueueFilter = "PENDING_REVIEW" | "FORECAST" | "APPROVED" | "ALL";
 type RevenueSubView = "properties" | "clients";
-type ConfigFilter = "ALL" | "NEEDS_CONFIG" | "CONFIGURED";
+type ConfigFilter = "ALL" | "NEEDS_CONFIG" | "CONFIGURED" | "MONTHLY" | "EXTERNAL_AUTO";
 
 function startOfDay(date: Date) {
   const next = new Date(date);
@@ -294,8 +311,17 @@ export function FinancePage() {
   const { edition } = useEdition();
   const isSpatialBento = edition === "edition-2";
 
+  const [searchParams] = useSearchParams();
+  const initialTabParam = searchParams.get("tab");
   const today = useMemo(() => startOfDay(new Date()), []);
-  const [activeTab, setActiveTab] = useState<FinanceWorkspaceTab>("jobs");
+  const [activeTab, setActiveTab] = useState<FinanceWorkspaceTab>(
+    initialTabParam === "configs" ||
+      initialTabParam === "payroll" ||
+      initialTabParam === "revenue" ||
+      initialTabParam === "jobs"
+      ? initialTabParam
+      : "jobs"
+  );
   const [jobFilter, setJobFilter] = useState<JobQueueFilter>("PENDING_REVIEW");
   const [revenueSubView, setRevenueSubView] = useState<RevenueSubView>("properties");
   const [hideAmounts, setHideAmounts] = useState(false);
@@ -306,11 +332,15 @@ export function FinancePage() {
   const [payrollAnchor, setPayrollAnchor] = useState(getThursday(today).getTime());
   const [collapsedPayees, setCollapsedPayees] = useState<Record<string, boolean>>({});
 
-  // Property rate config local editor state
+  // Property rate config & billing mode state
   const [configSearch, setConfigSearch] = useState("");
   const [configFilter, setConfigFilter] = useState<ConfigFilter>("ALL");
   const [configDrafts, setConfigDrafts] = useState<Record<string, RateConfigDraft>>({});
   const [savingPropertyId, setSavingPropertyId] = useState<string | null>(null);
+  const [savingBillingPropertyId, setSavingBillingPropertyId] = useState<string | null>(null);
+  const [bulkTargetKey, setBulkTargetKey] = useState("");
+  const [bulkBillingMode, setBulkBillingMode] = useState<BillingMode>("EXTERNAL_AUTO");
+  const [applyingBulkBilling, setApplyingBulkBilling] = useState(false);
 
   const fromTimestamp = parseDateInputValue(rangeFrom, addDays(today, -14));
   const toTimestamp = parseDateInputValue(rangeTo, addDays(today, 30)) + 24 * 60 * 60 * 1000 - 1;
@@ -352,7 +382,12 @@ export function FinancePage() {
   const propertyConfigs = useQuery(api.finance.listPropertyConfigs, {}) as
     | PropertyFinanceConfig[]
     | undefined;
+  const billingClients = useQuery(api.invoices.listClients, {}) as
+    | BillingClientOption[]
+    | undefined;
   const upsertPropertyConfig = useMutation(api.finance.upsertPropertyConfig);
+  const updateProperty = useMutation(api.properties.update);
+  const bulkSetBillingMode = useMutation(api.properties.bulkSetBillingMode);
 
   function movePayrollPeriod(direction: -1 | 1) {
     const anchor = new Date(payrollPeriodStart);
@@ -441,6 +476,67 @@ export function FinancePage() {
     return properties.filter((property) => !configByPropertyId.has(String(property._id))).length;
   }, [configByPropertyId, properties]);
 
+  const billingModeCounts = useMemo(() => {
+    let monthly = 0;
+    let externalAuto = 0;
+    for (const property of properties ?? []) {
+      if (property.billingMode === "MONTHLY") monthly += 1;
+      if (property.billingMode === "EXTERNAL_AUTO") externalAuto += 1;
+    }
+    return { monthly, externalAuto };
+  }, [properties]);
+
+  const bulkTargetOptions = useMemo(() => {
+    const options: Array<{
+      key: string;
+      kind: "clientLabel" | "invoiceClient";
+      label: string;
+      count: number;
+      clientLabel?: string;
+      invoiceClientId?: Id<"invoiceClients">;
+    }> = [];
+
+    const byLabel = new Map<string, { display: string; count: number }>();
+    for (const property of properties ?? []) {
+      const trimmed = property.clientLabel?.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      const existing = byLabel.get(key) ?? { display: trimmed, count: 0 };
+      existing.count += 1;
+      byLabel.set(key, existing);
+    }
+
+    for (const [normalized, info] of Array.from(byLabel.entries()).sort(([, a], [, b]) =>
+      a.display.localeCompare(b.display)
+    )) {
+      options.push({
+        key: `label:${normalized}`,
+        kind: "clientLabel",
+        label: `Client label: ${info.display} (${info.count} ${info.count === 1 ? "property" : "properties"})`,
+        count: info.count,
+        clientLabel: info.display,
+      });
+    }
+
+    for (const client of billingClients ?? []) {
+      if (client.propertyIds.length === 0) continue;
+      options.push({
+        key: `invoiceClient:${client._id}`,
+        kind: "invoiceClient",
+        label: `Billing client: ${client.name} (${client.propertyIds.length} ${client.propertyIds.length === 1 ? "property" : "properties"})`,
+        count: client.propertyIds.length,
+        invoiceClientId: client._id,
+      });
+    }
+
+    return options;
+  }, [billingClients, properties]);
+
+  const selectedBulkTarget = useMemo(
+    () => bulkTargetOptions.find((option) => option.key === bulkTargetKey) ?? null,
+    [bulkTargetKey, bulkTargetOptions]
+  );
+
   const filteredConfigProperties = useMemo(() => {
     if (!properties) return [];
     const term = configSearch.trim().toLowerCase();
@@ -448,6 +544,8 @@ export function FinancePage() {
       const hasConfig = configByPropertyId.has(String(property._id));
       if (configFilter === "NEEDS_CONFIG" && hasConfig) return false;
       if (configFilter === "CONFIGURED" && !hasConfig) return false;
+      if (configFilter === "MONTHLY" && property.billingMode !== "MONTHLY") return false;
+      if (configFilter === "EXTERNAL_AUTO" && property.billingMode !== "EXTERNAL_AUTO") return false;
       if (term.length > 0) {
         return (
           property.name.toLowerCase().includes(term) ||
@@ -525,6 +623,49 @@ export function FinancePage() {
       toast.error(error instanceof Error ? error.message : "Failed to save property rate config");
     } finally {
       setSavingPropertyId(null);
+    }
+  }
+
+  async function handleQuickPropertyBillingMode(property: AdminProperty, billingMode: BillingMode) {
+    const key = String(property._id);
+    setSavingBillingPropertyId(key);
+    try {
+      await updateProperty({
+        propertyId: property._id,
+        billingMode,
+      });
+      toast.success(`${property.name} → ${getBillingModeMeta(billingMode).label}`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to update billing mode");
+    } finally {
+      setSavingBillingPropertyId(null);
+    }
+  }
+
+  async function handleBulkApplyBillingMode() {
+    if (!selectedBulkTarget) {
+      toast.error("Choose a client group or billing client first");
+      return;
+    }
+
+    setApplyingBulkBilling(true);
+    try {
+      const result = await bulkSetBillingMode({
+        billingMode: bulkBillingMode,
+        ...(selectedBulkTarget.clientLabel
+          ? { clientLabel: selectedBulkTarget.clientLabel }
+          : {}),
+        ...(selectedBulkTarget.invoiceClientId
+          ? { invoiceClientId: selectedBulkTarget.invoiceClientId }
+          : {}),
+      });
+      toast.success(
+        `Updated ${result.updatedCount} ${result.updatedCount === 1 ? "property" : "properties"} to ${getBillingModeMeta(bulkBillingMode).label}`
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to bulk apply billing mode");
+    } finally {
+      setApplyingBulkBilling(false);
     }
   }
 
@@ -855,11 +996,11 @@ export function FinancePage() {
             <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between">
               <div className="min-w-0">
                 <h2 className="font-display text-lg font-extrabold text-slate-900">
-                  Job Financial Review Queue
+                  Job Payroll &amp; Revenue Review Queue
                 </h2>
                 <p className="text-sm text-slate-600">
-                  Open each completed job review to verify revenue, combo units, and cleaner pay
-                  before approval.
+                  Verify revenue, combo units, and cleaner pay before approval. Billing mode
+                  controls invoicing separately so monthly or auto-billed jobs never nag you.
                 </p>
               </div>
               <div className="-mx-1 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap px-1 pb-1 scrollbar-none sm:flex-wrap sm:overflow-visible sm:pb-0">
@@ -931,6 +1072,20 @@ export function FinancePage() {
                             {job.hasSavedDraft && job.financeStatus !== "APPROVED" ? (
                               <span className="shrink-0 rounded-full border border-cyan-200 bg-cyan-50 px-2 py-0.5 text-[11px] font-bold text-cyan-800">
                                 Draft Saved
+                              </span>
+                            ) : null}
+                            {job.linkedInvoiceId && job.linkedInvoiceNumber ? (
+                              <Link
+                                className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
+                                to={`/invoices/${job.linkedInvoiceId}`}
+                              >
+                                Invoiced #{job.linkedInvoiceNumber}
+                              </Link>
+                            ) : job.billingMode && job.billingMode !== "PER_JOB" ? (
+                              <span
+                                className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getBillingModeMeta(job.billingMode).pillClass}`}
+                              >
+                                {getBillingModeMeta(job.billingMode).shortLabel}
                               </span>
                             ) : null}
                           </div>
@@ -1552,11 +1707,11 @@ export function FinancePage() {
           <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between lg:gap-4">
             <div className="min-w-0">
               <h2 className="font-display text-lg font-extrabold text-slate-900">
-                Property Rate Configs
+                Property Rate &amp; Billing Configs
               </h2>
               <p className="text-sm text-slate-600">
-                Set default cleaning revenue per job and room combo units so upcoming forecasts and
-                cleaner payroll snapshots calculate automatically.
+                Set default cleaning revenue, room combo units, and how each property is billed
+                (per job, monthly batch, externally auto-billed, or no invoice).
               </p>
             </div>
             <div className="flex w-full flex-col gap-2.5 lg:w-auto lg:flex-row lg:flex-wrap lg:items-center">
@@ -1570,6 +1725,8 @@ export function FinancePage() {
                       "Configured",
                       Math.max(0, (properties?.length ?? 0) - unconfiguredPropertyCount),
                     ],
+                    ["MONTHLY", "Monthly", billingModeCounts.monthly],
+                    ["EXTERNAL_AUTO", "Auto-billed", billingModeCounts.externalAuto],
                   ] as const
                 ).map(([key, label, count]) => (
                   <button
@@ -1597,6 +1754,72 @@ export function FinancePage() {
                   value={configSearch}
                 />
               </label>
+            </div>
+          </div>
+
+          {/* 1-Click Bulk Billing Setup Bar */}
+          <div className="mt-4 rounded-2xl border border-cyan-200/80 bg-[linear-gradient(135deg,#ecfeff_0%,#ffffff_55%,#fdf2f8_100%)] p-3.5 sm:p-4">
+            <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-cyan-800">
+                  1-Click Bulk Billing Rule by Client
+                </p>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Apply a default billing method across an entire client group (for example, set all{" "}
+                  <strong>Great Ocean</strong> units to <strong>Auto-billed externally</strong>).
+                  Revenue &amp; payroll stay tracked.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:flex xl:shrink-0 xl:items-end">
+                <label className="min-w-0 text-xs font-bold text-slate-700 xl:w-64">
+                  Client / Account Group
+                  <select
+                    aria-label="Bulk billing client group"
+                    className="input mt-1 min-h-[44px] bg-white text-sm"
+                    onChange={(event) => setBulkTargetKey(event.target.value)}
+                    value={bulkTargetKey}
+                  >
+                    <option value="">
+                      {bulkTargetOptions.length === 0
+                        ? "Add client labels to properties first"
+                        : "Select client group..."}
+                    </option>
+                    {bulkTargetOptions.map((option) => (
+                      <option key={option.key} value={option.key}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="min-w-0 text-xs font-bold text-slate-700 xl:w-56">
+                  Billing Method
+                  <select
+                    aria-label="Bulk billing method"
+                    className="input mt-1 min-h-[44px] bg-white text-sm"
+                    onChange={(event) => setBulkBillingMode(event.target.value as BillingMode)}
+                    value={bulkBillingMode}
+                  >
+                    {BILLING_MODE_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  className="field-button primary inline-flex min-h-[44px] items-center justify-center gap-1.5 px-4 text-xs sm:col-span-2 xl:col-span-1 xl:shrink-0"
+                  disabled={!selectedBulkTarget || applyingBulkBilling}
+                  onClick={() => void handleBulkApplyBillingMode()}
+                  type="button"
+                >
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  {applyingBulkBilling
+                    ? "Applying..."
+                    : selectedBulkTarget
+                      ? `Apply to ${selectedBulkTarget.count} ${selectedBulkTarget.count === 1 ? "Property" : "Properties"}`
+                      : "Apply Billing Rule"}
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1644,6 +1867,13 @@ export function FinancePage() {
                                 Needs Rate Config
                               </span>
                             )}
+                            {property.billingMode && property.billingMode !== "PER_JOB" ? (
+                              <span
+                                className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-bold ${getBillingModeMeta(property.billingMode).pillClass}`}
+                              >
+                                {getBillingModeMeta(property.billingMode).shortLabel}
+                              </span>
+                            ) : null}
                           </div>
                           <p className="mt-0.5 break-words text-xs text-slate-500">
                             {property.clientLabel ? `${property.clientLabel} · ` : ""}
@@ -1655,7 +1885,7 @@ export function FinancePage() {
                         </div>
                       </div>
 
-                      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                         <label className="min-w-0 text-xs font-bold text-slate-700">
                           Cleaning Revenue / Job ($)
                           <input
@@ -1687,6 +1917,27 @@ export function FinancePage() {
                             type="number"
                             value={draft.roomComboUnits}
                           />
+                        </label>
+                        <label className="min-w-0 text-xs font-bold text-slate-700">
+                          Billing Method
+                          <select
+                            aria-label={`Billing method for ${property.name}`}
+                            className="input mt-1 min-w-0 max-w-full bg-white text-sm"
+                            disabled={savingBillingPropertyId === key}
+                            onChange={(event) =>
+                              void handleQuickPropertyBillingMode(
+                                property,
+                                event.target.value as BillingMode
+                              )
+                            }
+                            value={property.billingMode ?? "PER_JOB"}
+                          >
+                            {BILLING_MODE_OPTIONS.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </select>
                         </label>
                       </div>
 
