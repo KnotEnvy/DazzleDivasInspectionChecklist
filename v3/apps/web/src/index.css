@@ -689,8 +689,10 @@ input[type="checkbox"] {
 /* Layered navigation chrome; utilities win. */
 @layer components {
 /*
- * Floating mobile dock. The wrapper is transparent and ignores taps so content
- * behind its margins stays reachable; only the frosted bar itself is hit-testable.
+ * Native-grade edge-to-edge mobile bottom tab bar.
+ * Anchored flush to the bottom edge with its frosted surface extending all the
+ * way through iOS's home-indicator safe area (`env(safe-area-inset-bottom)`) so
+ * scrolled content never peeks out underneath the tabs in standalone PWA mode.
  */
 .dock {
   position: fixed;
@@ -698,8 +700,35 @@ input[type="checkbox"] {
   right: 0;
   bottom: 0;
   z-index: 40;
+  pointer-events: auto;
+  padding: 6px max(8px, env(safe-area-inset-right, 0px))
+    calc(env(safe-area-inset-bottom, 0px) + 6px)
+    max(8px, env(safe-area-inset-left, 0px));
+  background: rgba(255, 255, 255, 0.96);
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 82%, var(--color-brand-100));
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.95) inset,
+    0 -8px 24px -18px rgba(131, 24, 67, 0.24);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .dock {
+    background: rgba(255, 255, 255, 0.88);
+    -webkit-backdrop-filter: saturate(1.8) blur(20px);
+    backdrop-filter: saturate(1.8) blur(20px);
+  }
+}
+
+/* Apron below the viewport edge prevents content flashing under the bar during iOS rubber-band bounce. */
+.dock::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 40px;
+  background: rgba(255, 255, 255, 0.96);
   pointer-events: none;
-  padding: 0 10px calc(env(safe-area-inset-bottom, 0px) + 10px);
 }
 
 .dock-bar {
@@ -709,9 +738,9 @@ input[type="checkbox"] {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  gap: 2px;
-  padding: 6px;
-  border-radius: 24px;
+  gap: 4px;
+  padding: 0;
+  border-radius: 0;
 }
 
 .dock-item {
@@ -723,7 +752,7 @@ input[type="checkbox"] {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  border-radius: 18px;
+  border-radius: 14px;
   padding: 4px 2px;
   color: #64748b;
   font-size: 10.5px;

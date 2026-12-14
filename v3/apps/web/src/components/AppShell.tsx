@@ -575,9 +575,9 @@ export function AppShell() {
         <Outlet />
       </main>
 
-      {/* Mobile floating dock */}
+      {/* Mobile bottom tab bar */}
       <nav aria-label="Main" className="dock md:hidden">
-        <div className="dock-bar surface-frost">
+        <div className="dock-bar">
           {dockNav.map((item) => (
             <DockLink key={item.to} item={item} />
           ))}
