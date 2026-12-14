@@ -19,6 +19,7 @@ import type * as inspections from "../inspections.js";
 import type * as invoices from "../invoices.js";
 import type * as jobs from "../jobs.js";
 import type * as lib_adminNotifications from "../lib/adminNotifications.js";
+import type * as lib_billing from "../lib/billing.js";
 import type * as lib_checklistTemplates from "../lib/checklistTemplates.js";
 import type * as lib_dazzleAccess from "../lib/dazzleAccess.js";
 import type * as lib_finance from "../lib/finance.js";
@@ -75,6 +76,7 @@ declare const fullApi: ApiFromModules<{
   invoices: typeof invoices;
   jobs: typeof jobs;
   "lib/adminNotifications": typeof lib_adminNotifications;
+  "lib/billing": typeof lib_billing;
   "lib/checklistTemplates": typeof lib_checklistTemplates;
   "lib/dazzleAccess": typeof lib_dazzleAccess;
   "lib/finance": typeof lib_finance;
