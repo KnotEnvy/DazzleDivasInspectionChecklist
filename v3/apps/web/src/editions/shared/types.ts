@@ -17,6 +17,9 @@ export interface WorkerScheduleJob {
   linkedInspectionId?: Id<"inspections">;
   propertyName: string;
   propertyAddress: string;
+  /** Present on the worker's own schedule (jobs.listMyUpcoming). */
+  propertyEntryMethod?: string;
+  propertyAccessInstructions?: string;
   propertyBedrooms?: number;
   propertyBathrooms?: number;
   status: JobStatus;
@@ -69,6 +72,13 @@ export interface WorkerJobDetail {
     role: "ADMIN" | "CLEANER" | "INSPECTOR";
     isActive: boolean;
   } | null;
+}
+
+/** Entry details for a job card, read from the offline job-detail cache (or the live focused job). */
+export interface JobEntryInfo {
+  address?: string;
+  entryMethod?: string;
+  accessInstructions?: string;
 }
 
 export interface ActiveInspectionSummary {

@@ -274,9 +274,11 @@ function buildChecklistStartState(params: {
 async function hydrateJobListItems(
   ctx: QueryCtx,
   jobs: Array<Doc<"jobs">>,
-  viewer?: { id?: Id<"users">; role?: ChecklistStartViewerRole }
+  viewer?: { id?: Id<"users">; role?: ChecklistStartViewerRole },
+  options?: { includeEntryInfo?: boolean }
 ) {
   const viewerId = viewer?.id;
+  const includeEntryInfo = options?.includeEntryInfo === true;
   const propertyIds = [...new Set(jobs.map((job) => job.propertyId))];
   const assigneeIds = [...new Set(jobs.flatMap(getAssignedWorkerIds))];
 
@@ -344,6 +346,14 @@ async function hydrateJobListItems(
       propertyAddress: property?.address ?? "",
       propertyBedrooms: property?.bedrooms,
       propertyBathrooms: property?.bathrooms,
+      // Entry details only for the viewer's own schedule (listMyUpcoming), so
+      // job cards can offer 1-tap copy without a per-job detail fetch.
+      ...(includeEntryInfo
+        ? {
+            propertyEntryMethod: property?.entryMethod,
+            propertyAccessInstructions: property?.accessInstructions,
+          }
+        : {}),
       status: job.status,
       jobType: job.jobType,
       priority: job.priority,
@@ -607,7 +617,12 @@ export const listMyUpcoming = query({
     // Admins run jobs from My Schedule exactly like cleaners, but with the
     // admin start rules (unassigned, early, or capped assignee jobs stay
     // startable; worker problems surface as notes).
-    return await hydrateJobListItems(ctx, filtered, { id: user._id, role: user.role });
+    return await hydrateJobListItems(
+      ctx,
+      filtered,
+      { id: user._id, role: user.role },
+      { includeEntryInfo: true }
+    );
   },
 });
 

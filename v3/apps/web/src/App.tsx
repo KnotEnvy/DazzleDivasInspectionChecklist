@@ -78,6 +78,11 @@ const AdminPayStubPrintPage = lazy(() =>
 const MySchedulePage = lazy(() =>
   import("@/routes/MySchedulePage").then((module) => ({ default: module.MySchedulePage }))
 );
+const SharedProofReportPage = lazy(() =>
+  import("@/routes/SharedProofReportPage").then((module) => ({
+    default: module.SharedProofReportPage,
+  }))
+);
 const NotFoundPage = lazy(() =>
   import("@/routes/NotFoundPage").then((module) => ({ default: module.NotFoundPage }))
 );
@@ -107,6 +112,16 @@ export default function App() {
       <Routes>
         <Route path="/login" element={withSuspense(<LoginPage />)} />
         <Route path="/set-password" element={withSuspense(<SetPasswordPage />)} />
+        {/* Public client proof report: no sign-in, so it stays outside AuthGuard.
+            Its own skeleton replaces the staff loading quips. */}
+        <Route
+          path="/r/:token"
+          element={
+            <Suspense fallback={null}>
+              <SharedProofReportPage />
+            </Suspense>
+          }
+        />
         <Route
           path="/invoices/:invoiceId/print"
           element={

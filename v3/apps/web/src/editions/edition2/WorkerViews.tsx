@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownRight, ArrowRight, CalendarDays, Check, ChevronDown, ClipboardCheck, Clock3, KeyRound, LoaderCircle, MapPin, Navigation, Play, Search, Timer } from "lucide-react";
+import { ArrowDownRight, ArrowRight, CalendarDays, Check, ChevronDown, ClipboardCheck, Clock3, KeyRound, LoaderCircle, MapPin, Play, Search, Timer } from "lucide-react";
 import { Link } from "react-router-dom";
 import { DazzleButterfly } from "@/components/DazzleButterfly";
 import { OfflineQueuePanel } from "@/components/OfflineQueuePanel";
+import {
+  EntryCodeControl,
+  JobQuickActions,
+  NavigateLink,
+  useEntryAccess,
+  useEntryReveal,
+} from "@/components/JobQuickActions";
+import { redactEntryCodes } from "@/lib/entryAccess";
 import type { ActiveInspectionSummary, WorkerScheduleJob } from "@/editions/shared/types";
 import {
-  buildDirectionsHref,
   canLaunchJobChecklist,
   formatCrewLabel,
   formatRoomCounts,
@@ -75,7 +82,12 @@ function LaunchChecklist({ ctrl, job, onDark = false }: { ctrl: Controller; job:
 function PropertyBrief({ ctrl, job, withLaunch = false }: { ctrl: Controller; job: WorkerScheduleJob | null; withLaunch?: boolean }) {
   const detail = job && ctrl.selectedJobDetail?._id === job._id ? ctrl.selectedJobDetail : null;
   const property = detail?.property;
-  const directions = buildDirectionsHref(property?.address || job?.propertyAddress);
+  const address = property?.address?.trim() || job?.propertyAddress;
+  const entryMethod = property?.entryMethod?.trim();
+  const instructions = property?.accessInstructions?.trim();
+  const access = useEntryAccess(property?.entryMethod, property?.accessInstructions);
+  // Codes stay masked inside the instructions until the crew member taps "show".
+  const [revealed, setRevealed] = useEntryReveal(job?._id ?? null);
   const roomCounts = formatRoomCounts({ bedrooms: property?.bedrooms ?? job?.propertyBedrooms, bathrooms: property?.bathrooms ?? job?.propertyBathrooms });
   return (
     <aside id={withLaunch ? "edition2-property-brief" : undefined} className={`${panel} scroll-mt-24 bg-linear-to-br from-white via-white to-accent-50`} aria-labelledby={withLaunch ? "edition2-property-brief-title" : "edition2-access-title"}>
@@ -98,13 +110,14 @@ function PropertyBrief({ ctrl, job, withLaunch = false }: { ctrl: Controller; jo
           )}
           <div className="rounded-2xl border border-cyan-200 bg-white/85 p-3.5">
             <p className={`${overline} text-cyan-800`}>Entry instructions</p>
-            <p className="mt-1 break-words font-display text-base font-extrabold text-slate-950">{property?.entryMethod?.trim() || "Entry method not listed"}</p>
+            <p className="mt-1 break-words font-display text-base font-extrabold text-slate-950">{(revealed ? entryMethod : access?.method) || "Entry method not listed"}</p>
             <p className="mt-1 whitespace-pre-wrap break-words text-sm font-semibold text-slate-700">
-              {ctrl.selectedJobDetail === undefined ? "Loading entry details…" : property?.accessInstructions?.trim() || "No lockbox or access instructions on file."}
+              {ctrl.selectedJobDetail === undefined ? "Loading entry details…" : instructions ? (revealed ? instructions : redactEntryCodes(instructions)) : "No lockbox or access instructions on file."}
             </p>
+            {access?.copy && <EntryCodeControl access={access} className="mt-2.5" onRevealedChange={setRevealed} propertyName={job.propertyName} revealed={revealed} tone="edition2" />}
           </div>
-          <p className="flex items-start gap-2 break-words text-sm font-semibold text-slate-700"><MapPin aria-hidden className="mt-0.5 size-4 shrink-0 text-cyan-800" /><span>{property?.address || job.propertyAddress || "Address not listed"}{roomCounts && <span className="block text-xs text-slate-600">{roomCounts}</span>}</span></p>
-          {directions && <a className={`${chipLink} w-full border border-cyan-200 bg-white text-cyan-900 hover:bg-accent-100 sm:w-auto`} href={directions} rel="noreferrer" target="_blank"><Navigation aria-hidden className="size-4" /> Directions <span className="sr-only">(opens in a new tab)</span></a>}
+          <p className="flex items-start gap-2 break-words text-sm font-semibold text-slate-700"><MapPin aria-hidden className="mt-0.5 size-4 shrink-0 text-cyan-800" /><span>{address || "Address not listed"}{roomCounts && <span className="block text-xs text-slate-600">{roomCounts}</span>}</span></p>
+          <NavigateLink address={address} className={`${chipLink} w-full border border-cyan-200 bg-white text-cyan-900 hover:bg-accent-100 sm:w-auto`} propertyName={job.propertyName} />
           {withLaunch && (detail?.notes || property?.serviceNotes) && (
             <div className="space-y-1 border-t border-cyan-200 pt-3 text-sm text-slate-700">
               <p className="font-extrabold">Service brief</p>
@@ -141,7 +154,9 @@ function StatusControls({ ctrl }: { ctrl: Controller }) {
  * Start/Resume CTA drops to a full-width row under the title, so long property
  * names never get squeezed into one-word columns beside the button.
  */
-function RunwayJob({ ctrl, job, selected, onSelect, showDay = false }: { ctrl: Controller; job: WorkerScheduleJob; selected: boolean; onSelect: () => void; showDay?: boolean }) {
+function RunwayJob({ ctrl, job, selected, onSelect, showDay = false, order, total }: { ctrl: Controller; job: WorkerScheduleJob; selected: boolean; onSelect: () => void; showDay?: boolean; order?: number; total?: number }) {
+  const entry = ctrl.entryByJobId.get(job._id);
+  const showQuickActions = job.status !== "COMPLETED" && job.status !== "CANCELLED";
   const showLaunch = canLaunchJobChecklist(job, { isAdmin: ctrl.isAdmin });
   const queued = !job.linkedInspectionId && ctrl.queuedChecklistByJobId.has(job._id);
   const starting = ctrl.startingJobId === job._id;
@@ -151,52 +166,72 @@ function RunwayJob({ ctrl, job, selected, onSelect, showDay = false }: { ctrl: C
   return (
     <div className="@container min-w-0">
       <div
-        className={`flex min-h-[78px] w-full min-w-0 flex-col items-stretch gap-1.5 rounded-2xl border p-1.5 transition sm:p-2 @sm:flex-row @sm:items-center @sm:gap-2 ${
+        className={`min-h-[78px] w-full min-w-0 rounded-2xl border p-1.5 transition sm:p-2 ${
           selected
             ? "border-brand-300 bg-linear-to-br from-brand-50 to-accent-50 ring-1 ring-accent-200"
             : "border-slate-200 bg-white hover:border-brand-300"
         }`}
       >
-        <button
-          aria-pressed={selected}
-          className={`focus-ring press-tactile grid min-h-[60px] min-w-0 flex-1 items-center gap-2 rounded-xl px-1.5 py-1 text-left sm:gap-2.5 ${
-            showLaunch ? "grid-cols-[4.25rem_minmax(0,1fr)]" : "grid-cols-[4.25rem_minmax(0,1fr)_auto]"
-          }`}
-          onClick={onSelect}
-          type="button"
-        >
-          <span className="border-r border-slate-200 pr-2 text-xs font-extrabold tabular-nums text-slate-700">
-            {showDay && <span className="mb-0.5 block text-[10px] text-slate-600">{formatWorkerDayLabel(job.scheduledStart)}</span>}
-            {formatWorkerTime(job.scheduledStart)}
-          </span>
-          <span className="min-w-0">
-            <span className="block break-words font-display text-sm font-extrabold leading-snug text-slate-950">{job.propertyName}</span>
-            <span className="mt-0.5 block break-words text-xs font-semibold text-slate-600">{formatWorkerJobType(job)} · {formatWorkerStatus(job.status)}</span>
-          </span>
-          {!showLaunch && (job.status === "COMPLETED" ? <Check aria-hidden className="size-4 shrink-0 text-emerald-700" /> : <ArrowDownRight aria-hidden className="size-4 shrink-0 text-brand-700" />)}
-        </button>
-        {showLaunch && (
+        <div className="flex w-full min-w-0 flex-col items-stretch gap-1.5 @sm:flex-row @sm:items-center @sm:gap-2">
           <button
-            aria-label={`${ctaLabel}: ${job.propertyName}`}
-            className={`focus-ring press-tactile inline-flex min-h-[44px] w-full min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-extrabold shadow-xs transition disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none @sm:w-auto @sm:text-xs ${
-              resuming
-                ? "bg-cyan-700 text-white hover:bg-cyan-800"
-                : "bg-brand-700 text-white hover:bg-brand-800"
+            aria-pressed={selected}
+            className={`focus-ring press-tactile grid min-h-[60px] min-w-0 flex-1 items-center gap-2 rounded-xl px-1.5 py-1 text-left sm:gap-2.5 ${
+              showLaunch ? "grid-cols-[4.25rem_minmax(0,1fr)]" : "grid-cols-[4.25rem_minmax(0,1fr)_auto]"
             }`}
-            disabled={queued || ctrl.startingJobId !== null}
-            onClick={() => void ctrl.openOrStartChecklist(job)}
+            onClick={onSelect}
             type="button"
           >
-            {starting ? (
-              <LoaderCircle aria-hidden className="size-4 shrink-0 motion-safe:animate-spin" />
-            ) : resuming ? (
-              <ClipboardCheck aria-hidden className="size-4 shrink-0" />
-            ) : (
-              <Play aria-hidden className="size-3.5 shrink-0 fill-current" />
-            )}
-            <span className="min-w-0 truncate @sm:hidden">{starting ? "Opening…" : ctaLabel}</span>
-            <span className="hidden @sm:inline">{shortLabel}</span>
+            <span className="border-r border-slate-200 pr-2 text-xs font-extrabold tabular-nums text-slate-700">
+              {order ? (
+                <span className="mb-1 flex h-5 w-fit min-w-5 items-center justify-center rounded-full bg-brand-700 px-1 text-[11px] text-white">
+                  <span className="sr-only">Stop </span>
+                  {order}
+                  {total ? <span className="sr-only"> of {total}</span> : null}
+                </span>
+              ) : null}
+              {showDay && <span className="mb-0.5 block text-[10px] text-slate-600">{formatWorkerDayLabel(job.scheduledStart)}</span>}
+              {formatWorkerTime(job.scheduledStart)}
+            </span>
+            <span className="min-w-0">
+              <span className="block break-words font-display text-sm font-extrabold leading-snug text-slate-950">{job.propertyName}</span>
+              <span className="mt-0.5 block break-words text-xs font-semibold text-slate-600">{formatWorkerJobType(job)} · {formatWorkerStatus(job.status)}</span>
+            </span>
+            {!showLaunch && (job.status === "COMPLETED" ? <Check aria-hidden className="size-4 shrink-0 text-emerald-700" /> : <ArrowDownRight aria-hidden className="size-4 shrink-0 text-brand-700" />)}
           </button>
+          {showLaunch && (
+            <button
+              aria-label={`${ctaLabel}: ${job.propertyName}`}
+              className={`focus-ring press-tactile inline-flex min-h-[44px] w-full min-w-0 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-extrabold shadow-xs transition disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none @sm:w-auto @sm:text-xs ${
+                resuming
+                  ? "bg-cyan-700 text-white hover:bg-cyan-800"
+                  : "bg-brand-700 text-white hover:bg-brand-800"
+              }`}
+              disabled={queued || ctrl.startingJobId !== null}
+              onClick={() => void ctrl.openOrStartChecklist(job)}
+              type="button"
+            >
+              {starting ? (
+                <LoaderCircle aria-hidden className="size-4 shrink-0 motion-safe:animate-spin" />
+              ) : resuming ? (
+                <ClipboardCheck aria-hidden className="size-4 shrink-0" />
+              ) : (
+                <Play aria-hidden className="size-3.5 shrink-0 fill-current" />
+              )}
+              <span className="min-w-0 truncate @sm:hidden">{starting ? "Opening…" : ctaLabel}</span>
+              <span className="hidden @sm:inline">{shortLabel}</span>
+            </button>
+          )}
+        </div>
+        {showQuickActions && (
+          <JobQuickActions
+            accessInstructions={entry?.accessInstructions}
+            address={entry?.address ?? job.propertyAddress}
+            className="mt-1.5"
+            entryMethod={entry?.entryMethod}
+            propertyName={job.propertyName}
+            resetKey={job._id}
+            tone="edition2"
+          />
         )}
       </div>
     </div>
@@ -316,11 +351,13 @@ export function Edition2WorkerDashboard() {
               <span className="grid size-[52px] place-items-center rounded-full bg-white font-display text-xs font-extrabold text-slate-950">{ctrl.progressPercent}%</span>
             </div>
           </div>
-          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {ctrl.todayJobs.map((item) => <RunwayJob ctrl={ctrl} job={item} key={item._id} onSelect={() => ctrl.setSelectedJobId(item._id)} selected={job?._id === item._id} />)}
-            {ctrl.effectiveJobs !== undefined && !ctrl.todayJobs.length && <p className="rounded-2xl bg-slate-50 p-3 text-sm text-slate-600 sm:col-span-2">No stops scheduled for today.</p>}
-          </div>
-          {otherActionable.length > 0 && <div className="mt-4"><h3 className="mb-2 text-sm font-extrabold text-slate-800">Other open checklists</h3><div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{otherActionable.slice(0, 4).map((item) => <RunwayJob ctrl={ctrl} job={item} key={item._id} onSelect={() => ctrl.setSelectedJobId(item._id)} selected={job?._id === item._id} showDay />)}</div></div>}
+          {ctrl.todayJobs.length > 0 && (
+            <ol aria-label="Today’s stops, in order" className="mt-4 grid grid-cols-1 items-start gap-2 sm:grid-cols-2">
+              {ctrl.todayJobs.map((item, index) => <li className="min-w-0" key={item._id}><RunwayJob ctrl={ctrl} job={item} onSelect={() => ctrl.setSelectedJobId(item._id)} order={index + 1} selected={job?._id === item._id} total={ctrl.todayJobs.length} /></li>)}
+            </ol>
+          )}
+          {ctrl.effectiveJobs !== undefined && !ctrl.todayJobs.length && <p className="mt-4 rounded-2xl bg-slate-50 p-3 text-sm text-slate-600">No stops scheduled for today.</p>}
+          {otherActionable.length > 0 && <div className="mt-4"><h3 className="mb-2 text-sm font-extrabold text-slate-800">Other open checklists</h3><div className="grid grid-cols-1 items-start gap-2 sm:grid-cols-2">{otherActionable.slice(0, 4).map((item) => <RunwayJob ctrl={ctrl} job={item} key={item._id} onSelect={() => ctrl.setSelectedJobId(item._id)} selected={job?._id === item._id} showDay />)}</div></div>}
           <StatusControls ctrl={ctrl} />
           <div className="mt-3 flex flex-wrap gap-2">
             {job && canLaunchJobChecklist(job, { isAdmin: ctrl.isAdmin }) && <a className={`${chipLink} bg-accent-50 text-cyan-900 hover:bg-accent-100`} href="#edition2-launchpad"><ClipboardCheck aria-hidden className="size-4" /> Go to launchpad</a>}
@@ -353,10 +390,10 @@ export function Edition2WorkerSchedule() {
     setEmptyDay(next ? null : dayIndex);
     if (next) ctrl.setSelectedJobId(next._id);
   };
-  const renderJob = (item: WorkerScheduleJob, showDay = false) => <RunwayJob ctrl={ctrl} job={item} key={item._id} onSelect={() => {
+  const renderJob = (item: WorkerScheduleJob, options: { showDay?: boolean; order?: number; total?: number } = {}) => <RunwayJob ctrl={ctrl} job={item} key={item._id} onSelect={() => {
     setEmptyDay(null);
     ctrl.setSelectedJobId(item._id);
-  }} selected={briefJob?._id === item._id} showDay={showDay} />;
+  }} order={options.order} selected={briefJob?._id === item._id} showDay={options.showDay} total={options.total} />;
   return (
     <div className="mx-auto max-w-7xl space-y-4 font-body">
       <section className="min-w-0 rounded-[26px] bg-slate-950 bg-[radial-gradient(ellipse_at_100%_0%,#155e75_0%,transparent_60%)] p-4 text-white sm:p-6">
@@ -376,14 +413,17 @@ export function Edition2WorkerSchedule() {
         <div className={`${panel} lg:col-start-1 lg:row-start-1`}>
           <p className={`${overline} text-brand-700`}>Day grid</p>
           <h2 className="mt-1 flex items-center gap-2 font-display text-lg font-extrabold text-slate-950"><Clock3 aria-hidden className="size-5 shrink-0 text-brand-700" />{day ? formatWorkerDayLabel(day.getTime()) : "Selected day"}</h2>
-          <div className="mt-3 grid grid-cols-1 gap-2 xl:grid-cols-2">{selected.length ? selected.map((item) => renderJob(item)) : <p role="status" className="py-2 text-sm text-slate-600">{ctrl.effectiveJobs === undefined ? "Loading schedule…" : "No jobs scheduled for this day."}</p>}</div>
+          {selected.length > 0 && <p className="mt-1 text-sm font-semibold text-slate-600">{selected.length} {selected.length === 1 ? "stop" : "stops"}, in start-time order</p>}
+          {selected.length ? (
+            <ol aria-label="Stops this day, in order" className="mt-3 grid grid-cols-1 items-start gap-2 xl:grid-cols-2">{selected.map((item, index) => <li className="min-w-0" key={item._id}>{renderJob(item, { order: index + 1, total: selected.length })}</li>)}</ol>
+          ) : <p role="status" className="mt-3 py-2 text-sm text-slate-600">{ctrl.effectiveJobs === undefined ? "Loading schedule…" : "No jobs scheduled for this day."}</p>}
           {briefJob && <a className={`${chipLink} mt-2 text-brand-800 hover:bg-brand-50 lg:hidden`} href="#edition2-property-brief">Jump to property brief <ArrowDownRight aria-hidden className="size-4" /></a>}
         </div>
         <div className="min-w-0 lg:sticky lg:top-6 lg:col-start-2 lg:row-span-2 lg:row-start-1"><PropertyBrief ctrl={ctrl} job={briefJob} withLaunch />{briefJob && <StatusControls ctrl={ctrl} />}</div>
         <section className={`${panel} lg:col-start-1 lg:row-start-2`}>
           <p className={`${overline} text-cyan-800`}>Beyond this day</p>
           <h2 className="mt-1 font-display text-lg font-extrabold text-slate-950">Upcoming &amp; unfinished stops</h2>
-          <div className="mt-3 grid grid-cols-1 gap-2 xl:grid-cols-2">{upcoming.length ? upcoming.map((item) => renderJob(item, true)) : <p className="text-sm text-slate-600">No other stops in this schedule window.</p>}</div>
+          <div className="mt-3 grid grid-cols-1 items-start gap-2 xl:grid-cols-2">{upcoming.length ? upcoming.map((item) => renderJob(item, { showDay: true })) : <p className="text-sm text-slate-600">No other stops in this schedule window.</p>}</div>
           {briefJob && upcoming.length > 0 && <a className={`${chipLink} mt-2 text-brand-800 hover:bg-brand-50 lg:hidden`} href="#edition2-property-brief">Jump to property brief <ArrowDownRight aria-hidden className="size-4" /></a>}
         </section>
       </div>

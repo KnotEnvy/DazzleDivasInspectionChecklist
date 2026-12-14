@@ -552,6 +552,17 @@ const schema = defineSchema({
   })
     .index("by_thread", ["threadId", "createdAt"])
     .index("by_status", ["status", "createdAt"]),
+
+  proofReportShares: defineTable({
+    inspectionId: v.id("inspections"),
+    token: v.string(),
+    createdById: v.id("users"),
+    createdAt: v.number(),
+    expiresAt: v.optional(v.number()),
+    revokedAt: v.optional(v.number()),
+  })
+    .index("by_token", ["token"])
+    .index("by_inspection", ["inspectionId"]),
 });
 
 export default schema;

@@ -8,6 +8,9 @@ import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useCachedQuery } from "@/hooks/useCachedQuery";
 import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import { useOutboxItems } from "@/hooks/useOutboxItems";
+import { useOfflineSync } from "@/app/OfflineSyncProvider";
+import { readCache } from "@/lib/offlineCache";
+import { sortJobsByStart } from "@/lib/dayOrder";
 import { queueUpdateMyJobStatus } from "@/lib/offlineOutbox";
 import { buildJobStatusOverlay } from "@/lib/offlineInspectionState";
 import { isLikelyNetworkFailure } from "@/lib/offlineReplay";
@@ -22,6 +25,7 @@ import type {
   ActiveInspectionSummary,
   AssignedPropertyItem,
   CelebrationSignal,
+  JobEntryInfo,
   JobStatus,
   WorkerEditableStatus,
   WorkerJobDetail,
@@ -174,9 +178,69 @@ export function getChecklistCtaLabel(
   return `Start ${noun}`;
 }
 
-export function buildDirectionsHref(address?: string | null) {
-  if (!address) return null;
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
+/** Job cards whose cached entry details are looked up for the quick entry chip. */
+const MAX_ENTRY_LOOKUP_JOBS = 60;
+
+function trimmed(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  return text.length > 0 ? text : undefined;
+}
+
+/** Picks the address / entry fields a job card needs out of a job detail (live or cached). */
+export function pickJobEntryInfo(
+  detail: Pick<WorkerJobDetail, "property"> | null | undefined
+): JobEntryInfo | null {
+  const property = detail?.property;
+  if (!property) return null;
+  const info: JobEntryInfo = {
+    address: trimmed(property.address),
+    entryMethod: trimmed(property.entryMethod),
+    accessInstructions: trimmed(property.accessInstructions),
+  };
+  return info.address || info.entryMethod || info.accessInstructions ? info : null;
+}
+
+function sameJobEntryInfo(a: JobEntryInfo | null | undefined, b: JobEntryInfo | null | undefined) {
+  if (!a || !b) return !a && !b;
+  return (
+    a.address === b.address &&
+    a.entryMethod === b.entryMethod &&
+    a.accessInstructions === b.accessInstructions
+  );
+}
+
+/**
+ * Entry info carried directly on schedule list items (jobs.listMyUpcoming).
+ * Returns null when the list item predates the field (older cached payloads),
+ * so callers fall back to the per-job detail cache.
+ */
+export function pickListEntryInfo(
+  job: Pick<
+    WorkerScheduleJob,
+    "propertyAddress" | "propertyEntryMethod" | "propertyAccessInstructions"
+  >
+): JobEntryInfo | null {
+  const entryMethod = trimmed(job.propertyEntryMethod);
+  const accessInstructions = trimmed(job.propertyAccessInstructions);
+  if (!entryMethod && !accessInstructions) return null;
+  return { address: trimmed(job.propertyAddress), entryMethod, accessInstructions };
+}
+
+/**
+ * Which jobs to look up entry details for: today onward first (what the crew is
+ * about to drive to), then carried-over work, capped so an admin's full
+ * dispatch window does not turn into hundreds of cache reads.
+ */
+export function selectEntryLookupJobIds(
+  jobs: ReadonlyArray<Pick<WorkerScheduleJob, "_id" | "scheduledStart" | "status">>,
+  todayStartMs: number,
+  limit: number = MAX_ENTRY_LOOKUP_JOBS
+): string[] {
+  const open = jobs.filter((job) => job.status !== "COMPLETED" && job.status !== "CANCELLED");
+  const upcoming = sortJobsByStart(open.filter((job) => job.scheduledStart >= todayStartMs));
+  const earlier = sortJobsByStart(open.filter((job) => !(job.scheduledStart >= todayStartMs)));
+  return [...upcoming, ...earlier].slice(0, Math.max(0, limit)).map((job) => String(job._id));
 }
 
 export function useWorkerDashboardController() {
@@ -184,6 +248,7 @@ export function useWorkerDashboardController() {
   const { user, isAdmin, isCleaner, isInspector } = useCurrentUser();
   const isOnline = useNetworkStatus();
   const { items: outboxItems } = useOutboxItems({ includeResolved: true });
+  const { offlinePack } = useOfflineSync();
 
   const [scheduleAnchor] = useState(() => Date.now());
   const [selectedJobId, setSelectedJobId] = useState<Id<"jobs"> | null>(null);
@@ -311,9 +376,7 @@ export function useWorkerDashboardController() {
   const jobsByDay = useMemo(() => {
     const list = effectiveJobs ?? [];
     return weekDays.map((day) =>
-      list
-        .filter((job) => sameLocalDate(job.scheduledStart, day))
-        .sort((a, b) => a.scheduledStart - b.scheduledStart)
+      sortJobsByStart(list.filter((job) => sameLocalDate(job.scheduledStart, day)))
     );
   }, [effectiveJobs, weekDays]);
 
@@ -322,9 +385,11 @@ export function useWorkerDashboardController() {
 
   const todayJobs = useMemo(
     () =>
-      (effectiveJobs ?? [])
-        .filter((job) => job.scheduledStart >= todayStartMs && job.scheduledStart <= todayEndMs)
-        .sort((a, b) => a.scheduledStart - b.scheduledStart),
+      sortJobsByStart(
+        (effectiveJobs ?? []).filter(
+          (job) => job.scheduledStart >= todayStartMs && job.scheduledStart <= todayEndMs
+        )
+      ),
     [effectiveJobs, todayEndMs, todayStartMs]
   );
 
@@ -359,10 +424,7 @@ export function useWorkerDashboardController() {
     );
   }, [actionableJobs, effectiveJobs]);
 
-  const upcomingJobs = useMemo(
-    () => (effectiveJobs ?? []).slice().sort((a, b) => a.scheduledStart - b.scheduledStart),
-    [effectiveJobs]
-  );
+  const upcomingJobs = useMemo(() => sortJobsByStart(effectiveJobs ?? []), [effectiveJobs]);
 
   useEffect(() => {
     if (!effectiveJobs || effectiveJobs.length === 0) {
@@ -411,6 +473,79 @@ export function useWorkerDashboardController() {
         (provisional && raw.status === "SCHEDULED" ? "IN_PROGRESS" : raw.status),
     };
   }, [outboxOverlay.latestStatusByJobId, provisionalByJobId, selectedJobDetailRaw]);
+
+  // Quick entry chips on job cards. The schedule list carries no access details,
+  // so they come from the per-job detail cache the offline shift pack already
+  // fills (no extra subscriptions, and it works with no signal). The focused
+  // job's live detail always wins.
+  const entryLookupKey = useMemo(
+    () => selectEntryLookupJobIds(effectiveJobs ?? [], todayStartMs).join(","),
+    [effectiveJobs, todayStartMs]
+  );
+  const [cachedEntryByJobId, setCachedEntryByJobId] = useState<ReadonlyMap<string, JobEntryInfo>>(
+    () => new Map()
+  );
+  const cacheUserId = user?._id ?? null;
+  const offlinePackSyncedAt = offlinePack.lastSyncedAt;
+
+  useEffect(() => {
+    if (!entryLookupKey) {
+      setCachedEntryByJobId((prev) => (prev.size === 0 ? prev : new Map()));
+      return;
+    }
+    let cancelled = false;
+    const jobIds = entryLookupKey.split(",");
+    void Promise.all(
+      jobIds.map(async (jobId) => {
+        const hit = await readCache<WorkerJobDetail>(OFFLINE_CACHE_KEYS.jobDetail(jobId), {
+          userId: cacheUserId,
+        });
+        return [jobId, pickJobEntryInfo(hit?.data)] as const;
+      })
+    ).then((entries) => {
+      if (cancelled) return;
+      const next = new Map<string, JobEntryInfo>();
+      for (const [jobId, info] of entries) {
+        if (info) next.set(jobId, info);
+      }
+      setCachedEntryByJobId(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cacheUserId, entryLookupKey, offlinePackSyncedAt]);
+
+  const entryByJobId = useMemo<ReadonlyMap<string, JobEntryInfo>>(() => {
+    if (!selectedJobDetail) return cachedEntryByJobId;
+    const jobId = String(selectedJobDetail._id);
+    const liveInfo = pickJobEntryInfo(selectedJobDetail);
+    if (sameJobEntryInfo(cachedEntryByJobId.get(jobId), liveInfo)) return cachedEntryByJobId;
+    const next = new Map(cachedEntryByJobId);
+    if (liveInfo) next.set(jobId, liveInfo);
+    else next.delete(jobId);
+    return next;
+  }, [cachedEntryByJobId, selectedJobDetail]);
+
+  // Keep details seen for a focused job on its card after focus moves on.
+  useEffect(() => {
+    setCachedEntryByJobId((prev) => (prev === entryByJobId ? prev : entryByJobId));
+  }, [entryByJobId]);
+
+  // Live list data (listMyUpcoming now carries entry fields) covers every card;
+  // the cache/focused-detail map fills gaps for older cached list payloads.
+  const cardEntryByJobId = useMemo<ReadonlyMap<string, JobEntryInfo>>(() => {
+    const jobs = effectiveJobs ?? [];
+    let next: Map<string, JobEntryInfo> | null = null;
+    for (const job of jobs) {
+      const jobId = String(job._id);
+      if (selectedJobDetail && String(selectedJobDetail._id) === jobId) continue;
+      const info = pickListEntryInfo(job as WorkerScheduleJob);
+      if (!info || sameJobEntryInfo(entryByJobId.get(jobId), info)) continue;
+      next ??= new Map(entryByJobId);
+      next.set(jobId, info);
+    }
+    return next ?? entryByJobId;
+  }, [effectiveJobs, entryByJobId, selectedJobDetail]);
 
   const createInspection = useMutation(api.inspections.create);
   const updateMyStatus = useMutation(api.jobs.updateMyStatus);
@@ -610,6 +745,7 @@ export function useWorkerDashboardController() {
     setSelectedJobId,
     focusedJob,
     selectedJobDetail,
+    entryByJobId: cardEntryByJobId,
     focusedJobIsMine,
     activeInspections,
     assignedProperties: assignedProperties as AssignedPropertyItem[] | undefined,

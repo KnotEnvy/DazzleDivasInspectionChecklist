@@ -600,3 +600,48 @@ export async function requestPersistentStorage(): Promise<{
 
   return { persisted, usageBytes, quotaBytes };
 }
+
+/* ────────────────────────  Link Sharing  ──────────────────────── */
+
+export type ShareLinkResult = "shared" | "cancelled" | "unavailable";
+
+/**
+ * Opens the OS share sheet for a link: the Capacitor Share plugin in the native
+ * app, the Web Share API in browsers that have it. Returns "unavailable" when
+ * neither can run so the caller can fall back to copying the link.
+ */
+export async function shareLink(params: {
+  url: string;
+  title?: string;
+  text?: string;
+}): Promise<ShareLinkResult> {
+  const isCancel = (error: unknown) =>
+    error instanceof Error &&
+    (error.name === "AbortError" || /cancel|dismiss|abort/i.test(error.message));
+
+  const nativeShare = getCapacitor()?.Plugins?.Share;
+  if (isNativeApp() && nativeShare) {
+    try {
+      await nativeShare.share({
+        title: params.title,
+        text: params.text,
+        url: params.url,
+        dialogTitle: params.title,
+      });
+      return "shared";
+    } catch (error) {
+      return isCancel(error) ? "cancelled" : "unavailable";
+    }
+  }
+
+  if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    try {
+      await navigator.share({ title: params.title, text: params.text, url: params.url });
+      return "shared";
+    } catch (error) {
+      return isCancel(error) ? "cancelled" : "unavailable";
+    }
+  }
+
+  return "unavailable";
+}

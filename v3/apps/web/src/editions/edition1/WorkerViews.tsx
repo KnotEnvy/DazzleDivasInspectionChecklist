@@ -14,7 +14,6 @@ import {
   KeyRound,
   LoaderCircle,
   MapPin,
-  Navigation,
   OctagonAlert,
   Play,
   Search,
@@ -25,9 +24,16 @@ import {
 import { DazzleButterfly } from "@/components/DazzleButterfly";
 import { ButterflyEmptyState } from "@/components/ButterflyEmptyState";
 import { OfflineQueuePanel } from "@/components/OfflineQueuePanel";
+import {
+  EntryCopyButton,
+  JobQuickActions,
+  NavigateLink,
+  useEntryAccess,
+  useEntryReveal,
+} from "@/components/JobQuickActions";
+import { normalizeNavigationAddress } from "@/lib/mapsNavigation";
 import { getTimeGreeting } from "@/lib/motivation";
 import {
-  buildDirectionsHref,
   canLaunchJobChecklist,
   formatCrewLabel,
   formatRoomCounts,
@@ -202,51 +208,70 @@ function LaunchChecklistButton({
 
 /* ───────────────────────── Access / lockbox card ───────────────────────── */
 
-function AccessCard({ detail }: { detail: WorkerJobDetail | null | undefined }) {
-  const [revealed, setRevealed] = useState(false);
+function AccessCard({
+  detail,
+  propertyName,
+}: {
+  detail: WorkerJobDetail | null | undefined;
+  propertyName: string;
+}) {
+  const [revealed, setRevealed] = useEntryReveal(detail?._id ?? null);
   const entryMethod = detail?.property?.entryMethod?.trim();
-  const access = detail?.property?.accessInstructions?.trim();
-
-  useEffect(() => {
-    setRevealed(false);
-  }, [detail?._id]);
+  const access = useEntryAccess(detail?.property?.entryMethod, detail?.property?.accessInstructions);
 
   if (detail === undefined) {
     return <div className="skeleton h-[60px] rounded-2xl" />;
   }
-  if (!entryMethod && !access) return null;
+  if (!access) return null;
 
   return (
     <div className="overflow-hidden rounded-2xl border border-amber-200 bg-amber-50/80">
-      <button
-        aria-expanded={revealed}
-        className="press-tactile focus-ring flex min-h-[56px] w-full items-center gap-3 px-4 text-left"
-        onClick={() => setRevealed((value) => !value)}
-        type="button"
-      >
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-amber-950">
-          <KeyRound aria-hidden className="h-5 w-5" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[11px] font-extrabold uppercase tracking-[0.16em] text-amber-800">
-            Lockbox & access
+      <div className="flex min-w-0 items-center gap-1.5 pr-2">
+        <button
+          aria-expanded={revealed}
+          className="press-tactile focus-ring flex min-h-[56px] min-w-0 flex-1 items-center gap-3 rounded-2xl pl-4 pr-1 text-left"
+          onClick={() => setRevealed(!revealed)}
+          type="button"
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400 text-amber-950">
+            <KeyRound aria-hidden className="h-5 w-5" />
           </span>
-          <span className="block truncate text-sm font-bold text-amber-950">
-            {revealed ? entryMethod || "Access instructions" : "Tap to reveal entry details"}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[11px] font-extrabold uppercase tracking-[0.16em] text-amber-800">
+              Lockbox & access
+            </span>
+            <span className="block truncate text-sm font-bold text-amber-950">
+              {access.method ?? "Access instructions"}
+              <span className="font-semibold text-amber-800"> · {revealed ? "tap to hide" : "tap to show"}</span>
+            </span>
           </span>
-        </span>
-        {revealed ? (
-          <EyeOff aria-hidden className="h-5 w-5 shrink-0 text-amber-700" />
-        ) : (
-          <Eye aria-hidden className="h-5 w-5 shrink-0 text-amber-700" />
-        )}
-      </button>
+          {revealed ? (
+            <EyeOff aria-hidden className="h-5 w-5 shrink-0 text-amber-700" />
+          ) : (
+            <Eye aria-hidden className="h-5 w-5 shrink-0 text-amber-700" />
+          )}
+        </button>
+        <EntryCopyButton
+          access={access}
+          className="press-tactile focus-ring inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-400 px-3 text-xs font-extrabold text-amber-950 transition hover:bg-amber-300"
+          copiedClassName="press-tactile focus-ring inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 text-xs font-extrabold text-white transition"
+          propertyName={propertyName}
+        />
+      </div>
       {revealed ? (
         <div className="animate-fade-in border-t border-amber-200 px-4 py-3 text-sm text-amber-950">
+          {access.code ? (
+            <p className="break-all font-mono text-2xl font-extrabold tabular-nums tracking-[0.18em]">
+              <span className="sr-only">Entry code: </span>
+              {access.code}
+            </p>
+          ) : null}
           {entryMethod ? (
             <p className="break-words font-display text-lg font-extrabold tracking-wide">{entryMethod}</p>
           ) : null}
-          {access ? <p className="mt-1 whitespace-pre-line break-words font-medium">{access}</p> : null}
+          {access.instructions ? (
+            <p className="mt-1 whitespace-pre-line break-words font-medium">{access.instructions}</p>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -271,7 +296,8 @@ function FocusHeroCard({
   const rawDetail = ctrl.focusedJob?._id === job._id ? ctrl.selectedJobDetail : null;
   // `undefined` = still loading; a detail for a different job means the query is catching up.
   const detail = rawDetail && rawDetail._id !== job._id ? undefined : rawDetail;
-  const directions = buildDirectionsHref(job.propertyAddress);
+  const address = detail?.property?.address?.trim() || job.propertyAddress;
+  const hasAddress = normalizeNavigationAddress(address) !== null;
   const rooms = formatRoomCounts({ bedrooms: job.propertyBedrooms, bathrooms: job.propertyBathrooms });
   const isMine = ctrl.focusedJob?._id === job._id && ctrl.focusedJobIsMine;
   const canEditStatus = isMine && job.status !== "COMPLETED" && job.status !== "CANCELLED";
@@ -317,7 +343,7 @@ function FocusHeroCard({
         </p>
         <p className="mt-0.5 flex items-start gap-1.5 text-sm text-slate-500">
           <MapPin aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
-          <span className="min-w-0 break-words">{job.propertyAddress}</span>
+          <span className="min-w-0 break-words">{address}</span>
         </p>
         {(job.assigneeNames?.length ?? 0) > 1 ? (
           <p className="mt-1 text-xs font-bold text-brand-700">Crew: {formatCrewLabel(job)}</p>
@@ -325,16 +351,13 @@ function FocusHeroCard({
       </div>
 
       <div className="relative mt-4 grid grid-cols-2 gap-2">
-        {directions ? (
-          <a
+        {hasAddress ? (
+          <NavigateLink
+            address={address}
             className="press-tactile focus-ring flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-slate-900 px-3 text-sm font-extrabold text-white"
-            href={directions}
-            rel="noreferrer"
-            target="_blank"
-          >
-            <Navigation aria-hidden className="h-4 w-4" />
-            Directions
-          </a>
+            iconClassName="h-4 w-4 shrink-0"
+            propertyName={job.propertyName}
+          />
         ) : (
           <span className="flex min-h-[52px] items-center justify-center rounded-2xl bg-slate-100 px-3 text-sm font-bold text-slate-400">
             No address
@@ -350,7 +373,7 @@ function FocusHeroCard({
       </div>
 
       <div className="relative mt-3 space-y-2">
-        <AccessCard detail={detail} />
+        <AccessCard detail={detail} propertyName={job.propertyName} />
         {notes.length > 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
             <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.16em] text-slate-500">
@@ -422,49 +445,78 @@ function OnDeckCard({
   now,
   onFocus,
   active,
+  order,
+  total,
 }: {
   ctrl: WorkerController;
   job: WorkerScheduleJob;
   now: number;
   onFocus: () => void;
   active?: boolean;
+  /** 1-based position in the day's sequence; shown instead of the day label. */
+  order?: number;
+  total?: number;
 }) {
+  const entry = ctrl.entryByJobId.get(job._id);
+  const showQuickActions = job.status !== "COMPLETED" && job.status !== "CANCELLED";
   return (
     <div
-      className={`flex min-w-0 items-center gap-2.5 rounded-2xl bg-white p-2.5 pl-3 ring-1 transition sm:gap-3 ${
+      className={`min-w-0 rounded-2xl bg-white p-2.5 pl-3 ring-1 transition ${
         active ? "ring-2 ring-brand-400 shadow-glow-brand" : "ring-slate-200 shadow-soft"
       } ${job.status === "COMPLETED" ? "opacity-70" : ""}`}
     >
-      <button
-        className="press-tactile focus-ring flex min-h-[48px] min-w-0 flex-1 items-center gap-3 rounded-xl text-left"
-        onClick={onFocus}
-        type="button"
-      >
-        <span className="flex w-14 shrink-0 flex-col items-center rounded-xl bg-brand-50 py-1.5 text-brand-800">
-          <span className="text-[10px] font-extrabold uppercase tracking-wider">
-            {formatWorkerDayLabel(job.scheduledStart).slice(0, 3)}
-          </span>
-          <span className="text-xs font-extrabold tabular-nums">{formatWorkerTime(job.scheduledStart)}</span>
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-display text-[15px] font-extrabold text-slate-900">
-            {job.propertyName}
-          </span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
-            <StatusPill status={job.status} />
-            {job.isBackToBack && job.status !== "COMPLETED" ? (
-              <span className="text-[11px] font-extrabold text-rose-600">
-                {formatCountdown(guestArrivalFor(job) - now)}
+      <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+        <button
+          aria-current={active ? "true" : undefined}
+          className="press-tactile focus-ring flex min-h-[48px] min-w-0 flex-1 items-center gap-3 rounded-xl text-left"
+          onClick={onFocus}
+          type="button"
+        >
+          <span className="flex w-14 shrink-0 flex-col items-center rounded-xl bg-brand-50 py-1.5 text-brand-800">
+            {order ? (
+              <span className="mb-0.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-600 px-1 text-[11px] font-extrabold tabular-nums text-white">
+                <span className="sr-only">Stop </span>
+                {order}
+                {total ? <span className="sr-only"> of {total}</span> : null}
               </span>
             ) : (
-              <span className="truncate text-[11px] font-semibold text-slate-500">
-                {formatWorkerJobType(job)}
+              <span className="text-[10px] font-extrabold uppercase tracking-wider">
+                {formatWorkerDayLabel(job.scheduledStart).slice(0, 3)}
               </span>
             )}
+            <span className="text-xs font-extrabold tabular-nums">{formatWorkerTime(job.scheduledStart)}</span>
           </span>
-        </span>
-      </button>
-      <LaunchChecklistButton ctrl={ctrl} job={job} size="compact" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-display text-[15px] font-extrabold text-slate-900">
+              {job.propertyName}
+            </span>
+            <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
+              <StatusPill status={job.status} />
+              {job.isBackToBack && job.status !== "COMPLETED" ? (
+                <span className="text-[11px] font-extrabold text-rose-600">
+                  {formatCountdown(guestArrivalFor(job) - now)}
+                </span>
+              ) : (
+                <span className="truncate text-[11px] font-semibold text-slate-500">
+                  {formatWorkerJobType(job)}
+                </span>
+              )}
+            </span>
+          </span>
+        </button>
+        <LaunchChecklistButton ctrl={ctrl} job={job} size="compact" />
+      </div>
+      {showQuickActions ? (
+        <JobQuickActions
+          accessInstructions={entry?.accessInstructions}
+          address={entry?.address ?? job.propertyAddress}
+          className="mt-2"
+          entryMethod={entry?.entryMethod}
+          propertyName={job.propertyName}
+          resetKey={job._id}
+          tone="edition1"
+        />
+      ) : null}
     </div>
   );
 }
@@ -570,7 +622,6 @@ function InspectorProperties({ ctrl }: { ctrl: WorkerController }) {
           ) : (
             <ul className="mt-2 divide-y divide-slate-100">
               {visible.map((item) => {
-                const href = buildDirectionsHref(item.property?.address);
                 return (
                   <li key={item._id} className="flex min-h-[52px] min-w-0 items-center gap-3 py-2">
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-50 text-accent-600">
@@ -584,17 +635,13 @@ function InspectorProperties({ ctrl }: { ctrl: WorkerController }) {
                         <span className="block truncate text-xs text-slate-500">{item.property.address}</span>
                       ) : null}
                     </span>
-                    {href ? (
-                      <a
-                        aria-label={`Directions to ${item.property?.name ?? "property"}`}
-                        className="press-tactile focus-ring flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700"
-                        href={href}
-                        rel="noreferrer"
-                        target="_blank"
-                      >
-                        <Navigation aria-hidden className="h-4 w-4" />
-                      </a>
-                    ) : null}
+                    <NavigateLink
+                      address={item.property?.address}
+                      className="press-tactile focus-ring flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700"
+                      iconClassName="h-4 w-4"
+                      iconOnly
+                      propertyName={item.property?.name ?? "property"}
+                    />
                   </li>
                 );
               })}
@@ -931,23 +978,28 @@ export function Edition1WorkerSchedule() {
       )}
 
       {dayJobs.length > 1 ? (
-        <section aria-label="Jobs this day" className="space-y-2">
+        <section aria-label="Stops this day, in order" className="space-y-2">
           <h3 className="px-1 text-[11px] font-extrabold uppercase tracking-[0.18em] text-slate-500">
-            This day · {dayJobs.length} jobs
+            Day order · {dayJobs.length} stops
           </h3>
-          {dayJobs.map((job) => (
-            <OnDeckCard
-              key={job._id}
-              active={job._id === focusInDay?._id}
-              ctrl={ctrl}
-              job={job}
-              now={now}
-              onFocus={() => {
-                ctrl.setSelectedJobId(job._id);
-                scrollToTop();
-              }}
-            />
-          ))}
+          <ol className="space-y-2">
+            {dayJobs.map((job, index) => (
+              <li key={job._id}>
+                <OnDeckCard
+                  active={job._id === focusInDay?._id}
+                  ctrl={ctrl}
+                  job={job}
+                  now={now}
+                  onFocus={() => {
+                    ctrl.setSelectedJobId(job._id);
+                    scrollToTop();
+                  }}
+                  order={index + 1}
+                  total={dayJobs.length}
+                />
+              </li>
+            ))}
+          </ol>
         </section>
       ) : null}
 

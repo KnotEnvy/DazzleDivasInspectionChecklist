@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useParams } from "react-router-dom";
 import type { Id } from "convex/_generated/dataModel";
 import {
   Archive,
@@ -28,6 +29,9 @@ import {
   ZoomOut,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { ProofReportSharePanel } from "@/components/ProofReportSharePanel";
+import { SectionErrorBoundary } from "@/components/SectionErrorBoundary";
+import { useCurrentUser } from "@/hooks/useCurrentUser";
 import {
   getIphoneExportDimensions,
   getIphoneExportFileName,
@@ -419,9 +423,16 @@ function photoKindOf(photo: ReviewPhoto): NonNullable<ReviewPhoto["kind"]> {
 
 export function CompletedInspectionReview({
   review,
+  inspectionId,
 }: {
   review: CompletedInspectionReviewData;
+  /** Defaults to the `:inspectionId` of the checklist route this review is shown on. */
+  inspectionId?: Id<"inspections">;
 }) {
+  const routeParams = useParams<{ inspectionId: string }>();
+  const { isAdmin } = useCurrentUser();
+  const shareInspectionId =
+    inspectionId ?? (routeParams.inspectionId as Id<"inspections"> | undefined);
   const [downloadingPhotoId, setDownloadingPhotoId] = useState<string | null>(null);
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [zipProgress, setZipProgress] = useState<{ done: number; total: number } | null>(null);
@@ -733,6 +744,15 @@ export function CompletedInspectionReview({
               </button>
             </div>
           </div>
+
+          {isAdmin && shareInspectionId ? (
+            <SectionErrorBoundary fallback={null}>
+              <ProofReportSharePanel
+                inspectionId={shareInspectionId}
+                propertyName={review.property_name}
+              />
+            </SectionErrorBoundary>
+          ) : null}
 
           {review.notes ? (
             <div className="mt-3 rounded-2xl border border-brand-100 bg-white p-3.5 shadow-2xs">

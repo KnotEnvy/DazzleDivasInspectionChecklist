@@ -38,8 +38,10 @@ if (typeof caches !== "undefined") {
 }
 
 // Native Capacitor apps load bundled assets locally from disk, so only register
-// the Workbox service worker in browser / PWA contexts.
-if (!isNativeApp()) {
+// the Workbox service worker in browser / PWA contexts. Public shared proof
+// reports (/r/:token) are opened by clients, who should not precache the app.
+const isPublicProofReport = window.location.pathname.startsWith("/r/");
+if (!isNativeApp() && !isPublicProofReport) {
   registerSW({
     immediate: true,
     onRegisteredSW(_swUrl, registration) {
