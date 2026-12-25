@@ -580,6 +580,27 @@ describe('workOrderUpdates native handlers (synthetic, in-memory ctx)', () => {
     expect(await db.get(jobId)).toMatchObject({ status: 'CANCELLED' });
   });
 
+  it('remembers the plan slot when an approved email moves a plan job, and adds nothing to a manual job', async () => {
+    const harborId = await db.insert('properties', { name: 'Harbor Cottage', clientLabel: 'Harbor Homes', isActive: true });
+    const move = async (from: string, to: string, task: string) => {
+      const updateId = await call<string>(recordRequest, adminId, { mailboxId: 'private-email', deliveryId: `move-${task}-${to}`,
+        message: `Breezeway work order for Harbor Cottage rescheduled from ${from} to ${to}. Task #${task}.` });
+      await expect(call(approve, adminId, { updateId })).resolves.toBe('approved');
+    };
+    const slot = Date.UTC(2026, 11, 10, 15);
+    const job = (servicePlanId: string | undefined, scheduledStart: number) => db.insert('jobs', {
+      propertyId: harborId, servicePlanId, jobType: 'CLEANING', status: 'SCHEDULED', scheduledStart, scheduledEnd: scheduledStart + 7_200_000, createdById: adminId,
+    });
+    const planJob = await job('servicePlans:weekly', slot);
+    await move('2026-12-10', '2026-12-12', 'BW-201');
+    await move('2026-12-12', '2026-12-13', 'BW-201');
+    expect(await db.get(planJob)).toMatchObject({ planOccurrenceStart: slot, scheduledStart: Date.UTC(2026, 11, 13, 15) });
+
+    const manualJob = await job(undefined, Date.UTC(2026, 11, 20, 15));
+    await move('2026-12-20', '2026-12-21', 'BW-202');
+    expect(await db.get(manualJob)).not.toHaveProperty('planOccurrenceStart');
+  });
+
   it('accepts Track work on Private Email and retains the property’s Great Ocean client', async () => {
     const updateId = await call<string>(recordRequest, adminId, { mailboxId: 'private-email', deliveryId: 'private-track',
       message: 'Track new work order scheduled for Atlantic Villa 101 on 2026-12-15. Work order GO-WO-550.' });
@@ -955,6 +976,13 @@ describe('review resolution: dismiss, listResolvableJobs, resolveReview (synthet
       expect(await db.get(updateId)).toMatchObject({
         state: 'approved', action: 'reschedule', propertyId, jobId: dec6, previousWorkDate: '2026-12-06', workDate: '2026-12-10', reviewedBy: adminId,
       });
+    });
+
+    it('remembers the plan slot when a review moves a plan job', async () => {
+      await db.patch(dec6, { servicePlanId: 'servicePlans:weekly' });
+      const updateId = await holdForReview();
+      await call(resolveReview, adminId, { updateId, mode: 'reschedule', jobId: dec6, workDate: '2026-12-10' });
+      expect(await db.get(dec6)).toMatchObject({ planOccurrenceStart: DEC6 });
     });
 
     it('leaves the arrival deadline alone for non-B2B jobs and requires a job and date', async () => {

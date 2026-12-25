@@ -13,6 +13,7 @@ import type { Doc, Id } from './_generated/dataModel';
 import { internal } from './_generated/api';
 import { requireAdmin } from './lib/permissions';
 import { assertActiveAdmin, activeAdminId } from './lib/dazzleAccess';
+import { rememberPlanSlot } from './lib/jobLifecycle';
 import { describeJobStatusChange } from './lib/jobStatusChange';
 import { getResendConfiguration } from './lib/resendService';
 import {
@@ -823,6 +824,7 @@ export async function approveWorkOrderUpdate(
       await ctx.db.patch(job._id, {
         scheduledStart: nextScheduledStart,
         scheduledEnd: nextScheduledEnd,
+        ...rememberPlanSlot(job, nextScheduledStart),
         ...(assigneeId ? { assigneeId } : {}),
         ...(nextProviderWorkOrder ? { providerWorkOrder: nextProviderWorkOrder } : {}),
       });
@@ -1076,6 +1078,7 @@ export const resolveReview = mutation({
       await ctx.db.patch(job._id, {
         scheduledStart,
         scheduledEnd,
+        ...rememberPlanSlot(job, scheduledStart),
         ...(arrivalDeadline !== undefined ? { arrivalDeadline } : {}),
         ...(job.providerWorkOrder
           ? { providerWorkOrder: { ...job.providerWorkOrder, revision: (job.providerWorkOrder.revision ?? 1) + 1 } }

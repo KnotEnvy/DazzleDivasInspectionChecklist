@@ -129,6 +129,8 @@ const schema = defineSchema({
     })),
     propertyId: v.id("properties"),
     servicePlanId: v.optional(v.id("servicePlans")),
+    // Set when a plan job is moved: the start time of the plan slot it was generated for
+    planOccurrenceStart: v.optional(v.number()),
     jobType: v.union(
       v.literal("CLEANING"),
       v.literal("INSPECTION"),
@@ -169,6 +171,7 @@ const schema = defineSchema({
     .index("by_property_start", ["propertyId", "scheduledStart"])
     .index("by_service_plan", ["servicePlanId"])
     .index("by_service_plan_start", ["servicePlanId", "scheduledStart"])
+    .index("by_service_plan_occurrence", ["servicePlanId", "planOccurrenceStart"])
     .index("by_provider_order", ["providerWorkOrder.providerJobId"])
     .index("by_assignee", ["assigneeId"])
     .index("by_assignee_start", ["assigneeId", "scheduledStart"])

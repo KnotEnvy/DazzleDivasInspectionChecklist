@@ -2,6 +2,7 @@ import { checklistTypeForJobType } from "./validators";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CHECKLIST_START_HOUR = 7;
+const BACK_TO_BACK_ARRIVAL_HOUR = 16;
 const DEFAULT_PROPERTY_TIME_ZONE = "America/New_York";
 
 export type LifecycleChecklistType = "CLEANING" | "INSPECTION";
@@ -152,6 +153,18 @@ export function getChecklistActiveLimitBlockReason(params: {
   const limit = getMaxActiveChecklistsForRole(params.role);
   const workerLabel = params.role === "INSPECTOR" ? "Inspector" : "Cleaner";
   return `${workerLabel} already has ${params.activeCount} active checklists. Limit is ${limit}.`;
+}
+
+/** 4 PM at the property on the job's local day. The server's own time zone must not affect it. */
+export function getBackToBackArrivalDeadline(params: { scheduledStart: number; timeZone?: string }) {
+  const timeZone = params.timeZone?.trim() || DEFAULT_PROPERTY_TIME_ZONE;
+  try {
+    getFormatter(timeZone);
+  } catch {
+    throw new Error(`This property's time zone "${timeZone}" is not valid. Correct it on the property, then try again.`);
+  }
+  const { year, month, day } = getZonedParts(params.scheduledStart, timeZone);
+  return zonedDateTimeToUtc({ year, month, day, hour: BACK_TO_BACK_ARRIVAL_HOUR, minute: 0 }, timeZone);
 }
 
 export function getJobChecklistStartTiming(params: {
@@ -330,4 +343,17 @@ export function assertAllRoomsCompleted(
       `Complete the remaining ${remainingRooms} room${remainingRooms === 1 ? "" : "s"} before finishing the checklist`
     );
   }
+}
+
+/**
+ * Patch fields for a job whose start time changes. A plan job keeps the slot it was generated for,
+ * so generateJobs does not fill that slot a second time. Use it wherever scheduledStart is patched.
+ */
+export function rememberPlanSlot(
+  job: { servicePlanId?: unknown; scheduledStart: number; planOccurrenceStart?: number },
+  nextStart: number
+): { planOccurrenceStart?: number } {
+  return job.servicePlanId && job.scheduledStart !== nextStart
+    ? { planOccurrenceStart: job.planOccurrenceStart ?? job.scheduledStart }
+    : {};
 }
