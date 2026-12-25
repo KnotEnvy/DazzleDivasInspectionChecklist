@@ -51,6 +51,15 @@ async function ensureAssigneeIsEligible(
 
   const requiredRole = assignmentRoleForChecklistType(checklistType);
 
+  // Admins can run any checklist type themselves (early starts, urgent coverage,
+  // testing) without a property assignment row. Worker roles stay strictly gated.
+  if (assignee.role === "ADMIN") {
+    if (!assignee.isActive) {
+      throw new Error("Assignee account is deactivated");
+    }
+    return assignee;
+  }
+
   if (assignee.role !== requiredRole) {
     throw new Error(`Assignee must have role ${requiredRole}`);
   }
@@ -82,8 +91,13 @@ async function ensureAssigneeIsEligible(
 async function assertActiveInspectionCapacity(
   ctx: MutationCtx,
   assigneeId: Id<"users">,
-  assigneeRole: "CLEANER" | "INSPECTOR"
+  assigneeRole: Doc<"users">["role"]
 ) {
+  // Admin-run checklists are not capped; the 3 / 5 limits apply to workers only.
+  if (assigneeRole === "ADMIN") {
+    return;
+  }
+
   const activeInspections = await ctx.db
     .query("inspections")
     .withIndex("by_assignee_status", (q) =>
@@ -106,7 +120,8 @@ async function assertActiveInspectionCapacity(
 
 async function loadFinancialApprovalByInspectionId(
   ctx: QueryCtx,
-  inspections: Array<Pick<Doc<"inspections">, "_id" | "type">>
+  inspections: Array<Pick<Doc<"inspections">, "_id" | "type">>,
+  linkedJobsByInspectionId?: Map<Id<"inspections">, Array<Doc<"jobs">>>
 ) {
   const entries = await Promise.all(
     inspections.map(async (inspection) => {
@@ -114,10 +129,12 @@ async function loadFinancialApprovalByInspectionId(
         return [inspection._id, false] as const;
       }
 
-      const linkedJob = await ctx.db
-        .query("jobs")
-        .withIndex("by_linked_inspection", (q) => q.eq("linkedInspectionId", inspection._id))
-        .unique();
+      const linkedJob = linkedJobsByInspectionId
+        ? linkedJobsByInspectionId.get(inspection._id)?.[0] ?? null
+        : await ctx.db
+            .query("jobs")
+            .withIndex("by_linked_inspection", (q) => q.eq("linkedInspectionId", inspection._id))
+            .unique();
 
       if (!linkedJob) {
         return [inspection._id, false] as const;
@@ -176,18 +193,20 @@ async function loadAssigneeNamesByUserId(ctx: QueryCtx, userIds: Array<Id<"users
 
 async function buildCompletedHistoryItems(
   ctx: QueryCtx,
-  inspections: Array<Doc<"inspections">>
+  inspections: Array<Doc<"inspections">>,
+  preloadedLinkedJobs?: Map<Id<"inspections">, Array<Doc<"jobs">>>
 ) {
-  const [financialApprovalByInspectionId, linkedJobsByInspectionId] = await Promise.all([
-    loadFinancialApprovalByInspectionId(ctx, inspections),
-    loadLinkedJobsByInspectionId(ctx, inspections),
+  const linkedJobsByInspectionId =
+    preloadedLinkedJobs ?? (await loadLinkedJobsByInspectionId(ctx, inspections));
+  const [financialApprovalByInspectionId, assigneeNamesByUserId] = await Promise.all([
+    loadFinancialApprovalByInspectionId(ctx, inspections, linkedJobsByInspectionId),
+    loadAssigneeNamesByUserId(
+      ctx,
+      Array.from(linkedJobsByInspectionId.values()).flatMap((linkedJobs) =>
+        linkedJobs.flatMap(getAssignedWorkerIds)
+      )
+    ),
   ]);
-  const assigneeNamesByUserId = await loadAssigneeNamesByUserId(
-    ctx,
-    Array.from(linkedJobsByInspectionId.values()).flatMap((linkedJobs) =>
-      linkedJobs.flatMap(getAssignedWorkerIds)
-    )
-  );
 
   return await Promise.all(
     inspections.map(async (inspection) => {
@@ -257,12 +276,34 @@ export const listActive = query({
         .collect();
     }
 
-    return await ctx.db
+    const ownActive = await ctx.db
       .query("inspections")
       .withIndex("by_assignee_status", (q) =>
         q.eq("assigneeId", user._id).eq("status", "IN_PROGRESS")
       )
       .collect();
+
+    // Teammates on a crew job (job.assigneeId / additionalAssigneeIds) share the
+    // same live checklist, matching requireInspectionAccess and history access.
+    const ownIds = new Set(ownActive.map((inspection) => inspection._id));
+    const otherActive = (
+      await ctx.db
+        .query("inspections")
+        .withIndex("by_status", (q) => q.eq("status", "IN_PROGRESS"))
+        .collect()
+    ).filter(
+      (inspection) =>
+        !ownIds.has(inspection._id) &&
+        assignmentRoleForChecklistType(inspection.type) === user.role
+    );
+    const linkedJobsByInspectionId = await loadLinkedJobsByInspectionId(ctx, otherActive);
+    const teamActive = otherActive.filter((inspection) =>
+      (linkedJobsByInspectionId.get(inspection._id) ?? []).some((job) =>
+        getAssignedWorkerIds(job).some((assigneeId) => assigneeId === user._id)
+      )
+    );
+
+    return [...ownActive, ...teamActive];
   },
 });
 
@@ -313,6 +354,96 @@ export const listCompletedPaginated = query({
     return {
       ...results,
       page: await buildCompletedHistoryItems(ctx, results.page),
+    };
+  },
+});
+
+export const getFullById = query({
+  args: { inspectionId: v.id("inspections") },
+  handler: async (ctx, args) => {
+    const { inspection } = await requireInspectionAccess(ctx, args.inspectionId);
+
+    const [roomInspections, allPhotos] = await Promise.all([
+      ctx.db
+        .query("roomInspections")
+        .withIndex("by_inspection", (q) => q.eq("inspectionId", args.inspectionId))
+        .collect(),
+      ctx.db
+        .query("photos")
+        .withIndex("by_inspection", (q) => q.eq("inspectionId", args.inspectionId))
+        .collect(),
+    ]);
+
+    const [allTaskResults, photosWithUrls] = await Promise.all([
+      loadInspectionTaskResults(ctx, args.inspectionId, roomInspections),
+      Promise.all(
+        allPhotos.map(async (photo) => ({
+          ...photo,
+          url: await ctx.storage.getUrl(photo.storageId),
+        }))
+      ),
+    ]);
+
+    const tasksByRoom = new Map<string, typeof allTaskResults>();
+    for (const task of allTaskResults) {
+      const key = String(task.roomInspectionId);
+      const list = tasksByRoom.get(key);
+      if (list) {
+        list.push(task);
+      } else {
+        tasksByRoom.set(key, [task]);
+      }
+    }
+
+    const photosByRoom = new Map<string, typeof photosWithUrls>();
+    for (const photo of photosWithUrls) {
+      const key = String(photo.roomInspectionId);
+      const list = photosByRoom.get(key);
+      if (list) {
+        list.push(photo);
+      } else {
+        photosByRoom.set(key, [photo]);
+      }
+    }
+
+    const roomsWithProgress = roomInspections.map((roomInspection) => {
+      const roomTasks = (tasksByRoom.get(String(roomInspection._id)) ?? []).sort(
+        (left, right) => left._creationTime - right._creationTime
+      );
+      const roomPhotos = photosByRoom.get(String(roomInspection._id)) ?? [];
+
+      return {
+        ...roomInspection,
+        totalTasks: roomTasks.length,
+        completedTasks: roomTasks.filter((task) => task.completed).length,
+        issueCount: roomTasks.filter((task) => task.hasIssue).length,
+        photoCount: roomPhotos.length,
+      };
+    });
+
+    const roomDetails = roomInspections.map((roomInspection) => ({
+      ...roomInspection,
+      taskResults: (tasksByRoom.get(String(roomInspection._id)) ?? []).sort(
+        (left, right) => left._creationTime - right._creationTime
+      ),
+      photos: photosByRoom.get(String(roomInspection._id)) ?? [],
+    }));
+
+    return {
+      ...inspection,
+      roomInspections: roomsWithProgress,
+      roomDetails,
+      canStop:
+        inspection.status === "IN_PROGRESS" &&
+        !inspection.notes?.trim() &&
+        roomsWithProgress.every(
+          (room) =>
+            room.status === "PENDING" &&
+            !room.notes?.trim() &&
+            room.completedTasks === 0 &&
+            (room.issueCount ?? 0) === 0 &&
+            room.photoCount === 0
+        ),
     };
   },
 });
@@ -423,11 +554,7 @@ export const create = mutation({
       }
     );
 
-    await assertActiveInspectionCapacity(
-      ctx,
-      assigneeId,
-      assignmentRoleForChecklistType(args.type)
-    );
+    await assertActiveInspectionCapacity(ctx, assigneeId, assignee.role);
 
     const startedAt = Date.now();
     const inspectionId = await ctx.db.insert("inspections", {
@@ -478,15 +605,17 @@ export const create = mutation({
           requiredPhotoMin,
         });
 
-        for (const task of tasks) {
-          await ctx.db.insert("taskResults", {
-            taskId: task.sourceTaskId,
-            inspectionId,
-            roomInspectionId,
-            taskDescription: task.description,
-            completed: false,
-          });
-        }
+        await Promise.all(
+          tasks.map((task) =>
+            ctx.db.insert("taskResults", {
+              taskId: task.sourceTaskId,
+              inspectionId,
+              roomInspectionId,
+              taskDescription: task.description,
+              completed: false,
+            })
+          )
+        );
       }
     }
 

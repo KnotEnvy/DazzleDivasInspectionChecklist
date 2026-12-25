@@ -1,15 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192">
   <defs>
-    <linearGradient id="bg" x1="16" y1="16" x2="176" y2="176" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#be185d"/>
-      <stop offset="1" stop-color="#ec4899"/>
+    <linearGradient id="bg" x2="1" y2="1">
+      <stop stop-color="#fdf2f8"/>
+      <stop offset="1" stop-color="#fff"/>
     </linearGradient>
+    <g id="wing">
+      <path d="M93 104C83 61 60 37 22 34c9 12 12 28 14 40 4 22 26 32 57 30Z" fill="#ec4899"/>
+      <path d="M93 104C80 105 58 110 49 123c-9 12-5 27 4 36 25-6 42-27 40-55Z" fill="#06b6d4"/>
+      <path d="M93 104C65 82 40 60 22 34c38 3 61 27 71 70Z" fill="#06b6d4"/>
+      <path d="M93 104C72 116 57 132 53 159c25-6 42-27 40-55Z" fill="#be185d"/>
+      <path d="M93 104c-13 1-31 7-37 18 16 1 29-6 37-18Z" fill="#fbbf24"/>
+      <path d="M93 104C75 100 51 89 36 74c4 22 26 32 57 30Z" fill="#be185d"/>
+      <path d="M93 104C83 61 60 37 22 34c9 12 12 28 14 40 4 22 26 32 57 30Zm0 0c-13 1-35 6-44 19-9 12-5 27 4 36 25-6 42-27 40-55Z" fill="none" stroke="#082d45" stroke-width="4" stroke-linejoin="round"/>
+    </g>
   </defs>
   <rect width="192" height="192" rx="42" fill="url(#bg)"/>
-  <path d="M55 118L84 85L106 105L136 74" stroke="#F8FAFC" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="55" cy="118" r="10" fill="#F8FAFC"/>
-  <circle cx="84" cy="85" r="10" fill="#F8FAFC"/>
-  <circle cx="106" cy="105" r="10" fill="#F8FAFC"/>
-  <circle cx="136" cy="74" r="10" fill="#F8FAFC"/>
+  <use href="#wing"/>
+  <use href="#wing" transform="translate(192) scale(-1 1)"/>
+  <path d="M96 83c-2-12-7-21-15-26m15 26c2-12 7-21 15-26" fill="none" stroke="#082d45" stroke-width="4" stroke-linecap="round"/>
+  <path d="M96 139c-4-11-6-28-6-42a6 6 0 0 1 12 0c0 14-2 31-6 42Z" fill="#082d45"/>
+  <path d="M96 33q2 9 11 11-9 2-11 11-2-9-11-11 9-2 11-11Z" fill="#be185d"/>
 </svg>
 

@@ -1,0 +1,11 @@
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*:Zone.Identifier
+*.tmp
+*.bak
+*.orig
+*~
+
+# Local agent/tool caches
+.claude/settings.local.json

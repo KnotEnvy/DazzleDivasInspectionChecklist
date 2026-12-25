@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Dazzle Divas</string>
+    <string name="title_activity_main">Dazzle Divas</string>
+    <string name="package_name">com.dazzledivas.hub</string>
+    <string name="custom_url_scheme">com.dazzledivas.hub</string>
+</resources>

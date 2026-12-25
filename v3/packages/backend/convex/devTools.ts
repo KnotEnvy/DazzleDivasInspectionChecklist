@@ -1,8 +1,8 @@
-import { action, mutation, query } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { v } from "convex/values";
 import { userRoleValidator, assignmentRoleValidator } from "./lib/validators";
-import { createAccount } from "@convex-dev/auth/server";
+import { createAccount, modifyAccountCredentials, retrieveAccount } from "@convex-dev/auth/server";
 import { buildUserProfile, normalizeEmail, type UserRole } from "./auth";
 
 const RESET_CONFIRM_TOKEN = "RESET_DAZZLE_V3";
@@ -11,10 +11,25 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 function assertDevDeployment() {
   const deployment = process.env.CONVEX_DEPLOYMENT ?? "";
-  // In some local/dev runtime contexts this env var can be unset.
-  // Only explicitly block known prod deployments.
-  if (deployment && !deployment.startsWith("dev:")) {
-    throw new Error("This mutation is only allowed on a dev deployment");
+  const cloudUrl = process.env.CONVEX_CLOUD_URL ?? "";
+  const siteUrl = process.env.SITE_URL ?? process.env.CONVEX_SITE_URL ?? "";
+  if (
+    deployment.includes("stoic-dinosaur-501") ||
+    cloudUrl.includes("stoic-dinosaur-501") ||
+    siteUrl.includes("dazzledivascleaning.com")
+  ) {
+    throw new Error("This tool is disabled outside isolated dev deployments");
+  }
+
+  if (!(
+    deployment.startsWith("dev:") ||
+    cloudUrl.includes("festive-crocodile-100") ||
+    cloudUrl.includes("127.0.0.1") ||
+    cloudUrl.includes("localhost") ||
+    siteUrl.includes("127.0.0.1") ||
+    siteUrl.includes("localhost")
+  )) {
+    throw new Error("This tool is disabled outside isolated dev deployments");
   }
 }
 
@@ -167,7 +182,7 @@ async function deleteInspectionTree(ctx: any, inspectionIds: Id<"inspections">[]
   };
 }
 
-export const resetProjectData = mutation({
+export const resetProjectData = internalMutation({
   args: {
     confirm: v.string(),
   },
@@ -322,7 +337,7 @@ const SAMPLE_PROPERTIES = [
   },
 ];
 
-export const seedStarterData = mutation({
+export const seedStarterData = internalMutation({
   args: {
     confirm: v.string(),
   },
@@ -386,7 +401,7 @@ export const seedStarterData = mutation({
   },
 });
 
-export const seedPilotTestProperties = mutation({
+export const seedPilotTestProperties = internalMutation({
   args: {
     confirm: v.string(),
   },
@@ -572,7 +587,7 @@ export const seedPilotTestProperties = mutation({
   },
 });
 
-export const removePilotTestProperties = mutation({
+export const removePilotTestProperties = internalMutation({
   args: {
     confirm: v.string(),
   },
@@ -633,6 +648,14 @@ export const removePilotTestProperties = mutation({
           inspectionIds.push(job.linkedInspectionId);
         }
 
+        const jobUpdates = await ctx.db
+          .query("workOrderUpdates")
+          .withIndex("by_job", (q: any) => q.eq("jobId", job._id))
+          .collect();
+        for (const update of jobUpdates) {
+          await ctx.db.delete(update._id);
+        }
+
         const jobEvents = await ctx.db
           .query("jobEvents")
           .withIndex("by_job", (q: any) => q.eq("jobId", job._id))
@@ -680,7 +703,7 @@ export const removePilotTestProperties = mutation({
   },
 });
 
-export const setUserRoleByEmail = mutation({
+export const setUserRoleByEmail = internalMutation({
   args: {
     confirm: v.string(),
     email: v.string(),
@@ -713,7 +736,7 @@ export const setUserRoleByEmail = mutation({
   },
 });
 
-export const assignUserToAllProperties = mutation({
+export const assignUserToAllProperties = internalMutation({
   args: {
     confirm: v.string(),
     email: v.string(),
@@ -779,7 +802,7 @@ export const assignUserToAllProperties = mutation({
   },
 });
 
-export const createDevUser = action({
+export const createDevUser = internalAction({
   args: {
     name: v.string(),
     email: v.string(),
@@ -841,7 +864,49 @@ export const createDevUser = action({
     }
   },
 });
-export const listSetupUsers = query({
+
+export const setDevUserPassword = internalAction({
+  args: {
+    confirm: v.string(),
+    email: v.string(),
+    password: v.string(),
+  },
+  handler: async (ctx, args): Promise<{ ok: true; email: string; verified: boolean }> => {
+    assertDevDeployment();
+    assertToken(args.confirm);
+
+    const email = normalizeEmail(args.email);
+    if (!email.endsWith(".test") && !email.endsWith(".invalid")) {
+      throw new Error("setDevUserPassword only allows .test or .invalid dev accounts");
+    }
+    if (args.password.length < 8) {
+      throw new Error("Password must be at least 8 characters");
+    }
+
+    await modifyAccountCredentials(ctx, {
+      provider: "password",
+      account: {
+        id: email,
+        secret: args.password,
+      },
+    });
+
+    const verified = await retrieveAccount(ctx, {
+      provider: "password",
+      account: {
+        id: email,
+        secret: args.password,
+      },
+    });
+
+    return {
+      ok: true,
+      email,
+      verified: Boolean(verified?.user?._id),
+    };
+  },
+});
+export const listSetupUsers = internalQuery({
   args: {},
   handler: async (ctx) => {
     assertDevDeployment();
@@ -855,6 +920,264 @@ export const listSetupUsers = query({
         isActive: user.isActive,
       }))
       .sort((a, b) => a.email.localeCompare(b.email));
+  },
+});
+
+export const seedPilotWorkOrderPair = internalMutation({
+  args: {
+    confirm: v.string(),
+    adminEmail: v.string(),
+    cleanerEmail: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    assertDevDeployment();
+    assertToken(args.confirm);
+
+    const admin = await ctx.db
+      .query("users")
+      .withIndex("by_email", (q: any) => q.eq("email", normalizeEmail(args.adminEmail)))
+      .unique();
+    if (!admin || !admin.isActive || admin.role !== "ADMIN") {
+      throw new Error("Active dev admin user is required.");
+    }
+
+    const cleaner = args.cleanerEmail
+      ? await ctx.db
+          .query("users")
+          .withIndex("by_email", (q: any) => q.eq("email", normalizeEmail(args.cleanerEmail!)))
+          .unique()
+      : null;
+
+    const activeCleaners = (
+      await ctx.db
+        .query("users")
+        .withIndex("by_role", (q: any) => q.eq("role", "CLEANER"))
+        .collect()
+    ).filter((user: Doc<"users">) => user.isActive);
+    const victoria =
+      activeCleaners.find((user: Doc<"users">) =>
+        user.name.trim().toLowerCase().startsWith("victoria")
+      ) ??
+      activeCleaners.find(
+        (user: Doc<"users">) => user.email.trim().toLowerCase() === "victoria@dazzledivas.test"
+      ) ??
+      null;
+
+    const ensureCleanerAssignment = async (
+      propertyId: Id<"properties">,
+      userId: Id<"users">
+    ) => {
+      const existingAssignment = await ctx.db
+        .query("propertyAssignments")
+        .withIndex("by_property_user_role_active", (q: any) =>
+          q
+            .eq("propertyId", propertyId)
+            .eq("userId", userId)
+            .eq("assignmentRole", "CLEANER")
+            .eq("isActive", true)
+        )
+        .unique();
+      if (!existingAssignment) {
+        await ctx.db.insert("propertyAssignments", {
+          propertyId,
+          userId,
+          assignmentRole: "CLEANER",
+          startDate: Date.now(),
+          isActive: true,
+        });
+      }
+    };
+
+    const unit507Name = `${TEST_PILOT_PREFIX} Unit 507 · Great Ocean`;
+    const allProps = await ctx.db.query("properties").collect();
+    let prop507 = allProps.find((p: Doc<"properties">) => p.name === unit507Name);
+    if (!prop507) {
+      const propId = await ctx.db.insert("properties", {
+        name: unit507Name,
+        address: "507 Ocean Trace Blvd, New Smyrna Beach, FL 32169",
+        clientLabel: "Great Ocean · Pilot",
+        propertyType: "RESIDENTIAL",
+        bedrooms: 2,
+        bathrooms: 2,
+        timezone: "America/New_York",
+        notes: `${TEST_PILOT_PREFIX} Isolated work-order intake pilot property.`,
+        isArchived: false,
+        isActive: true,
+      });
+      prop507 = (await ctx.db.get(propId))!;
+    }
+
+    if (cleaner && cleaner.role === "CLEANER" && cleaner.isActive) {
+      await ensureCleanerAssignment(prop507._id, cleaner._id);
+    }
+    if (victoria) {
+      await ensureCleanerAssignment(prop507._id, victoria._id);
+    }
+
+    const ensureWorkOrderJob = async (day: number, providerJobId: string) => {
+      const scheduledStart = Date.UTC(2026, 11, day, 15, 0, 0);
+      const existing = await ctx.db
+        .query("jobs")
+        .withIndex("by_provider_order", (q: any) =>
+          q.eq("providerWorkOrder.providerJobId", providerJobId)
+        )
+        .first();
+      if (existing) {
+        return existing._id;
+      }
+      const jobId = await ctx.db.insert("jobs", {
+        propertyId: prop507!._id,
+        jobType: "CLEANING",
+        status: "SCHEDULED",
+        scheduledStart,
+        scheduledEnd: scheduledStart + 3 * 60 * 60 * 1000,
+        assigneeId: cleaner?._id,
+        priority: "HIGH",
+        intakeSource: "EMAIL",
+        clientLabel: "Great Ocean · Pilot",
+        notes: `${TEST_PILOT_PREFIX} Scheduled work order ${providerJobId} for Unit 507.`,
+        createdById: admin._id,
+        providerWorkOrder: {
+          provider: "track",
+          clientId: "great-ocean",
+          propertyKey: "go-507",
+          unit: "507",
+          providerJobId,
+          revision: 1,
+        },
+      });
+      await ctx.db.insert("jobEvents", {
+        jobId,
+        eventType: "JOB_SEEDED",
+        actorId: admin._id,
+        metadata: JSON.stringify({
+          source: "devTools.seedPilotWorkOrderPair",
+          providerJobId,
+        }),
+        createdAt: Date.now(),
+      });
+      return jobId;
+    };
+
+    const dec6JobId = await ensureWorkOrderJob(6, "go-wo-6");
+    const dec8JobId = await ensureWorkOrderJob(8, "go-wo-8");
+
+    let cleanerTodayJobId: Id<"jobs"> | null = null;
+    if (cleaner && cleaner.role === "CLEANER" && cleaner.isActive) {
+      const sprintName = `${TEST_PILOT_PREFIX} Studio Sprint`;
+      let sprintProp = allProps.find((p: Doc<"properties">) => p.name === sprintName);
+      if (!sprintProp) {
+        const sprintId = await ctx.db.insert("properties", {
+          name: sprintName,
+          address: "14 Juniper Walk, Orlando, FL",
+          description: "Small 1 bed turnover for fast worker-flow and checklist smoke passes.",
+          propertyType: "RESIDENTIAL",
+          bedrooms: 1,
+          bathrooms: 1,
+          timezone: "America/New_York",
+          entryMethod: "Lockbox",
+          accessInstructions: "Test lockbox 0000 (isolated pilot).",
+          serviceNotes: "Acceptance-only room for 3-photo offline interruption verification.",
+          isArchived: false,
+          isActive: true,
+        });
+        sprintProp = (await ctx.db.get(sprintId))!;
+      }
+
+      await ensureCleanerAssignment(sprintProp._id, cleaner._id);
+      if (victoria) {
+        await ensureCleanerAssignment(sprintProp._id, victoria._id);
+      }
+
+      const existingFinanceCfg = await ctx.db
+        .query("financePropertyConfigs")
+        .withIndex("by_property", (q: any) => q.eq("propertyId", sprintProp!._id))
+        .unique();
+      if (!existingFinanceCfg) {
+        await ctx.db.insert("financePropertyConfigs", {
+          propertyId: sprintProp._id,
+          cleaningRevenuePerJob: 185,
+          roomComboUnits: 2,
+          updatedAt: Date.now(),
+          updatedById: admin._id,
+        });
+      }
+
+      const existingPayProfile = await ctx.db
+        .query("workerPayProfiles")
+        .withIndex("by_user_role_active", (q: any) =>
+          q.eq("userId", cleaner._id).eq("role", "CLEANER").eq("isActive", true)
+        )
+        .first();
+      if (!existingPayProfile) {
+        await ctx.db.insert("workerPayProfiles", {
+          userId: cleaner._id,
+          role: "CLEANER",
+          perRoomComboRate: 30,
+          unitBonus: 15,
+          effectiveStart: Date.now() - 7 * DAY_MS,
+          isActive: true,
+          updatedAt: Date.now(),
+          updatedById: admin._id,
+        });
+      }
+
+      const todayStart = timestampDaysFromNow(0, 10, 0);
+      const todayEnd = timestampDaysFromNow(0, 13, 0);
+      const propJobs = await ctx.db
+        .query("jobs")
+        .withIndex("by_property", (q: any) => q.eq("propertyId", sprintProp!._id))
+        .collect();
+      const reusable = propJobs.find(
+        (j: Doc<"jobs">) =>
+          j.assigneeId === cleaner._id &&
+          (j.status === "SCHEDULED" || j.status === "IN_PROGRESS")
+      );
+      if (reusable) {
+        cleanerTodayJobId = reusable._id;
+      } else {
+        cleanerTodayJobId = await ctx.db.insert("jobs", {
+          propertyId: sprintProp._id,
+          jobType: "CLEANING",
+          scheduledStart: todayStart,
+          scheduledEnd: todayEnd,
+          assigneeId: cleaner._id,
+          status: "SCHEDULED",
+          priority: "HIGH",
+          isBackToBack: true,
+          arrivalDeadline: timestampDaysFromNow(0, 16, 0),
+          notes: `${TEST_PILOT_PREFIX} Acceptance-only 3-photo interruption & checklist verification job.`,
+          createdById: admin._id,
+        });
+        await ctx.db.insert("jobEvents", {
+          jobId: cleanerTodayJobId,
+          eventType: "JOB_SEEDED",
+          actorId: admin._id,
+          metadata: JSON.stringify({
+            source: "devTools.seedPilotWorkOrderPair",
+            testPilotProperty: sprintName,
+          }),
+          createdAt: Date.now(),
+        });
+      }
+    }
+
+    if (victoria) {
+      const pilotProperties = await findPilotProperties(ctx);
+      for (const pilotProperty of pilotProperties) {
+        if (pilotProperty.isActive && !pilotProperty.isArchived) {
+          await ensureCleanerAssignment(pilotProperty._id, victoria._id);
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      unit507PropertyId: prop507._id,
+      dec6JobId,
+      dec8JobId,
+      cleanerTodayJobId,
+    };
   },
 });
 

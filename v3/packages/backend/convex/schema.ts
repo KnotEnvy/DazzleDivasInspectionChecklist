@@ -2,6 +2,7 @@ import { defineSchema, defineTable } from "convex/server";
 import { authTables } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { propertyChecklistOverrideValidator } from "./lib/checklistTemplates";
+import { billingModeValidator } from "./lib/validators";
 
 const schema = defineSchema({
   ...authTables,
@@ -60,6 +61,7 @@ const schema = defineSchema({
     activeInspectorAssignments: v.optional(v.number()),
     activeServicePlans: v.optional(v.number()),
     checklistOverrides: v.optional(propertyChecklistOverrideValidator),
+    billingMode: v.optional(billingModeValidator),
     isArchived: v.optional(v.boolean()),
     isActive: v.boolean(),
   })
@@ -121,6 +123,10 @@ const schema = defineSchema({
     .index("by_property_active", ["propertyId", "isActive"]),
 
   jobs: defineTable({
+    providerWorkOrder: v.optional(v.object({
+      provider: v.string(), clientId: v.string(), propertyKey: v.string(),
+      unit: v.string(), providerJobId: v.string(), revision: v.number(),
+    })),
     propertyId: v.id("properties"),
     servicePlanId: v.optional(v.id("servicePlans")),
     // Set when a plan job is moved: the start time of the plan slot it was generated for
@@ -166,6 +172,7 @@ const schema = defineSchema({
     .index("by_service_plan", ["servicePlanId"])
     .index("by_service_plan_start", ["servicePlanId", "scheduledStart"])
     .index("by_service_plan_occurrence", ["servicePlanId", "planOccurrenceStart"])
+    .index("by_provider_order", ["providerWorkOrder.providerJobId"])
     .index("by_assignee", ["assigneeId"])
     .index("by_assignee_start", ["assigneeId", "scheduledStart"])
     .index("by_assignee_status_start", ["assigneeId", "status", "scheduledStart"])
@@ -174,6 +181,17 @@ const schema = defineSchema({
     .index("by_status_completed_at", ["status", "completedAt"])
     .index("by_scheduled_start", ["scheduledStart"])
     .index("by_linked_inspection", ["linkedInspectionId"]),
+
+  workOrderUpdates: defineTable({
+    mailboxId: v.string(), deliveryId: v.string(), summary: v.string(),
+    state: v.union(v.literal('pending'), v.literal('approved'), v.literal('stale'), v.literal('review'), v.literal('ignored')),
+    action: v.optional(v.union(v.literal('schedule'), v.literal('reschedule'), v.literal('cancel'))),
+    provider: v.optional(v.string()),
+    propertyId: v.optional(v.id('properties')),
+    jobId: v.optional(v.id('jobs')), previousWorkDate: v.optional(v.string()), workDate: v.optional(v.string()), unit: v.optional(v.string()),
+    expectedState: v.optional(v.string()), proposedBy: v.optional(v.id('users')),
+    reviewedBy: v.optional(v.id('users')), reviewedAt: v.optional(v.number()),
+  }).index('by_delivery', ['mailboxId', 'deliveryId']).index('by_state', ['state']).index('by_reviewed', ['reviewedAt']).index('by_job', ['jobId']),
 
   jobEvents: defineTable({
     jobId: v.id("jobs"),
@@ -278,6 +296,8 @@ const schema = defineSchema({
     storageId: v.id("_storage"),
     roomInspectionId: v.id("roomInspections"),
     inspectionId: v.id("inspections"),
+    uploadedById: v.optional(v.id("users")),
+    localPhotoId: v.optional(v.string()),
     fileName: v.string(),
     fileSize: v.number(),
     mimeType: v.string(),
@@ -292,7 +312,12 @@ const schema = defineSchema({
   })
     .index("by_room_inspection", ["roomInspectionId"])
     .index("by_inspection", ["inspectionId"])
-    .index("by_storage_id", ["storageId"]),
+    .index("by_storage_id", ["storageId"])
+    .index("by_room_actor_local_photo", [
+      "roomInspectionId",
+      "uploadedById",
+      "localPhotoId",
+    ]),
 
 
   financePropertyConfigs: defineTable({
@@ -338,6 +363,7 @@ const schema = defineSchema({
     perRoomComboRateSnapshot: v.optional(v.number()),
     unitBonusSnapshot: v.optional(v.number()),
     payrollAmountSnapshot: v.optional(v.number()),
+    billingModeOverride: v.optional(billingModeValidator),
     adminNotes: v.optional(v.string()),
     status: v.union(v.literal("DRAFT"), v.literal("PENDING_REVIEW"), v.literal("APPROVED")),
     approvedAt: v.optional(v.number()),
@@ -480,6 +506,66 @@ const schema = defineSchema({
     .index("by_assignee", ["assigneeId"])
     .index("by_deleted_by", ["deletedById"])
     .index("by_property", ["propertyId"]),
+
+  mcpAuditLogs: defineTable({
+    toolName: v.string(),
+    source: v.union(v.literal("mcp"), v.literal("ops_copilot")),
+    actorId: v.id("users"),
+    argsSummary: v.string(),
+    outcome: v.union(v.literal("ok"), v.literal("proposed"), v.literal("error")),
+    errorMessage: v.optional(v.string()),
+    durationMs: v.number(),
+    createdAt: v.number(),
+  })
+    .index("by_created_at", ["createdAt"])
+    .index("by_actor", ["actorId", "createdAt"]),
+
+  opsAgentThreads: defineTable({
+    adminUserId: v.id("users"),
+    title: v.string(),
+    provider: v.union(v.literal("anthropic"), v.literal("openai")),
+    model: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  }).index("by_admin_updated", ["adminUserId", "updatedAt"]),
+
+  opsAgentMessages: defineTable({
+    threadId: v.id("opsAgentThreads"),
+    role: v.union(v.literal("user"), v.literal("assistant")),
+    content: v.string(),
+    provider: v.optional(v.string()),
+    model: v.optional(v.string()),
+    toolCallsSummary: v.optional(v.array(v.object({ toolName: v.string(), status: v.string(), detail: v.string() }))),
+    createdAt: v.number(),
+  }).index("by_thread_created", ["threadId", "createdAt"]),
+
+  opsAgentPendingActions: defineTable({
+    threadId: v.id("opsAgentThreads"),
+    messageId: v.optional(v.id("opsAgentMessages")),
+    adminUserId: v.id("users"),
+    toolName: v.string(),
+    title: v.string(),
+    summary: v.string(),
+    argsJson: v.string(),
+    status: v.union(v.literal("PENDING"), v.literal("EXECUTED"), v.literal("REJECTED"), v.literal("FAILED")),
+    resultSummary: v.optional(v.string()),
+    createdAt: v.number(),
+    resolvedAt: v.optional(v.number()),
+    resolvedById: v.optional(v.id("users")),
+  })
+    .index("by_thread", ["threadId", "createdAt"])
+    .index("by_status", ["status", "createdAt"]),
+
+  proofReportShares: defineTable({
+    inspectionId: v.id("inspections"),
+    token: v.string(),
+    createdById: v.id("users"),
+    createdAt: v.number(),
+    expiresAt: v.optional(v.number()),
+    revokedAt: v.optional(v.number()),
+  })
+    .index("by_token", ["token"])
+    .index("by_inspection", ["inspectionId"]),
 });
 
 export default schema;

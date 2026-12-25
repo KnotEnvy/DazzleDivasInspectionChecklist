@@ -9,8 +9,63 @@ import App from "./App";
 import { getValidatedConvexUrl } from "@/lib/runtimeConfig";
 import "./index.css";
 import { stashPasswordSetupCodeFromUrl } from "@/lib/passwordSetupCode";
+import { initializeNativeChrome, isNativeApp } from "@/lib/nativeBridge";
 
-registerSW({ immediate: true });
+/**
+ * Installed PWAs check for a new build when reopened, at most once a minute.
+ * With autoUpdate a found build reloads the page, so only check after the app
+ * was really in the background (not a quick camera trip) and never while the
+ * user is typing.
+ */
+const SW_UPDATE_CHECK_INTERVAL_MS = 60_000;
+const SW_UPDATE_MIN_HIDDEN_MS = 60_000;
+
+function isEditingField() {
+  const active = document.activeElement as HTMLElement | null;
+  if (!active) return false;
+  return (
+    active.tagName === "INPUT" ||
+    active.tagName === "TEXTAREA" ||
+    active.tagName === "SELECT" ||
+    active.isContentEditable
+  );
+}
+
+// Purge legacy v1 photo cache that could contain opaque (status 0) responses
+// from no-cors <img> loads before upgrading to the CORS-only v2 photo cache.
+if (typeof caches !== "undefined") {
+  void caches.delete("dazzle-proof-photos-v1").catch(() => undefined);
+}
+
+// Native Capacitor apps load bundled assets locally from disk, so only register
+// the Workbox service worker in browser / PWA contexts. Public shared proof
+// reports (/r/:token) are opened by clients, who should not precache the app.
+const isPublicProofReport = window.location.pathname.startsWith("/r/");
+if (!isNativeApp() && !isPublicProofReport) {
+  registerSW({
+    immediate: true,
+    onRegisteredSW(_swUrl, registration) {
+      if (!registration) return;
+      let lastCheckAt = Date.now();
+      let hiddenAt: number | null = null;
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") {
+          hiddenAt = Date.now();
+          return;
+        }
+        const now = Date.now();
+        const hiddenForMs = hiddenAt === null ? 0 : now - hiddenAt;
+        hiddenAt = null;
+        if (hiddenForMs < SW_UPDATE_MIN_HIDDEN_MS) return;
+        if (now - lastCheckAt < SW_UPDATE_CHECK_INTERVAL_MS) return;
+        if (navigator.onLine === false || isEditingField()) return;
+        lastCheckAt = now;
+        void registration.update().catch(() => undefined);
+      });
+    },
+  });
+}
+initializeNativeChrome();
 stashPasswordSetupCodeFromUrl();
 
 function BootstrapError({ message }: { message: string }) {

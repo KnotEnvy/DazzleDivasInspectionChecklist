@@ -4,7 +4,31 @@ import {
   getOptimizedUploadMimeType,
   getUploadPhotoDimensions,
   PHOTO_UPLOAD_MAX_DIMENSION,
+  saveCapturedPhoto,
 } from "./photoUploadOptimization";
+
+describe("local capture", () => {
+  it("writes six same-named captures one at a time and keeps later captures after a failed write", async () => {
+    const persisted: string[] = [];
+    let writers = 0;
+    let peak = 0;
+    const results = await Promise.allSettled(Array.from({ length: 6 }, (_, index) => {
+      const file = new File([`frame-${index}`], "camera.jpg", { type: "image/jpeg" });
+      return saveCapturedPhoto(file, async ({ blob }) => {
+        writers += 1;
+        peak = Math.max(peak, writers);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          if (index === 2) throw new Error("storage full");
+          persisted.push(await blob.text());
+        } finally { writers -= 1; }
+      });
+    }));
+    expect(peak).toBe(1);
+    expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled", "rejected", "fulfilled", "fulfilled", "fulfilled"]);
+    expect(persisted).toEqual(["frame-0", "frame-1", "frame-3", "frame-4", "frame-5"]);
+  });
+});
 
 describe("getUploadPhotoDimensions", () => {
   it("keeps smaller images unchanged", () => {

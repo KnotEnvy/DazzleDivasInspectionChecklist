@@ -1,4 +1,15 @@
-import { openDB } from "idb";
+import {
+  openOfflineDb,
+  OUTBOX_DEDUPE_KEY_INDEX,
+  OUTBOX_STATUS_OWNER_INDEX,
+  OUTBOX_STORE,
+} from "@/lib/offlineDb";
+import {
+  deletePhotoFromVault,
+  deletePhotosFromVault,
+  getCachedPhotoBlobSync,
+  savePhotoToVault,
+} from "@/lib/offlinePhotoVault";
 
 function generateLocalId() {
   if (typeof crypto !== "undefined") {
@@ -28,6 +39,10 @@ export type CreateInspectionPayload = {
   propertyId: string;
   type: "CLEANING" | "INSPECTION";
   jobId?: string;
+  /** Admin-only: start on behalf of an eligible worker. Omitted = run as the signed-in user. */
+  assigneeId?: string;
+  /** Local provisional inspection ID when started and worked offline. */
+  localInspectionId?: string;
 };
 
 export type SetTaskCompletedPayload = {
@@ -76,7 +91,27 @@ export type UploadPhotoPayload = {
   inspectionId: string;
   roomInspectionId: string;
   localPhotoId: string;
+  ownerId?: string;
+  uploadStorageId?: string;
+  /**
+   * True when raw bytes live in the dedicated `photoBlobs` IndexedDB store or
+   * native Capacitor filesystem vault instead of inline inside the `outbox` row.
+   */
+  vaulted?: boolean;
+  /**
+   * Zero-copy native preview URL (when running in Capacitor) if available.
+   */
+  previewUrl?: string | null;
+  /**
+   * The photo. Rebuilt from `fileBytes` (legacy) or hydrated lazily from the
+   * photo vault when vaulted.
+   */
   file: Blob;
+  /**
+   * Raw photo bytes persisted inline on legacy records. New captures store
+   * bytes in `offlinePhotoVault` so outbox metadata stays tiny and instant.
+   */
+  fileBytes?: ArrayBuffer;
   fileName: string;
   fileSize: number;
   mimeType: string;
@@ -173,9 +208,8 @@ export type OutboxItem =
 
 type QueueActionableItem = Exclude<OutboxItem, { status: "SYNCED" | "CONFLICT" }>;
 
-const DB_NAME = "dazzle-divas-v3";
-const DB_VERSION = 2;
-const STORE = "outbox";
+const STORE = OUTBOX_STORE;
+const STATUS_OWNER_INDEX = OUTBOX_STATUS_OWNER_INDEX;
 
 function notifyOutboxChanged() {
   if (typeof window !== "undefined") {
@@ -195,9 +229,65 @@ function isDiscardableStatus(status: OutboxItemStatus) {
   return status !== "SYNCED";
 }
 
-function normalizeOutboxItem(raw: Partial<OutboxItem> & { id: string; type: OutboxItemType }) {
+function isArrayBufferLike(value: unknown): value is ArrayBuffer {
+  if (typeof ArrayBuffer !== "undefined" && value instanceof ArrayBuffer) {
+    return true;
+  }
+  // Records cloned across realms (tests, workers) fail instanceof checks.
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.prototype.toString.call(value) === "[object ArrayBuffer]"
+  );
+}
+
+function isBlobLike(value: unknown): value is Blob {
+  if (typeof Blob !== "undefined" && value instanceof Blob) {
+    return true;
+  }
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as Blob).size === "number" &&
+    typeof (value as Blob).slice === "function"
+  );
+}
+
+/** Reads a Blob's bytes, with a Response fallback for older WebKit builds. */
+export async function readBlobBytes(blob: Blob): Promise<ArrayBuffer> {
+  if (typeof blob.arrayBuffer === "function") {
+    return await blob.arrayBuffer();
+  }
+  return await new Response(blob).arrayBuffer();
+}
+
+function hydrateUploadPhotoPayload(payload: Partial<UploadPhotoPayload>) {
+  const mimeType = payload.mimeType || "application/octet-stream";
+  if (payload.vaulted && payload.localPhotoId) {
+    const cachedBlob = getCachedPhotoBlobSync(payload.localPhotoId);
+    if (cachedBlob) {
+      return { ...payload, file: cachedBlob };
+    }
+    return {
+      ...payload,
+      file: isBlobLike(payload.file) ? payload.file : new Blob([], { type: mimeType }),
+    };
+  }
+  if (isArrayBufferLike(payload.fileBytes) && payload.fileBytes.byteLength > 0) {
+    return { ...payload, file: new Blob([payload.fileBytes], { type: mimeType }) };
+  }
+  if (!isBlobLike(payload.file)) {
+    // Missing/corrupted: an empty Blob makes replay classify the item as an
+    // unreadable-photo CONFLICT instead of retrying it forever.
+    return { ...payload, file: new Blob([], { type: mimeType }) };
+  }
+  return payload;
+}
+
+export function normalizeOutboxItem(raw: Partial<OutboxItem> & { id: string; type: OutboxItemType }) {
   const createdAt = raw.createdAt ?? Date.now();
   const status = raw.status ?? "QUEUED";
+  const rawPayload = raw.payload ?? {};
 
   return {
     ...raw,
@@ -205,31 +295,36 @@ function normalizeOutboxItem(raw: Partial<OutboxItem> & { id: string; type: Outb
     updatedAt: raw.updatedAt ?? createdAt,
     attempts: raw.attempts ?? 0,
     status,
-    payload: raw.payload ?? {},
+    payload:
+      raw.type === "UPLOAD_PHOTO"
+        ? hydrateUploadPhotoPayload(rawPayload as Partial<UploadPhotoPayload>)
+        : rawPayload,
   } as OutboxItem;
 }
 
-async function db() {
-  return await openDB(DB_NAME, DB_VERSION, {
-    upgrade(database, _oldVersion, _newVersion, transaction) {
-      if (!database.objectStoreNames.contains(STORE)) {
-        const store = database.createObjectStore(STORE, { keyPath: "id" });
-        store.createIndex("createdAt", "createdAt");
-        store.createIndex("status", "status");
-        return;
-      }
+/**
+ * Shape written to IndexedDB. Photos that carry `fileBytes` drop the hydrated
+ * Blob so bytes are stored once; legacy Blob-only records are kept as-is.
+ */
+export function toStoredRecord(item: OutboxItem): OutboxItem {
+  if (item.type === "UPLOAD_PHOTO") {
+    if (item.payload.vaulted) {
+      const { file: _file, fileBytes: _fileBytes, ...payload } = item.payload;
+      return { ...item, payload } as unknown as OutboxItem;
+    }
+    if (
+      isArrayBufferLike(item.payload.fileBytes) &&
+      item.payload.fileBytes.byteLength > 0
+    ) {
+      const { file: _file, ...payload } = item.payload;
+      return { ...item, payload } as unknown as OutboxItem;
+    }
+  }
+  return item;
+}
 
-      const store = transaction.objectStore(STORE);
-
-      if (!store.indexNames.contains("createdAt")) {
-        store.createIndex("createdAt", "createdAt");
-      }
-
-      if (!store.indexNames.contains("status")) {
-        store.createIndex("status", "status");
-      }
-    },
-  });
+function db() {
+  return openOfflineDb();
 }
 
 async function listItemsInternal() {
@@ -242,7 +337,7 @@ async function listItemsInternal() {
 
 async function putItem(item: OutboxItem) {
   const database = await db();
-  await database.put(STORE, item);
+  await database.put(STORE, toStoredRecord(item));
   notifyOutboxChanged();
 }
 
@@ -254,7 +349,7 @@ async function putItems(items: OutboxItem[]) {
   const database = await db();
   const transaction = database.transaction(STORE, "readwrite");
   for (const item of items) {
-    await transaction.store.put(item);
+    await transaction.store.put(toStoredRecord(item));
   }
   await transaction.done;
   notifyOutboxChanged();
@@ -267,10 +362,18 @@ async function deleteItems(ids: string[]) {
 
   const database = await db();
   const transaction = database.transaction(STORE, "readwrite");
+  const photoIdsToPurge: string[] = [];
   for (const id of ids) {
+    const existing = (await transaction.store.get(id)) as OutboxItem | undefined;
+    if (existing?.type === "UPLOAD_PHOTO" && existing.payload?.localPhotoId) {
+      photoIdsToPurge.push(existing.payload.localPhotoId);
+    }
     await transaction.store.delete(id);
   }
   await transaction.done;
+  if (photoIdsToPurge.length > 0) {
+    void deletePhotosFromVault(photoIdsToPurge);
+  }
   notifyOutboxChanged();
 }
 
@@ -284,17 +387,33 @@ async function replaceByDedupeKey<T extends OutboxItem>(
   item: T,
   predicate: (existing: OutboxItem) => boolean
 ) {
-  const items = await listItemsInternal();
   const database = await db();
   const transaction = database.transaction(STORE, "readwrite");
 
-  for (const existing of items) {
-    if (predicate(existing)) {
-      await transaction.store.delete(existing.id);
+  // Fast O(1) indexed dedupe lookup when the `dedupeKey` index is available.
+  if (item.dedupeKey && transaction.store.indexNames.contains(OUTBOX_DEDUPE_KEY_INDEX)) {
+    const matches = (await transaction.store
+      .index(OUTBOX_DEDUPE_KEY_INDEX)
+      .getAll(item.dedupeKey)) as Array<Partial<OutboxItem> & { id: string; type: OutboxItemType }>;
+    for (const rawExisting of matches) {
+      const existing = normalizeOutboxItem(rawExisting);
+      if (predicate(existing)) {
+        await transaction.store.delete(existing.id);
+      }
+    }
+  } else {
+    const allRaw = (await transaction.store.getAll()) as Array<
+      Partial<OutboxItem> & { id: string; type: OutboxItemType }
+    >;
+    for (const rawExisting of allRaw) {
+      const existing = normalizeOutboxItem(rawExisting);
+      if (predicate(existing)) {
+        await transaction.store.delete(existing.id);
+      }
     }
   }
 
-  await transaction.store.put(item);
+  await transaction.store.put(toStoredRecord(item));
   await transaction.done;
   notifyOutboxChanged();
 }
@@ -520,10 +639,39 @@ export async function queueUploadPhotos(
     return [];
   }
 
-  const items = payloads.map((payload) =>
-    makeBaseItem("UPLOAD_PHOTO", {
-      ...payload,
-      localPhotoId: `local-photo:${generateLocalId()}`,
+  const items = await Promise.all(
+    payloads.map(async (payload) => {
+      const localPhotoId = `local-photo:${generateLocalId()}`;
+      let vaulted = false;
+      let previewUrl: string | null = null;
+      let fileBytes: ArrayBuffer | undefined;
+
+      try {
+        const bytes = await readBlobBytes(payload.file);
+        if (bytes.byteLength > 0) {
+          try {
+            const saved = await savePhotoToVault({
+              localPhotoId,
+              bytes,
+              mimeType: payload.mimeType || payload.file.type || "image/jpeg",
+            });
+            vaulted = true;
+            previewUrl = saved.previewUrl;
+          } catch {
+            // Fall back to storing inline bytes if vault write fails.
+            fileBytes = bytes;
+          }
+        }
+      } catch {
+        fileBytes = undefined;
+      }
+
+      return makeBaseItem("UPLOAD_PHOTO", {
+        ...payload,
+        ...(vaulted ? { vaulted: true, previewUrl } : {}),
+        ...(fileBytes ? { fileBytes } : {}),
+        localPhotoId,
+      });
     })
   );
 
@@ -601,9 +749,38 @@ export async function getOutboxItems(options?: { includeResolved?: boolean }) {
   return items.filter((item) => !isResolvedStatus(item.status));
 }
 
-export async function getOutboxCount() {
-  const items = await listItemsInternal();
-  return items.filter(isOutboxActionable).length;
+const UNSENT_STATUSES: OutboxItemStatus[] = ["QUEUED", "PROCESSING", "FAILED"];
+
+/**
+ * Unsent (not SYNCED/CONFLICT) item count.
+ *
+ * `ownerId` scopes photo uploads to the signed-in user, matching
+ * `useOutboxItems`: photos captured under another account on a shared phone
+ * are not counted. `null` (signed-in user not known yet) excludes every owned
+ * photo; `undefined` counts everything.
+ */
+export async function getOutboxCount(options?: { ownerId?: string | null }) {
+  const database = await db();
+  const transaction = database.transaction(STORE);
+  const status = transaction.store.index("status");
+  const [total, synced, conflicts] = await Promise.all([transaction.store.count(), status.count("SYNCED"), status.count("CONFLICT")]);
+  const unsent = total - synced - conflicts;
+
+  if (options?.ownerId === undefined || !transaction.store.indexNames.contains(STATUS_OWNER_INDEX)) {
+    return unsent;
+  }
+
+  const ownerIndex = transaction.store.index(STATUS_OWNER_INDEX);
+  const ownerId = options.ownerId;
+  const foreignCounts = await Promise.all(
+    UNSENT_STATUSES.map(async (itemStatus) => {
+      // Array keys sort after strings, so [status, []] bounds every ownerId.
+      const owned = await ownerIndex.count(IDBKeyRange.bound([itemStatus], [itemStatus, []]));
+      const mine = ownerId ? await ownerIndex.count(IDBKeyRange.only([itemStatus, ownerId])) : 0;
+      return owned - mine;
+    })
+  );
+  return Math.max(0, unsent - foreignCounts.reduce((sum, value) => sum + value, 0));
 }
 
 export async function getActiveOutboxItems() {
@@ -616,20 +793,45 @@ export async function getPendingOutboxItems() {
   return items.filter((item) => item.status === "QUEUED" || item.status === "FAILED");
 }
 
-export async function setOutboxItemProcessing(id: string) {
-  const items = await listItemsInternal();
-  const item = items.find((candidate) => candidate.id === id);
+/**
+ * Atomically claims a pending (QUEUED/FAILED) item for replay and returns the
+ * freshest stored copy. Returns undefined when the item was removed, superseded,
+ * or is no longer pending, so replay never acts on a stale snapshot.
+ */
+export async function setOutboxItemProcessing(id: string): Promise<OutboxItem | undefined> {
+  const database = await db();
+  const transaction = database.transaction(STORE, "readwrite");
+  const raw = (await transaction.store.get(id)) as
+    | (Partial<OutboxItem> & { id: string; type: OutboxItemType })
+    | undefined;
+  const item = raw ? normalizeOutboxItem(raw) : undefined;
 
-  if (!item) {
-    return;
+  if (!item || (item.status !== "QUEUED" && item.status !== "FAILED")) {
+    await transaction.done;
+    return undefined;
   }
 
-  await putItem({
+  const claimed = {
     ...item,
     status: "PROCESSING",
     lastError: undefined,
     updatedAt: Date.now(),
-  });
+  } as OutboxItem;
+  await transaction.store.put(toStoredRecord(claimed));
+  await transaction.done;
+  notifyOutboxChanged();
+  return claimed;
+}
+
+export async function setPhotoUploadReceipt(id: string, storageId: string) {
+  const database = await db();
+  const transaction = database.transaction(STORE, "readwrite");
+  const item = await transaction.store.get(id) as OutboxItem | undefined;
+  if (!item || item.type !== "UPLOAD_PHOTO" || item.status !== "PROCESSING") {
+    throw new Error("Photo is no longer pending upload");
+  }
+  await transaction.store.put({ ...item, payload: { ...item.payload, uploadStorageId: storageId } });
+  await transaction.done;
 }
 
 export async function setOutboxItemResult(
@@ -640,22 +842,38 @@ export async function setOutboxItemResult(
     resultId?: string;
   }
 ) {
-  const items = await listItemsInternal();
-  const item = items.find((candidate) => candidate.id === id);
+  const database = await db();
+  const transaction = database.transaction(STORE, "readwrite");
+  const item = (await transaction.store.get(id)) as OutboxItem | undefined;
 
+  // Read and write in one transaction so a photo the cleaner removed mid-upload
+  // is never resurrected by a late replay result.
   if (!item) {
+    await transaction.done;
     return;
   }
 
-  await putItem({
+  // Once the server has the photo, drop the local copy to free device storage.
+  let payload: OutboxItem["payload"] = item.payload;
+  if (item.type === "UPLOAD_PHOTO" && params.status === "SYNCED" && params.resultId) {
+    const { fileBytes: _fileBytes, ...rest } = item.payload;
+    payload = { ...rest, vaulted: false, previewUrl: null, file: new Blob([]) };
+    if (item.payload.localPhotoId) {
+      void deletePhotoFromVault(item.payload.localPhotoId);
+    }
+  }
+  await transaction.store.put({
     ...item,
+    payload,
     status: params.status,
     attempts: params.status === "SYNCED" ? item.attempts : item.attempts + 1,
     updatedAt: Date.now(),
     lastProcessedAt: Date.now(),
     lastError: params.lastError,
     resultId: params.resultId ?? item.resultId,
-  });
+  } as OutboxItem);
+  await transaction.done;
+  notifyOutboxChanged();
 }
 
 export async function resetProcessingItemsToQueued() {
@@ -670,11 +888,13 @@ export async function resetProcessingItemsToQueued() {
   const transaction = database.transaction(STORE, "readwrite");
 
   for (const item of processingItems) {
-    await transaction.store.put({
-      ...item,
-      status: "QUEUED",
-      updatedAt: Date.now(),
-    });
+    await transaction.store.put(
+      toStoredRecord({
+        ...item,
+        status: "QUEUED",
+        updatedAt: Date.now(),
+      })
+    );
   }
 
   await transaction.done;
@@ -704,6 +924,111 @@ export async function retryOutboxItem(id: string) {
 export async function discardOutboxItem(id: string) {
   const items = await listItemsInternal();
   await deleteItems(getDiscardedOutboxItemIds(items, id));
+}
+
+/**
+ * Lightweight conflict-only query using the `status` index so global chrome
+ * (AppShell) never loads all outbox items or photo payloads on every change.
+ */
+export async function getOutboxConflicts(options?: {
+  ownerId?: string | null;
+}): Promise<OutboxItem[]> {
+  const database = await db();
+  const raw = (await database.getAllFromIndex(STORE, "status", "CONFLICT")) as Array<
+    Partial<OutboxItem> & { id: string; type: OutboxItemType }
+  >;
+  const ownerId = options?.ownerId;
+  return raw
+    .map(normalizeOutboxItem)
+    .filter(
+      (item) =>
+        item.type !== "UPLOAD_PHOTO" ||
+        !item.payload.ownerId ||
+        (ownerId !== undefined && item.payload.ownerId === ownerId)
+    )
+    .sort((left, right) => left.createdAt - right.createdAt);
+}
+
+/**
+ * Atomically remaps all queued outbox items targeting a local provisional
+ * checklist (`local-insp:*`, `local-room:*`, `local-task:*`) to their real
+ * server Convex IDs after `CREATE_INSPECTION` succeeds.
+ */
+export async function remapProvisionalOutboxIds(mapping: {
+  inspectionIdMap: Map<string, string>;
+  roomIdMap: Map<string, string>;
+  taskIdMap: Map<string, string>;
+}): Promise<number> {
+  const database = await db();
+  const transaction = database.transaction(STORE, "readwrite");
+  const allRaw = (await transaction.store.getAll()) as Array<
+    Partial<OutboxItem> & { id: string; type: OutboxItemType }
+  >;
+
+  let updatedCount = 0;
+
+  for (const raw of allRaw) {
+    const item = normalizeOutboxItem(raw);
+    if (item.status === "SYNCED") continue;
+
+    let changed = false;
+    const payload = { ...item.payload } as Record<string, unknown>;
+    let dedupeKey = item.dedupeKey;
+
+    if (
+      typeof payload.inspectionId === "string" &&
+      mapping.inspectionIdMap.has(payload.inspectionId)
+    ) {
+      const nextId = mapping.inspectionIdMap.get(payload.inspectionId)!;
+      if (dedupeKey && dedupeKey.includes(payload.inspectionId)) {
+        dedupeKey = dedupeKey.replace(payload.inspectionId, nextId);
+      }
+      payload.inspectionId = nextId;
+      changed = true;
+    }
+
+    if (
+      typeof payload.roomInspectionId === "string" &&
+      mapping.roomIdMap.has(payload.roomInspectionId)
+    ) {
+      const nextId = mapping.roomIdMap.get(payload.roomInspectionId)!;
+      if (dedupeKey && dedupeKey.includes(payload.roomInspectionId)) {
+        dedupeKey = dedupeKey.replace(payload.roomInspectionId, nextId);
+      }
+      payload.roomInspectionId = nextId;
+      changed = true;
+    }
+
+    if (
+      typeof payload.taskResultId === "string" &&
+      mapping.taskIdMap.has(payload.taskResultId)
+    ) {
+      const nextId = mapping.taskIdMap.get(payload.taskResultId)!;
+      if (dedupeKey && dedupeKey.includes(payload.taskResultId)) {
+        dedupeKey = dedupeKey.replace(payload.taskResultId, nextId);
+      }
+      payload.taskResultId = nextId;
+      changed = true;
+    }
+
+    if (changed) {
+      await transaction.store.put(
+        toStoredRecord({
+          ...item,
+          payload,
+          dedupeKey,
+          updatedAt: Date.now(),
+        } as OutboxItem)
+      );
+      updatedCount += 1;
+    }
+  }
+
+  await transaction.done;
+  if (updatedCount > 0) {
+    notifyOutboxChanged();
+  }
+  return updatedCount;
 }
 
 

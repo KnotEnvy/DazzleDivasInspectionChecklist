@@ -11,11 +11,13 @@ import {
   servicePlanTypeValidator,
 } from "./lib/validators";
 import { getJobDeleteBlockReason } from "./lib/jobDeletion";
+import { describeJobStatusChange } from "./lib/jobStatusChange";
 import {
   getBackToBackArrivalDeadline,
   getChecklistActiveLimitBlockReason,
   getJobChecklistStartTiming,
   getMaxActiveChecklistsForRole,
+  rememberPlanSlot,
 } from "./lib/jobLifecycle";
 import { notifyAdminsOfJobEvent } from "./lib/adminNotifications";
 
@@ -57,7 +59,24 @@ function isUserAssignedToJob(
   return getAssignedWorkerIds(job).some((assignedId) => assignedId === userId);
 }
 
-function buildChecklistStartState(params: {
+type ChecklistStartViewerRole = Doc<"users">["role"];
+
+type ChecklistStartState = {
+  canStartChecklist: boolean;
+  checklistStartBlockReason: string | undefined;
+  /**
+   * Admin-only informational note (early start, unassigned job, worker at
+   * capacity). Never blocks the admin from launching the checklist.
+   */
+  checklistStartNote: string | undefined;
+  /**
+   * Whether a start on behalf of the job's current assignee would pass the
+   * backend checks. When false, an admin can still start as themselves.
+   */
+  canStartChecklistForAssignee: boolean;
+};
+
+function buildWorkerChecklistStartState(params: {
   job: Pick<
     Doc<"jobs">,
     "assigneeId" | "linkedInspectionId" | "scheduledStart" | "status"
@@ -132,11 +151,129 @@ function buildChecklistStartState(params: {
   };
 }
 
+/**
+ * Admins can start any open, checklist-eligible job at any time — unassigned,
+ * before 7:00 AM, or on a future date. Worker-facing problems (no assignee,
+ * unavailable account, active-checklist cap) become notes, and
+ * `canStartChecklistForAssignee` tells the UI whether starting on the worker's
+ * behalf would succeed or whether the admin should run it as themselves.
+ */
+function buildAdminChecklistStartState(params: {
+  job: Pick<
+    Doc<"jobs">,
+    "assigneeId" | "linkedInspectionId" | "scheduledStart" | "status"
+  >;
+  checklistType: ReturnType<typeof checklistTypeForJobType>;
+  propertyTimeZone?: string;
+  assignee: Pick<Doc<"users">, "role" | "isActive"> | null;
+  activeInspectionCount?: number;
+}): ChecklistStartState {
+  if (params.job.linkedInspectionId) {
+    return {
+      canStartChecklist: true,
+      checklistStartBlockReason: undefined,
+      checklistStartNote: undefined,
+      canStartChecklistForAssignee: true,
+    };
+  }
+
+  if (params.job.status === "COMPLETED" || params.job.status === "CANCELLED") {
+    return {
+      canStartChecklist: false,
+      checklistStartBlockReason: "This job cannot start a checklist",
+      checklistStartNote: undefined,
+      canStartChecklistForAssignee: false,
+    };
+  }
+
+  if (params.checklistType === null) {
+    return {
+      canStartChecklist: false,
+      checklistStartBlockReason: "This job type does not support checklist execution",
+      checklistStartNote: undefined,
+      canStartChecklistForAssignee: false,
+    };
+  }
+
+  const notes: string[] = [];
+  let canStartChecklistForAssignee = true;
+  const requiredRole = params.checklistType === "CLEANING" ? "CLEANER" : "INSPECTOR";
+
+  if (params.job.assigneeId === undefined) {
+    canStartChecklistForAssignee = false;
+    notes.push("Unassigned — you can run this checklist yourself.");
+  } else if (
+    !params.assignee ||
+    !params.assignee.isActive ||
+    (params.assignee.role !== "ADMIN" && params.assignee.role !== requiredRole)
+  ) {
+    canStartChecklistForAssignee = false;
+    notes.push("Assigned worker account is unavailable — start it as yourself.");
+  } else if (params.assignee.role !== "ADMIN") {
+    const activeInspectionCount = params.activeInspectionCount ?? 0;
+    if (activeInspectionCount >= getMaxActiveChecklistsForRole(params.assignee.role)) {
+      canStartChecklistForAssignee = false;
+      notes.push(
+        `${getChecklistActiveLimitBlockReason({
+          role: params.assignee.role,
+          activeCount: activeInspectionCount,
+        })} Start it as yourself to cover.`
+      );
+    }
+  }
+
+  const timing = getJobChecklistStartTiming({
+    scheduledStart: params.job.scheduledStart,
+    currentTime: Date.now(),
+    timeZone: params.propertyTimeZone,
+  });
+  if (!timing.canStart && timing.blockReason) {
+    notes.push(`Early start — workers are gated: ${timing.blockReason}`);
+  }
+
+  return {
+    canStartChecklist: true,
+    checklistStartBlockReason: undefined,
+    checklistStartNote: notes.length > 0 ? notes.join(" ") : undefined,
+    canStartChecklistForAssignee,
+  };
+}
+
+function buildChecklistStartState(params: {
+  job: Pick<
+    Doc<"jobs">,
+    "assigneeId" | "linkedInspectionId" | "scheduledStart" | "status"
+  >;
+  checklistType: ReturnType<typeof checklistTypeForJobType>;
+  propertyTimeZone?: string;
+  assignee: Pick<Doc<"users">, "role" | "isActive"> | null;
+  activeInspectionCount?: number;
+  viewerRole?: ChecklistStartViewerRole;
+}): ChecklistStartState {
+  if (params.viewerRole === "ADMIN") {
+    return buildAdminChecklistStartState(params);
+  }
+
+  const assigneeRole =
+    params.assignee?.role === "CLEANER" || params.assignee?.role === "INSPECTOR"
+      ? params.assignee.role
+      : undefined;
+  const workerState = buildWorkerChecklistStartState({ ...params, assigneeRole });
+  return {
+    ...workerState,
+    checklistStartNote: undefined,
+    canStartChecklistForAssignee: workerState.canStartChecklist,
+  };
+}
+
 async function hydrateJobListItems(
   ctx: QueryCtx,
   jobs: Array<Doc<"jobs">>,
-  viewerId?: Id<"users">
+  viewer?: { id?: Id<"users">; role?: ChecklistStartViewerRole },
+  options?: { includeEntryInfo?: boolean }
 ) {
+  const viewerId = viewer?.id;
+  const includeEntryInfo = options?.includeEntryInfo === true;
   const propertyIds = [...new Set(jobs.map((job) => job.propertyId))];
   const assigneeIds = [...new Set(jobs.flatMap(getAssignedWorkerIds))];
 
@@ -176,10 +313,6 @@ async function hydrateJobListItems(
       ? (assigneeById.get(startAssigneeId) ?? null)
       : null;
     const checklistType = checklistTypeForJobType(job.jobType);
-    const assigneeRole =
-      startAssignee?.role === "CLEANER" || startAssignee?.role === "INSPECTOR"
-        ? startAssignee.role
-        : undefined;
     const startState = buildChecklistStartState({
       job: {
         ...job,
@@ -187,10 +320,11 @@ async function hydrateJobListItems(
       },
       checklistType,
       propertyTimeZone: property?.timezone,
-      assigneeRole,
+      assignee: startAssignee,
       activeInspectionCount: startAssigneeId
         ? activeInspectionCountByAssigneeId.get(startAssigneeId)
         : undefined,
+      viewerRole: viewer?.role,
     });
 
     return {
@@ -207,6 +341,14 @@ async function hydrateJobListItems(
       propertyAddress: property?.address ?? "",
       propertyBedrooms: property?.bedrooms,
       propertyBathrooms: property?.bathrooms,
+      // Entry details only for the viewer's own schedule (listMyUpcoming), so
+      // job cards can offer 1-tap copy without a per-job detail fetch.
+      ...(includeEntryInfo
+        ? {
+            propertyEntryMethod: property?.entryMethod,
+            propertyAccessInstructions: property?.accessInstructions,
+          }
+        : {}),
       status: job.status,
       jobType: job.jobType,
       priority: job.priority,
@@ -218,6 +360,8 @@ async function hydrateJobListItems(
       checklistType,
       canStartChecklist: startState.canStartChecklist,
       checklistStartBlockReason: startState.checklistStartBlockReason,
+      checklistStartNote: startState.checklistStartNote,
+      canStartChecklistForAssignee: startState.canStartChecklistForAssignee,
     };
   });
 }
@@ -296,7 +440,7 @@ async function getJobForAssigneeUpdate(
     throw new Error("Job not found");
   }
 
-  if (!isUserAssignedToJob(job, actor._id)) {
+  if (actor.role !== "ADMIN" && !isUserAssignedToJob(job, actor._id)) {
     throw new Error("Only the assigned worker can update this job");
   }
 
@@ -465,7 +609,15 @@ export const listMyUpcoming = query({
       .filter((job) => job.status !== "CANCELLED")
       .sort((a, b) => a.scheduledStart - b.scheduledStart);
 
-    return await hydrateJobListItems(ctx, filtered, user.role === "ADMIN" ? undefined : user._id);
+    // Admins run jobs from My Schedule exactly like cleaners, but with the
+    // admin start rules (unassigned, early, or capped assignee jobs stay
+    // startable; worker problems surface as notes).
+    return await hydrateJobListItems(
+      ctx,
+      filtered,
+      { id: user._id, role: user.role },
+      { includeEntryInfo: true }
+    );
   },
 });
 
@@ -473,11 +625,13 @@ export const listAdminDispatch = query({
   args: {
     from: v.optional(v.number()),
     to: v.optional(v.number()),
+    includeCancelled: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const from = args.from ?? Date.now();
     const to = args.to ?? from + 14 * DAY_MS;
+    const includeCancelled = args.includeCancelled === true;
 
     if (to <= from) {
       throw new Error("`to` must be greater than `from`");
@@ -490,7 +644,15 @@ export const listAdminDispatch = query({
       )
       .collect();
 
-    return await hydrateJobListItems(ctx, jobs.sort((a, b) => a.scheduledStart - b.scheduledStart));
+    const visibleJobs = includeCancelled
+      ? jobs
+      : jobs.filter((job) => job.status !== "CANCELLED");
+
+    return await hydrateJobListItems(
+      ctx,
+      visibleJobs.sort((a, b) => a.scheduledStart - b.scheduledStart),
+      { role: "ADMIN" }
+    );
   },
 });
 
@@ -499,11 +661,13 @@ export const listByProperty = query({
     propertyId: v.id("properties"),
     from: v.optional(v.number()),
     to: v.optional(v.number()),
+    includeCancelled: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const from = args.from ?? Date.now() - DAY_MS;
     const to = args.to ?? Date.now() + 14 * DAY_MS;
+    const includeCancelled = args.includeCancelled === true;
 
     const jobs = await ctx.db
       .query("jobs")
@@ -515,7 +679,15 @@ export const listByProperty = query({
       )
       .collect();
 
-    return await hydrateJobListItems(ctx, jobs.sort((a, b) => a.scheduledStart - b.scheduledStart));
+    const visibleJobs = includeCancelled
+      ? jobs
+      : jobs.filter((job) => job.status !== "CANCELLED");
+
+    return await hydrateJobListItems(
+      ctx,
+      visibleJobs.sort((a, b) => a.scheduledStart - b.scheduledStart),
+      { role: "ADMIN" }
+    );
   },
 });
 
@@ -563,10 +735,6 @@ export const getById = query({
       .collect();
 
     const checklistType = checklistTypeForJobType(job.jobType);
-    const assigneeRole =
-      startAssignee?.role === "CLEANER" || startAssignee?.role === "INSPECTOR"
-        ? startAssignee.role
-        : undefined;
     const startState = buildChecklistStartState({
       job: {
         ...job,
@@ -574,8 +742,9 @@ export const getById = query({
       },
       checklistType,
       propertyTimeZone: property?.timezone,
-      assigneeRole,
+      assignee: startAssignee,
       activeInspectionCount: activeInspections.length,
+      viewerRole: user.role,
     });
 
     return {
@@ -592,6 +761,8 @@ export const getById = query({
       checklistType,
       canStartChecklist: startState.canStartChecklist,
       checklistStartBlockReason: startState.checklistStartBlockReason,
+      checklistStartNote: startState.checklistStartNote,
+      canStartChecklistForAssignee: startState.canStartChecklistForAssignee,
       events: events.sort((a, b) => b.createdAt - a.createdAt),
     };
   },
@@ -823,10 +994,7 @@ export const reschedule = mutation({
       scheduledEnd: args.scheduledEnd,
       isBackToBack: nextIsBackToBack ? true : undefined,
       arrivalDeadline: nextArrivalDeadline,
-      // Keep the plan slot this job came from, so generateJobs does not fill it a second time
-      ...(job.servicePlanId && job.scheduledStart !== args.scheduledStart
-        ? { planOccurrenceStart: job.planOccurrenceStart ?? job.scheduledStart }
-        : {}),
+      ...rememberPlanSlot(job, args.scheduledStart),
     });
 
     if (hasTimingChange || hasBackToBackChange) {
@@ -876,18 +1044,13 @@ export const updateStatus = mutation({
       });
     }
 
-    await ctx.db.patch(job._id, {
-      status: args.status,
-    });
+    const change = describeJobStatusChange(job.status, args.status);
+    await ctx.db.patch(job._id, change.patch);
 
     await recordJobEvent(ctx, {
       jobId: job._id,
       actorId: actor._id,
-      eventType: "JOB_STATUS_UPDATED",
-      metadata: {
-        previousStatus: job.status,
-        nextStatus: args.status,
-      },
+      ...change.event,
     });
 
     if (args.status === "IN_PROGRESS") {

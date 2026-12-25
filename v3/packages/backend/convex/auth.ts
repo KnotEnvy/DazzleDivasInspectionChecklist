@@ -3,6 +3,7 @@ import { Password } from "@convex-dev/auth/providers/Password";
 import { convexAuth } from "@convex-dev/auth/server";
 import type { DataModel, Id } from "./_generated/dataModel";
 import { sendPasswordSetupEmail } from "./lib/onboardingEmail";
+import { getResendConfiguration } from "./lib/resendService";
 
 export type UserRole = "ADMIN" | "CLEANER" | "INSPECTOR";
 export type PasswordSetupStatus =
@@ -49,7 +50,7 @@ export const passwordResetEmailProvider = Email<DataModel>({
   id: "staff-invite",
   name: "Staff Invite",
   maxAge: 60 * 60 * 24 * 3,
-  from: process.env.RESEND_FROM_EMAIL?.trim() || "Dazzle Divas <onboarding@resend.dev>",
+  from: getResendConfiguration().fromEmail || "Dazzle Divas <onboarding@resend.dev>",
   async sendVerificationRequest(params: { identifier: string; url: string; expires: Date }) {
     await sendPasswordSetupEmail({
       inviteUrl: params.url,

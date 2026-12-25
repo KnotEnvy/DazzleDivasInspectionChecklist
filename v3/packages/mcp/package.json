@@ -1,0 +1,22 @@
+{
+  "name": "@dazzle/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "dazzle-mcp": "./src/index.ts" },
+  "scripts": {
+    "build": "esbuild=../../node_modules/.bin/esbuild; if [ ! -x \"$esbuild\" ]; then esbuild=$(node -p 'const vite = require.resolve(\"vite/package.json\", { paths: [require.resolve(\"vitest/package.json\")] }); require.resolve(\"esbuild/bin/esbuild\", { paths: [vite] })') || exit; fi; \"$esbuild\" src/index.ts --bundle --platform=node --target=node24 --format=esm --external:@modelcontextprotocol/sdk/* --external:zod --outfile=dist/index.mjs && node -e 'const fs = require(\"node:fs\"); const entry = \"dist/index.mjs\"; fs.writeFileSync(entry, fs.readFileSync(entry, \"utf8\").replace(/^#![^\\n]*/, \"#!/usr/bin/env node\"))'",
+    "start": "node dist/index.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@dazzle/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.3"
+  }
+}

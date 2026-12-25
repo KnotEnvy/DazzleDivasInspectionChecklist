@@ -302,7 +302,10 @@ export function validateChecklistStartFromJob<
     throw new Error("You are not assigned to this job");
   }
 
-  if (typeof job.scheduledStart === "number") {
+  // Admins may start an open, checklist-eligible job at any time (early start,
+  // urgent coverage, testing). Cleaners and inspectors keep the 7:00 AM /
+  // scheduled-day gate.
+  if (params.actor.role !== "ADMIN" && typeof job.scheduledStart === "number") {
     const timing = getJobChecklistStartTiming({
       scheduledStart: job.scheduledStart,
       currentTime: params.currentTime ?? Date.now(),
@@ -340,4 +343,17 @@ export function assertAllRoomsCompleted(
       `Complete the remaining ${remainingRooms} room${remainingRooms === 1 ? "" : "s"} before finishing the checklist`
     );
   }
+}
+
+/**
+ * Patch fields for a job whose start time changes. A plan job keeps the slot it was generated for,
+ * so generateJobs does not fill that slot a second time. Use it wherever scheduledStart is patched.
+ */
+export function rememberPlanSlot(
+  job: { servicePlanId?: unknown; scheduledStart: number; planOccurrenceStart?: number },
+  nextStart: number
+): { planOccurrenceStart?: number } {
+  return job.servicePlanId && job.scheduledStart !== nextStart
+    ? { planOccurrenceStart: job.planOccurrenceStart ?? job.scheduledStart }
+    : {};
 }

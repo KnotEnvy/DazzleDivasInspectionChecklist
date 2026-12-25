@@ -7,9 +7,11 @@ import { checklistTypeValidator } from "./lib/validators";
 import {
   buildPropertyChecklistOverridesFromBase,
   createChecklistOverrideKey,
+  deriveRoomNames,
   loadBaseTemplateRooms,
   loadEffectivePropertyTemplateRooms,
   roomGenerationModeValidator,
+  type ChecklistType,
   type PropertyChecklistRoom,
 } from "./lib/checklistTemplates";
 
@@ -192,6 +194,173 @@ export const listEffectiveForProperty = query({
   handler: async (ctx, args) => {
     await requireAuth(ctx);
     return await loadEffectivePropertyTemplateRooms(ctx, args.propertyId, args);
+  },
+});
+
+/**
+ * Batched, authorization-scoped offline checklist template bundle.
+ * Pre-derives exact room names and photo minimums matching `inspections.create`
+ * so field devices can start and execute checklists end-to-end with zero signal.
+ */
+export const getOfflineBundle = query({
+  args: {
+    propertyIds: v.array(v.id("properties")),
+  },
+  handler: async (ctx, args) => {
+    const user = await requireAuth(ctx);
+    const uniqueIds = [...new Set(args.propertyIds)].slice(0, 50);
+    if (uniqueIds.length === 0) {
+      return [];
+    }
+
+    // For workers, restrict template bundle to properties they are assigned to
+    // or have a recent/upcoming scheduled job for.
+    let allowedPropertyIds: Set<string> | null = null;
+    if (user.role !== "ADMIN") {
+      const now = Date.now();
+      const windowFrom = now - 14 * 24 * 60 * 60 * 1000;
+      const windowTo = now + 21 * 24 * 60 * 60 * 1000;
+      const [assignments, primaryJobs, windowJobs] = await Promise.all([
+        ctx.db
+          .query("propertyAssignments")
+          .withIndex("by_user", (q) => q.eq("userId", user._id))
+          .collect(),
+        ctx.db
+          .query("jobs")
+          .withIndex("by_assignee_start", (q) =>
+            q.eq("assigneeId", user._id).gte("scheduledStart", windowFrom).lte("scheduledStart", windowTo)
+          )
+          .collect(),
+        ctx.db
+          .query("jobs")
+          .withIndex("by_scheduled_start", (q) =>
+            q.gte("scheduledStart", windowFrom).lte("scheduledStart", windowTo)
+          )
+          .collect(),
+      ]);
+
+      allowedPropertyIds = new Set<string>();
+      for (const assignment of assignments) {
+        if (assignment.isActive) {
+          allowedPropertyIds.add(String(assignment.propertyId));
+        }
+      }
+      for (const job of primaryJobs) {
+        if (job.status !== "CANCELLED") {
+          allowedPropertyIds.add(String(job.propertyId));
+        }
+      }
+      for (const job of windowJobs) {
+        if (
+          job.status !== "CANCELLED" &&
+          (job.additionalAssigneeIds ?? []).some((id) => id === user._id)
+        ) {
+          allowedPropertyIds.add(String(job.propertyId));
+        }
+      }
+    }
+
+    const authorizedIds = allowedPropertyIds
+      ? uniqueIds.filter((id) => allowedPropertyIds!.has(String(id)))
+      : uniqueIds;
+
+    if (authorizedIds.length === 0) {
+      return [];
+    }
+
+    const [properties, baseRooms] = await Promise.all([
+      Promise.all(authorizedIds.map((id) => ctx.db.get(id))),
+      loadBaseTemplateRooms(ctx, { includeInactive: false }),
+    ]);
+
+    const normalizedBaseRooms: PropertyChecklistRoom[] = baseRooms.map((room) => ({
+      key: room._id,
+      sourceRoomId: room._id,
+      name: room.name,
+      description: room.description,
+      sortOrder: room.sortOrder,
+      generationMode: room.generationMode,
+      isActive: room.isActive,
+      tasks: room.tasks.map((task) => ({
+        key: task._id,
+        sourceTaskId: task._id,
+        checklistType: task.checklistType,
+        description: task.description,
+        sortOrder: task.sortOrder,
+        requiredPhotoMin: task.requiredPhotoMin,
+      })),
+    }));
+
+    const buildDerivedRooms = (
+      sourceRooms: PropertyChecklistRoom[],
+      checklistType: ChecklistType,
+      bedrooms?: number,
+      bathrooms?: number
+    ) => {
+      const derived: Array<{
+        roomName: string;
+        requiredPhotoMin: number;
+        tasks: Array<{ description: string; sortOrder: number }>;
+      }> = [];
+
+      for (const room of sourceRooms) {
+        if (!room.isActive) continue;
+        const tasks = room.tasks
+          .filter((task) => task.checklistType === checklistType)
+          .sort((left, right) => left.sortOrder - right.sortOrder);
+        if (tasks.length === 0) continue;
+
+        const roomNames = deriveRoomNames({ room, bedrooms, bathrooms });
+        const requiredPhotoMin = Math.max(
+          2,
+          ...tasks.map((task) => task.requiredPhotoMin ?? 0)
+        );
+
+        for (const roomName of roomNames) {
+          derived.push({
+            roomName,
+            requiredPhotoMin,
+            tasks: tasks.map((task) => ({
+              description: task.description,
+              sortOrder: task.sortOrder,
+            })),
+          });
+        }
+      }
+      return derived;
+    };
+
+    const bundle = [];
+    for (const property of properties) {
+      if (!property || !property.isActive || property.isArchived === true) {
+        continue;
+      }
+
+      const effectiveRooms = property.checklistOverrides
+        ? sortPropertyChecklistRooms(property.checklistOverrides.rooms)
+        : normalizedBaseRooms;
+
+      bundle.push({
+        propertyId: property._id,
+        propertyName: property.name,
+        bedrooms: property.bedrooms,
+        bathrooms: property.bathrooms,
+        cleaningRooms: buildDerivedRooms(
+          effectiveRooms,
+          "CLEANING",
+          property.bedrooms,
+          property.bathrooms
+        ),
+        inspectionRooms: buildDerivedRooms(
+          effectiveRooms,
+          "INSPECTION",
+          property.bedrooms,
+          property.bathrooms
+        ),
+      });
+    }
+
+    return bundle;
   },
 });
 

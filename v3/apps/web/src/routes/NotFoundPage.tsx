@@ -1,14 +1,24 @@
 import { Link } from "react-router-dom";
+import { ButterflyEmptyState } from "@/components/ButterflyEmptyState";
 
 export function NotFoundPage() {
   return (
-    <div className="mx-auto mt-24 max-w-md space-y-3 text-center">
-      <h1 className="text-4xl font-bold">404</h1>
-      <p className="text-slate-600">That page is not in this checklist.</p>
-      <Link className="field-button primary inline-flex items-center px-4" to="/">
-        Back to Dashboard
-      </Link>
+    <div className="mx-auto mt-16 max-w-md px-4 sm:mt-24">
+      <h1 className="sr-only">Page not found</h1>
+      <ButterflyEmptyState
+        action={
+          <Link
+            className="field-button primary inline-flex min-h-[44px] items-center px-5"
+            to="/"
+          >
+            Back to Dashboard
+          </Link>
+        }
+        animated
+        description="Let's flutter back to your home base."
+        eyebrow="404 · Off the Map"
+        heading="This room isn't on the checklist"
+      />
     </div>
   );
 }
-

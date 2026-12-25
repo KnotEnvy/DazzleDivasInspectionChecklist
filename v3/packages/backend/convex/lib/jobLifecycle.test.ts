@@ -250,6 +250,108 @@ describe("validateChecklistStartFromJob", () => {
       })
     ).toThrow("Checklists can start at Apr 6, 7:00 AM or later.");
   });
+
+  describe("admin starts", () => {
+    const admin = { _id: "admin-1", role: "ADMIN" as const };
+    const futureJob = {
+      propertyId: "property-1",
+      status: "SCHEDULED" as const,
+      jobType: "CLEANING" as const,
+      scheduledStart: Date.UTC(2026, 3, 6, 15, 0, 0),
+    };
+
+    it("lets admins start future-dated and pre-7am jobs while workers stay gated", () => {
+      for (const currentTime of [
+        Date.UTC(2026, 3, 5, 12, 0, 0), // the day before
+        Date.UTC(2026, 3, 6, 6, 30, 0), // same day, before 7:00 AM
+      ]) {
+        const result = validateChecklistStartFromJob({
+          jobIdProvided: true,
+          job: { ...futureJob, assigneeId: "worker-1" },
+          propertyId: "property-1",
+          checklistType: "CLEANING",
+          actor: admin,
+          existingInspectionExists: false,
+          currentTime,
+          propertyTimeZone: "UTC",
+        });
+        expect(result.existingInspectionId).toBeUndefined();
+        expect(result.skipPropertyAssignmentCheck).toBe(true);
+        expect(result.isAssignedWorkerForLinkedJob).toBe(false);
+        expect(result.nextAssigneeId).toBe("worker-1");
+
+        expect(() =>
+          validateChecklistStartFromJob({
+            jobIdProvided: true,
+            job: { ...futureJob, assigneeId: "worker-1" },
+            propertyId: "property-1",
+            checklistType: "CLEANING",
+            actor,
+            existingInspectionExists: false,
+            currentTime,
+            propertyTimeZone: "UTC",
+          })
+        ).toThrow(/can start/);
+      }
+
+      expect(() =>
+        validateChecklistStartFromJob({
+          jobIdProvided: true,
+          job: { ...futureJob, jobType: "INSPECTION", assigneeId: "inspector-1" },
+          propertyId: "property-1",
+          checklistType: "INSPECTION",
+          actor: { _id: "inspector-1", role: "INSPECTOR" },
+          existingInspectionExists: false,
+          currentTime: Date.UTC(2026, 3, 5, 12, 0, 0),
+          propertyTimeZone: "UTC",
+        })
+      ).toThrow("This checklist can start on Apr 6, 7:00 AM.");
+    });
+
+    it("lets admins start unassigned open jobs with no next assignee", () => {
+      const result = validateChecklistStartFromJob({
+        jobIdProvided: true,
+        job: futureJob,
+        propertyId: "property-1",
+        checklistType: "CLEANING",
+        actor: admin,
+        existingInspectionExists: false,
+        currentTime: Date.UTC(2026, 3, 5, 12, 0, 0),
+        propertyTimeZone: "UTC",
+      });
+      expect(result.nextAssigneeId).toBeUndefined();
+    });
+
+    it("still blocks admins on closed or non-checklist jobs", () => {
+      for (const status of ["COMPLETED", "CANCELLED"] as const) {
+        expect(() =>
+          validateChecklistStartFromJob({
+            jobIdProvided: true,
+            job: { ...futureJob, status },
+            propertyId: "property-1",
+            checklistType: "CLEANING",
+            actor: admin,
+            existingInspectionExists: false,
+            currentTime: Date.UTC(2026, 3, 6, 15, 0, 0),
+            propertyTimeZone: "UTC",
+          })
+        ).toThrow("This job cannot start a checklist");
+      }
+
+      expect(() =>
+        validateChecklistStartFromJob({
+          jobIdProvided: true,
+          job: { ...futureJob, jobType: "MAINTENANCE" },
+          propertyId: "property-1",
+          checklistType: "CLEANING",
+          actor: admin,
+          existingInspectionExists: false,
+          currentTime: Date.UTC(2026, 3, 6, 15, 0, 0),
+          propertyTimeZone: "UTC",
+        })
+      ).toThrow("This job type does not support checklist execution");
+    });
+  });
 });
 
 describe("getJobChecklistStartTiming", () => {

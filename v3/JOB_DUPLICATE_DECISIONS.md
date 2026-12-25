@@ -3,7 +3,7 @@
 ## Fixed on this branch
 
 - **Guest arrival on B2B jobs** is now 4 PM at the property. It used to be 4 PM on the server's clock, so on a UTC server a New York deadline was saved as 11 AM or noon.
-- **Moving a plan job, then generating again,** no longer fills the old slot with a second job. A moved job now remembers its slot in `planOccurrenceStart`, a new optional field with its own index. If a job is moved onto a later week's start time, that later week is still created.
+- **Moving a plan job, then generating again,** no longer fills the old slot with a second job. A moved job now remembers its slot in `planOccurrenceStart`, a new optional field with its own index. This covers moves made on the schedule, by an approved work-order email and from the review queue. If a job is moved onto a later week's start time, that later week is still created.
 
 Nothing is ever matched on property, date or time window alone. A plan job is recognised only by its plan and the slot it was made for. Overlapping windows and separate manual jobs are left as they are.
 
@@ -34,7 +34,7 @@ The code still allows these. Each could be a mistake or a real need.
 
 ## Gaps this branch does not fix
 
-- **Provider tasks have no ID in the app.** Generating a plan twice is safe, but entering the same provider task twice makes two jobs, because nothing separates a repeat from a second real job. The safe fix is to store the provider's name and task ID and match only on those.
+- **Only email work orders carry a provider task ID.** Main now stores one in `providerWorkOrder` for those. A job typed in by hand has none, so entering the same provider task twice still makes two jobs. The safe fix is an optional task ID on the create form, matched only on provider and ID.
 - **There is no "tentative" status and no touch-up job type.** Today that lives only in the notes.
 - **A cleaner with overlapping jobs can block a status change.** Creating, moving and assigning allow overlaps for cleaners. Setting a job to Scheduled, In progress or Blocked from dispatch does not. Seen in a throwaway test.
 - **The create form previews 4 PM in the browser's time zone,** and the schedule pages show deadlines in it too. The saved value is right. Someone working outside the property's zone sees a different hour.

@@ -1,11 +1,27 @@
 # Dazzle Divas v3
 
-Updated: August 28, 2026
+Updated: December 14, 2026
 
 ## Status
 `v3` is the active production app for Dazzle Divas field operations and back-office management.
 
 This codebase now supports live daily operations across scheduling, checklist execution, completed-work review, and the first production finance workflow. Treat it like business infrastructure with real production data, not as a sandbox for broad rewrites.
+
+## December 14 Field & Client Proof Release
+- Admins can create a read-only shareable Completion & Photo Report link from a completed checklist in History review (Share proof report panel), with 1-tap Copy Link and native Share (Capacitor Share sheet in the phone app, Web Share API in browsers, copy fallback).
+- Public links live at `/r/:token`, use a 256-bit random token (43-char base64url), default to a 30-day expiry (7 days / 30 days / never selectable), and can be revoked; unknown, expired, revoked, or non-completed links all return the same "not available" state.
+- The public report exposes only property name, address, property-local completion time, room-by-room proof photos, and task-level flagged issues. Finance, payroll, worker rates or names, admin/room/checklist notes, property notes, and access/entry instructions are excluded, entry codes typed into issue notes are redacted server-side, and the payload is built from an explicit allowlist in `packages/backend/convex/lib/proofReportShare.ts`.
+- Photos purged by the 60-day retention show "Photo no longer available"; already-copied photo URLs remain valid until that purge even after a link is revoked.
+- The service worker is not registered for `/r/` visitors so clients do not precache the app.
+- Worker job cards in both editions and My Schedule add a 1-tap Navigate button (Apple Maps on iOS/iPadOS, Google Maps on Android/desktop) and a quick entry chip that copies the extracted entry code (or full access instructions when no single code is found) with haptic feedback; codes stay masked until tapped, re-mask after 30 seconds, and copy works offline.
+- `jobs.listMyUpcoming` also returns `propertyEntryMethod` and `propertyAccessInstructions` for the signed-in user's own schedule, with day lists ordered by start time and numbered stops.
+- Schema change is additive only: new `proofReportShares` table (indexes `by_token`, `by_inspection`). Deploy Convex before the matching Cloudflare frontend.
+
+## October 14 Payroll Print Release
+- Finance Payroll and worker My Pay support weekly, calendar-month, and yearly print/PDF statements.
+- Statements contain worker/company identity, period dates, approved gross earnings, approved jobs, combo rooms, units, and Hours Paid only. Individual jobs and hourly/time analysis are excluded from all printed periods.
+- Current-period output ends on the preparation date; completed periods end at their calendar boundary. Payroll weeks use local Thursday-to-Wednesday boundaries, including daylight-saving transitions.
+- This is a frontend-only change using the existing approved-pay queries; existing weekly print links remain valid.
 
 ## Production Summary
 Currently live and actively used:
@@ -126,6 +142,7 @@ Older rollout, setup, and checkpoint docs live in `archive/` for reference only.
 - The July 16 feedback batch required a coordinated Convex and Cloudflare rollout; both sides were deployed on July 16, 2026.
 - Treat Convex plan-limit and bandwidth warnings as operational issues.
 - Do not leave `PHOTO_RETENTION_PURGE_TOKEN` set after a manual purge.
+- Shared proof reports must stay allowlist-only: never add finance, payroll, worker identity, notes, or access/entry details to `getSharedProofReport`.
 - Prefer narrow, additive changes over rewrites.
 
 ## Local Setup

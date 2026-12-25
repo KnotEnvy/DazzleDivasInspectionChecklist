@@ -12,6 +12,9 @@ import {
   roundCurrency,
   summarizeApprovedWorkerPay,
 } from "./lib/finance";
+import { DEFAULT_BILLING_MODE, resolveEffectiveBillingMode } from "./lib/billing";
+import { billingModeValidator } from "./lib/validators";
+import type { BillingMode } from "@dazzle/shared";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FINANCE_BACKEND_UNAVAILABLE_MESSAGE =
@@ -143,6 +146,53 @@ async function getJobFinancialByJobId(ctx: QueryCtx | MutationCtx, jobId: Id<"jo
 
     return records.sort((left, right) => right._creationTime - left._creationTime)[0] ?? null;
   }, null);
+}
+
+type ActiveInvoiceLink = {
+  invoiceId: Id<"invoices">;
+  invoiceNumber: string;
+  status: Doc<"invoices">["status"];
+};
+
+async function loadActiveInvoiceLinksByJobId(
+  ctx: QueryCtx | MutationCtx,
+  jobIds: Array<Id<"jobs">>
+): Promise<Map<Id<"jobs">, ActiveInvoiceLink>> {
+  const uniqueJobIds = [...new Set(jobIds)];
+  const linesByJob = await Promise.all(
+    uniqueJobIds.map(async (jobId) => {
+      const lines = await ctx.db
+        .query("invoiceLineItems")
+        .withIndex("by_job", (q) => q.eq("jobId", jobId))
+        .collect();
+      return [jobId, lines] as const;
+    })
+  );
+
+  const invoiceIds = [
+    ...new Set(linesByJob.flatMap(([, lines]) => lines.map((line) => line.invoiceId))),
+  ];
+  const invoices = await Promise.all(
+    invoiceIds.map(async (invoiceId) => [invoiceId, await ctx.db.get(invoiceId)] as const)
+  );
+  const invoiceById = new Map(invoices);
+  const linkByJobId = new Map<Id<"jobs">, ActiveInvoiceLink>();
+
+  for (const [jobId, lines] of linesByJob) {
+    for (const line of lines) {
+      const invoice = invoiceById.get(line.invoiceId);
+      if (invoice && invoice.status !== "VOID") {
+        linkByJobId.set(jobId, {
+          invoiceId: invoice._id,
+          invoiceNumber: invoice.invoiceNumber,
+          status: invoice.status,
+        });
+        break;
+      }
+    }
+  }
+
+  return linkByJobId;
 }
 
 async function getLinkedJobForInspection(ctx: QueryCtx | MutationCtx, inspectionId: Id<"inspections">) {
@@ -294,6 +344,7 @@ async function upsertJobFinancialRecord(
       perRoomComboRateSnapshot?: number;
       unitBonusSnapshot?: number;
       payrollAmountSnapshot?: number;
+      billingModeOverride?: BillingMode;
       adminNotes?: string;
       status: Doc<"jobFinancials">["status"];
       approvedAt?: number;
@@ -316,6 +367,7 @@ async function upsertJobFinancialRecord(
     perRoomComboRateSnapshot: values.perRoomComboRateSnapshot,
     unitBonusSnapshot: values.unitBonusSnapshot,
     payrollAmountSnapshot: values.payrollAmountSnapshot,
+    billingModeOverride: values.billingModeOverride,
     adminNotes: values.adminNotes,
     status: values.status,
     approvedAt: values.approvedAt,
@@ -346,11 +398,12 @@ async function loadFinanceRows(
   const relevantJobs = jobs.filter(isCleaningJob);
   const propertyIds = [...new Set(relevantJobs.map((job) => job.propertyId))];
   const assigneeIds = [...new Set(relevantJobs.flatMap(getAssignedWorkerIds))];
-  const [properties, users, propertyConfigs, jobFinancials] = await Promise.all([
+  const [properties, users, propertyConfigs, jobFinancials, invoiceLinksByJobId] = await Promise.all([
     Promise.all(propertyIds.map(async (id) => [id, await ctx.db.get(id)] as const)),
     Promise.all(assigneeIds.map(async (id) => [id, await ctx.db.get(id)] as const)),
     Promise.all(propertyIds.map(async (id) => [id, await getPropertyConfigByPropertyId(ctx, id)] as const)),
     Promise.all(relevantJobs.map(async (job) => [job._id, await getJobFinancialByJobId(ctx, job._id)] as const)),
+    loadActiveInvoiceLinksByJobId(ctx, relevantJobs.map((job) => job._id)),
   ]);
 
   const workerProfiles = await Promise.all(
@@ -384,6 +437,10 @@ async function loadFinanceRows(
       workerPayProfile,
       jobFinancial,
     });
+    const propertyBillingMode = property?.billingMode ?? DEFAULT_BILLING_MODE;
+    const billingModeOverride = jobFinancial?.billingModeOverride;
+    const billingMode = resolveEffectiveBillingMode(billingModeOverride, propertyBillingMode);
+    const linkedInvoice = invoiceLinksByJobId.get(job._id);
 
     return {
       jobId: job._id,
@@ -400,6 +457,12 @@ async function loadFinanceRows(
       completedAt: job.completedAt,
       jobStatus: job.status,
       financeStatus: snapshot.financeStatus,
+      billingMode,
+      propertyBillingMode,
+      billingModeOverride,
+      linkedInvoiceId: linkedInvoice?.invoiceId,
+      linkedInvoiceNumber: linkedInvoice?.invoiceNumber,
+      linkedInvoiceStatus: linkedInvoice?.status,
       revenueAmount: snapshot.revenueAmount,
       roomComboUnits: snapshot.roomComboUnits,
       perRoomComboRate: snapshot.perRoomComboRate,
@@ -433,6 +496,7 @@ export const upsertPropertyConfig = mutation({
     cleaningRevenuePerJob: v.number(),
     roomComboUnits: v.number(),
     notes: v.optional(v.string()),
+    billingMode: v.optional(billingModeValidator),
   },
   handler: async (ctx, args) => {
     const actor = await requireAdmin(ctx);
@@ -448,6 +512,12 @@ export const upsertPropertyConfig = mutation({
 
     if (args.roomComboUnits <= 0) {
       throw new Error("Room combo units must be greater than 0");
+    }
+
+    if (args.billingMode !== undefined) {
+      await ctx.db.patch(args.propertyId, {
+        billingMode: args.billingMode,
+      });
     }
 
     const existing = await getPropertyConfigByPropertyId(ctx, args.propertyId);
@@ -591,11 +661,12 @@ export const getInspectionReview = query({
       return null;
     }
 
-    const [property, jobFinancial, propertyConfig, workerPayProfile] = await Promise.all([
+    const [property, jobFinancial, propertyConfig, workerPayProfile, invoiceLinksByJobId] = await Promise.all([
       ctx.db.get(job.propertyId),
       getJobFinancialByJobId(ctx, job._id),
       getPropertyConfigByPropertyId(ctx, job.propertyId),
       getActiveWorkerPayProfile(ctx, job.assigneeId, payrollRole, Date.now()),
+      loadActiveInvoiceLinksByJobId(ctx, [job._id]),
     ]);
     const assignedWorkers = await Promise.all(
       getAssignedWorkerIds(job).map(async (assigneeId) => ctx.db.get(assigneeId))
@@ -607,9 +678,14 @@ export const getInspectionReview = query({
       workerPayProfile,
       jobFinancial,
     });
+    const propertyBillingMode = property?.billingMode ?? DEFAULT_BILLING_MODE;
+    const billingModeOverride = jobFinancial?.billingModeOverride;
+    const billingMode = resolveEffectiveBillingMode(billingModeOverride, propertyBillingMode);
+    const linkedInvoice = invoiceLinksByJobId.get(job._id);
 
     return {
       jobId: job._id,
+      propertyId: job.propertyId,
       jobType: job.jobType,
       financialScope: getPayrollScope(job),
       inspectionId: inspection._id,
@@ -621,6 +697,12 @@ export const getInspectionReview = query({
       completedAt: job.completedAt ?? inspection.completedAt,
       jobStatus: job.status,
       financeStatus: snapshot.financeStatus,
+      billingMode,
+      propertyBillingMode,
+      billingModeOverride,
+      linkedInvoiceId: linkedInvoice?.invoiceId,
+      linkedInvoiceNumber: linkedInvoice?.invoiceNumber,
+      linkedInvoiceStatus: linkedInvoice?.status,
       revenueAmount: snapshot.revenueAmount,
       roomComboUnits: snapshot.roomComboUnits,
       perRoomComboRate: snapshot.perRoomComboRate,
@@ -648,6 +730,7 @@ export const saveJobFinancialDraft = mutation({
     roomComboUnits: optionalCurrencyValidator,
     perRoomComboRate: optionalCurrencyValidator,
     unitBonus: optionalCurrencyValidator,
+    billingModeOverride: v.optional(v.union(billingModeValidator, v.null())),
     adminNotes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -691,6 +774,10 @@ export const saveJobFinancialDraft = mutation({
       perRoomComboRate,
       unitBonus,
     });
+    const billingModeOverride =
+      args.billingModeOverride === undefined
+        ? existing?.billingModeOverride
+        : args.billingModeOverride ?? undefined;
 
     const jobFinancialId = await upsertJobFinancialRecord(ctx, {
       existing,
@@ -701,6 +788,7 @@ export const saveJobFinancialDraft = mutation({
         perRoomComboRateSnapshot: perRoomComboRate,
         unitBonusSnapshot: unitBonus,
         payrollAmountSnapshot: payrollAmount,
+        billingModeOverride,
         adminNotes: args.adminNotes?.trim() || undefined,
         status: job.status === "COMPLETED" ? "PENDING_REVIEW" : "DRAFT",
       },
@@ -727,6 +815,7 @@ export const approveJobFinancial = mutation({
     roomComboUnits: optionalCurrencyValidator,
     perRoomComboRate: optionalCurrencyValidator,
     unitBonus: optionalCurrencyValidator,
+    billingModeOverride: v.optional(v.union(billingModeValidator, v.null())),
     adminNotes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -785,6 +874,11 @@ export const approveJobFinancial = mutation({
       );
     }
 
+    const billingModeOverride =
+      args.billingModeOverride === undefined
+        ? existing?.billingModeOverride
+        : args.billingModeOverride ?? undefined;
+
     const approvedAt = Date.now();
     const jobFinancialId = await upsertJobFinancialRecord(ctx, {
       existing,
@@ -795,6 +889,7 @@ export const approveJobFinancial = mutation({
         perRoomComboRateSnapshot: perRoomComboRate,
         unitBonusSnapshot: unitBonus,
         payrollAmountSnapshot: payrollAmount,
+        billingModeOverride,
         adminNotes: args.adminNotes?.trim() || existing?.adminNotes,
         status: "APPROVED",
         approvedAt,
@@ -812,6 +907,59 @@ export const approveJobFinancial = mutation({
       eventType: "JOB_FINANCE_APPROVED",
       metadata: {
         approvedAt,
+      },
+    });
+
+    return jobFinancialId;
+  },
+});
+
+export const setJobBillingModeOverride = mutation({
+  args: {
+    jobId: v.id("jobs"),
+    billingModeOverride: v.union(billingModeValidator, v.null()),
+  },
+  handler: async (ctx, args) => {
+    const actor = await requireAdmin(ctx);
+    const job = await ctx.db.get(args.jobId);
+
+    if (!job || !isCleaningJob(job)) {
+      throw new Error("Cleaning job not found");
+    }
+
+    const existing = await getJobFinancialByJobId(ctx, job._id);
+    const nextOverride = args.billingModeOverride ?? undefined;
+    const now = Date.now();
+
+    const jobFinancialId = await withFinanceWriteGuard(async () => {
+      if (existing) {
+        await ctx.db.patch(existing._id, {
+          billingModeOverride: nextOverride,
+          updatedAt: now,
+        });
+        return existing._id;
+      }
+
+      return await ctx.db.insert("jobFinancials", {
+        jobId: job._id,
+        propertyId: job.propertyId,
+        inspectionId: job.linkedInspectionId,
+        assigneeId: job.assigneeId,
+        jobType: job.jobType,
+        financialScope: "CLEANING",
+        billingModeOverride: nextOverride,
+        status: job.status === "COMPLETED" ? "PENDING_REVIEW" : "DRAFT",
+        updatedAt: now,
+      });
+    });
+
+    await recordFinanceEvent(ctx, {
+      jobFinancialId,
+      jobId: job._id,
+      actorId: actor._id,
+      eventType: "JOB_BILLING_MODE_UPDATED",
+      metadata: {
+        billingModeOverride: args.billingModeOverride,
       },
     });
 
@@ -866,7 +1014,11 @@ export const getOverview = query({
   },
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
+    return readFinanceOverview(ctx, args);
+  },
+});
 
+export async function readFinanceOverview(ctx: QueryCtx, args: { from: number; to: number }) {
     const jobs = (await ctx.db
       .query("jobs")
       .withIndex("by_scheduled_start", (q) => q.gte("scheduledStart", args.from).lte("scheduledStart", args.to))
@@ -909,8 +1061,7 @@ export const getOverview = query({
       pendingReviewCount,
       totalCleaningJobs: rows.length,
     };
-  },
-});
+}
 
 export const listJobs = query({
   args: {
@@ -1006,27 +1157,26 @@ export const listPayroll = query({
     if (periodEnd <= args.weekStart || periodEnd - args.weekStart > 370 * DAY_MS) {
       throw new Error("Payroll period must be between 1 and 370 days");
     }
-    const financials = (await withFinanceReadFallback(
-      () =>
-        ctx.db
-          .query("jobFinancials")
-          .withIndex("by_status", (q) => q.eq("status", "APPROVED"))
-          .collect(),
-      [] as Array<Doc<"jobFinancials">>
-    )).filter(
-      (financial) =>
-        financial.financialScope === "CLEANING" || financial.financialScope === "INSPECTION"
+    const completedJobs = await ctx.db
+      .query("jobs")
+      .withIndex("by_status_completed_at", (q) =>
+        q
+          .eq("status", "COMPLETED")
+          .gte("completedAt", args.weekStart)
+          .lt("completedAt", periodEnd)
+      )
+      .collect();
+    const payrollJobs = completedJobs.filter((job) => isPayrollJob(job));
+    const financials = await Promise.all(
+      payrollJobs.map((job) => getJobFinancialByJobId(ctx, job._id))
     );
-
-    const jobs = await Promise.all(financials.map((financial) => ctx.db.get(financial.jobId)));
-    const relevantPairs = financials
-      .map((financial, index) => ({ financial, job: jobs[index] }))
+    const relevantPairs = payrollJobs
+      .map((job, index) => ({ financial: financials[index], job }))
       .filter(
-        (pair): pair is { financial: typeof financials[number]; job: Doc<"jobs"> } =>
-          !!pair.job &&
-          isPayrollJob(pair.job) &&
-          (pair.job.completedAt ?? 0) >= args.weekStart &&
-          (pair.job.completedAt ?? 0) < periodEnd
+        (pair): pair is { financial: Doc<"jobFinancials">; job: Doc<"jobs"> } =>
+          pair.financial?.status === "APPROVED" &&
+          (pair.financial.financialScope === "CLEANING" ||
+            pair.financial.financialScope === "INSPECTION")
       );
 
     const assigneeIds = [...new Set(relevantPairs.flatMap((pair) => getAssignedWorkerIds(pair.job)))];
