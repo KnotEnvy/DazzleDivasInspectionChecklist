@@ -262,6 +262,26 @@ export const generateJobs = mutation({
       const anchorLocal = getZonedParts(anchorSource, timezone);
       const anchorEpoch = toEpochDay(anchorLocal.year, anchorLocal.month, anchorLocal.day);
 
+      const startClock = parseTimeWindow(plan.timeWindowStart);
+      const slotStartOn = (dayEpoch: number) => {
+        const { weekday, ...date } = toDateParts(dayEpoch);
+        const runsToday = planRunsOnDay({
+          frequency: plan.frequency,
+          daysOfWeek: plan.daysOfWeek,
+          dayWeekday: weekday,
+          dayOfMonth: date.day,
+          dayEpoch,
+          anchorEpoch,
+          anchorWeekday: anchorLocal.weekday,
+          anchorDayOfMonth: anchorLocal.day,
+        });
+        return runsToday ? zonedDateTimeToUtc({ ...date, ...startClock }, timezone) : undefined;
+      };
+      const isPlanSlot = (timestamp: number) => {
+        const { year, month, day } = getZonedParts(timestamp, timezone);
+        return slotStartOn(toEpochDay(year, month, day)) === timestamp;
+      };
+
       const existingJobs = await ctx.db
         .query("jobs")
         .withIndex("by_service_plan_start", (q) =>
@@ -280,8 +300,12 @@ export const generateJobs = mutation({
             .lte("planOccurrenceStart", to)
         )
         .collect();
+      // A moved job fills the slot it came from, not a later one it lands on. If the plan was edited and that
+      // first slot is gone, the job counts where it is now.
       const existingStarts = new Set([
-        ...existingJobs.map((job) => job.scheduledStart),
+        ...existingJobs
+          .filter((job) => job.planOccurrenceStart === undefined || !isPlanSlot(job.planOccurrenceStart))
+          .map((job) => job.scheduledStart),
         ...movedJobs.map((job) => job.planOccurrenceStart),
       ]);
 
@@ -292,36 +316,13 @@ export const generateJobs = mutation({
         defaultAssigneeId: plan.defaultAssigneeId,
       });
 
-      const startClock = parseTimeWindow(plan.timeWindowStart);
       const endClock = parseTimeWindow(plan.timeWindowEnd);
 
       for (let dayEpoch = fromEpoch; dayEpoch <= toEpoch; dayEpoch += 1) {
-        const date = toDateParts(dayEpoch);
-        const runsToday = planRunsOnDay({
-          frequency: plan.frequency,
-          daysOfWeek: plan.daysOfWeek,
-          dayWeekday: date.weekday,
-          dayOfMonth: date.day,
-          dayEpoch,
-          anchorEpoch,
-          anchorWeekday: anchorLocal.weekday,
-          anchorDayOfMonth: anchorLocal.day,
-        });
-
-        if (!runsToday) {
+        const scheduledStart = slotStartOn(dayEpoch);
+        if (scheduledStart === undefined) {
           continue;
         }
-
-        const scheduledStart = zonedDateTimeToUtc(
-          {
-            year: date.year,
-            month: date.month,
-            day: date.day,
-            hour: startClock.hour,
-            minute: startClock.minute,
-          },
-          timezone
-        );
 
         if (scheduledStart < from || scheduledStart > to) {
           continue;
@@ -332,16 +333,8 @@ export const generateJobs = mutation({
           continue;
         }
 
-        let scheduledEnd = zonedDateTimeToUtc(
-          {
-            year: date.year,
-            month: date.month,
-            day: date.day,
-            hour: endClock.hour,
-            minute: endClock.minute,
-          },
-          timezone
-        );
+        const { year, month, day } = toDateParts(dayEpoch);
+        let scheduledEnd = zonedDateTimeToUtc({ year, month, day, ...endClock }, timezone);
 
         if (scheduledEnd <= scheduledStart) {
           scheduledEnd = scheduledStart + plan.defaultDurationMinutes * 60 * 1000;

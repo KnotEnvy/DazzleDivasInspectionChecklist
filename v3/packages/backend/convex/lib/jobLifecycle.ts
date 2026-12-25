@@ -157,7 +157,12 @@ export function getChecklistActiveLimitBlockReason(params: {
 
 /** 4 PM at the property on the job's local day. The server's own time zone must not affect it. */
 export function getBackToBackArrivalDeadline(params: { scheduledStart: number; timeZone?: string }) {
-  const timeZone = params.timeZone ?? DEFAULT_PROPERTY_TIME_ZONE;
+  const timeZone = params.timeZone?.trim() || DEFAULT_PROPERTY_TIME_ZONE;
+  try {
+    getFormatter(timeZone);
+  } catch {
+    throw new Error(`This property's time zone "${timeZone}" is not valid. Correct it on the property, then try again.`);
+  }
   const { year, month, day } = getZonedParts(params.scheduledStart, timeZone);
   return zonedDateTimeToUtc({ year, month, day, hour: BACK_TO_BACK_ARRIVAL_HOUR, minute: 0 }, timeZone);
 }
