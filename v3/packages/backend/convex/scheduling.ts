@@ -271,7 +271,19 @@ export const generateJobs = mutation({
             .lte("scheduledStart", to)
         )
         .collect();
-      const existingStarts = new Set(existingJobs.map((job) => job.scheduledStart));
+      const movedJobs = await ctx.db
+        .query("jobs")
+        .withIndex("by_service_plan_occurrence", (q) =>
+          q
+            .eq("servicePlanId", plan._id)
+            .gte("planOccurrenceStart", from)
+            .lte("planOccurrenceStart", to)
+        )
+        .collect();
+      const existingStarts = new Set([
+        ...existingJobs.map((job) => job.scheduledStart),
+        ...movedJobs.map((job) => job.planOccurrenceStart),
+      ]);
 
       const defaultAssigneeId = await resolveDefaultAssignee({
         ctx,

@@ -2,6 +2,7 @@ import { checklistTypeForJobType } from "./validators";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const CHECKLIST_START_HOUR = 7;
+const BACK_TO_BACK_ARRIVAL_HOUR = 16;
 const DEFAULT_PROPERTY_TIME_ZONE = "America/New_York";
 
 export type LifecycleChecklistType = "CLEANING" | "INSPECTION";
@@ -152,6 +153,13 @@ export function getChecklistActiveLimitBlockReason(params: {
   const limit = getMaxActiveChecklistsForRole(params.role);
   const workerLabel = params.role === "INSPECTOR" ? "Inspector" : "Cleaner";
   return `${workerLabel} already has ${params.activeCount} active checklists. Limit is ${limit}.`;
+}
+
+/** 4 PM at the property on the job's local day. The server's own time zone must not affect it. */
+export function getBackToBackArrivalDeadline(params: { scheduledStart: number; timeZone?: string }) {
+  const timeZone = params.timeZone ?? DEFAULT_PROPERTY_TIME_ZONE;
+  const { year, month, day } = getZonedParts(params.scheduledStart, timeZone);
+  return zonedDateTimeToUtc({ year, month, day, hour: BACK_TO_BACK_ARRIVAL_HOUR, minute: 0 }, timeZone);
 }
 
 export function getJobChecklistStartTiming(params: {

@@ -12,6 +12,7 @@ import {
 } from "./lib/validators";
 import { getJobDeleteBlockReason } from "./lib/jobDeletion";
 import {
+  getBackToBackArrivalDeadline,
   getChecklistActiveLimitBlockReason,
   getJobChecklistStartTiming,
   getMaxActiveChecklistsForRole,
@@ -19,16 +20,9 @@ import {
 import { notifyAdminsOfJobEvent } from "./lib/adminNotifications";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const BACK_TO_BACK_ARRIVAL_HOUR = 16;
 
 function isDispatchActiveStatus(status: Doc<"jobs">["status"]) {
   return status !== "COMPLETED" && status !== "CANCELLED";
-}
-
-function buildBackToBackArrivalDeadline(scheduledStart: number) {
-  const arrivalDeadline = new Date(scheduledStart);
-  arrivalDeadline.setHours(BACK_TO_BACK_ARRIVAL_HOUR, 0, 0, 0);
-  return arrivalDeadline.getTime();
 }
 
 function requiredAssignmentRoleForJob(
@@ -710,7 +704,10 @@ export const createManual = mutation({
     const clientLabel = args.clientLabel?.trim() || undefined;
     const isBackToBack = args.isBackToBack === true;
     const arrivalDeadline = isBackToBack
-      ? buildBackToBackArrivalDeadline(args.scheduledStart)
+      ? getBackToBackArrivalDeadline({
+          scheduledStart: args.scheduledStart,
+          timeZone: property.timezone,
+        })
       : args.arrivalDeadline;
     if (requestedAssigneeIds.length > 8) {
       throw new Error("Split jobs can include up to 8 assigned workers");
@@ -785,7 +782,7 @@ export const reschedule = mutation({
     isBackToBack: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    const { actor, job, servicePlan } = await getJobForAdminUpdate(ctx, args.jobId);
+    const { actor, job, property, servicePlan } = await getJobForAdminUpdate(ctx, args.jobId);
     const nextIsBackToBack = args.isBackToBack ?? (job.isBackToBack === true);
     const hasTimingChange =
       job.scheduledStart !== args.scheduledStart || job.scheduledEnd !== args.scheduledEnd;
@@ -815,7 +812,10 @@ export const reschedule = mutation({
     }
 
     const nextArrivalDeadline = nextIsBackToBack
-      ? buildBackToBackArrivalDeadline(args.scheduledStart)
+      ? getBackToBackArrivalDeadline({
+          scheduledStart: args.scheduledStart,
+          timeZone: property.timezone,
+        })
       : undefined;
 
     await ctx.db.patch(job._id, {
@@ -823,6 +823,10 @@ export const reschedule = mutation({
       scheduledEnd: args.scheduledEnd,
       isBackToBack: nextIsBackToBack ? true : undefined,
       arrivalDeadline: nextArrivalDeadline,
+      // Keep the plan slot this job came from, so generateJobs does not fill it a second time
+      ...(job.servicePlanId && job.scheduledStart !== args.scheduledStart
+        ? { planOccurrenceStart: job.planOccurrenceStart ?? job.scheduledStart }
+        : {}),
     });
 
     if (hasTimingChange || hasBackToBackChange) {
